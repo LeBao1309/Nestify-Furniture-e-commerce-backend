@@ -1,0 +1,214 @@
+# 07 — Testing
+
+> **Status:** Reference.
+> **Last updated:** 2026-04-16
+
+---
+
+## Framework
+
+**Pest 4 on PHPUnit 12** (Laravel 13 default stack). Both in `composer require --dev`:
+
+```bash
+composer require --dev pestphp/pest:^4.0 phpunit/phpunit:^12.0
+```
+
+Why Pest: more readable spec-style tests, same PHPUnit underneath. Use `it(...)` / `describe(...)` helpers for feature specs; fall back to `test(...)` for straight cases.
+
+---
+
+## Test pyramid
+
+```
+        ╱─────────╲
+       ╱  Integr.  ╲     10%  — external adapters w/ fixtures
+      ╱─────────────╲
+     ╱    Feature    ╲   60%  — HTTP + DB, RefreshDatabase
+    ╱─────────────────╲
+   ╱       Unit        ╲ 30%  — Actions, DTOs, pure logic
+  ╱_____________________╲
+```
+
+**NO end-to-end in BE repo.** Frontend repo owns E2E.
+
+### Unit (`tests/Unit/`)
+
+- Pure Actions, DTOs, value objects.
+- **No DB, no HTTP, no external calls.**
+- Fast (< 50 ms each).
+- Example: `ReserveInventoryTest` with mocked query builder.
+
+### Feature (`tests/Feature/`)
+
+- HTTP request → response assertion.
+- Uses `RefreshDatabase` trait (transaction rollback per test).
+- Asserts status + envelope shape + DB state.
+- Example: `POST /api/orders` creates order + reservation atomically.
+
+### Integration (`tests/Integration/`)
+
+- External adapters: OpenAI, Cloudinary, PayOS, Stripe.
+- Uses recorded fixtures (Saloon-style or hand-rolled).
+- Contract tests against sandbox endpoints — **off by default**, enable with `PAYMENT_TEST_INTEGRATION=1` env.
+- Never run in CI.
+
+---
+
+## Test database
+
+**Use real PostgreSQL, not SQLite.** SQLite doesn't support `pgvector`, `JSONB` operators, partial indexes, generated columns — all used in the schema.
+
+### Config
+
+`.env.testing`:
+
+```
+DB_DATABASE=furniture_test
+QUEUE_CONNECTION=sync
+CACHE_STORE=array
+SESSION_DRIVER=array
+MAIL_MAILER=array
+```
+
+Bootstrap once:
+
+```bash
+docker compose exec db createdb -U furniture furniture_test
+docker compose exec app php artisan migrate --env=testing
+```
+
+Per test: `RefreshDatabase` trait wraps each test in a DB transaction that rolls back.
+
+### Seeded fixtures
+
+`database/seeders/TestSeeder.php` — minimal dataset for feature tests (1 admin, 1 customer, 3 products, 1 voucher). Seeded in `TestCase::setUp()` when explicitly called.
+
+---
+
+## Factories
+
+One per model, in `database/factories/`. Use state methods for non-default branches:
+
+```php
+User::factory()->admin()->create();
+Order::factory()->paid()->for($user)->create();
+Voucher::factory()->exhausted()->create();
+Review::factory()->verifiedPurchase()->create();
+```
+
+Keep factory defaults minimal and valid. State methods compose: `->paid()->withVoucher()`.
+
+---
+
+## Coverage target
+
+- **80% line coverage** overall.
+- **100% on money-touching Actions**: `ReserveInventory`, `ApplyVoucher`, `SnapshotOrderData`, `ReleaseExpiredReservations`.
+- **100% on Policies** (every rule × every role).
+
+Generate:
+
+```bash
+docker compose exec app php artisan test --coverage --min=80
+```
+
+---
+
+## What to test per layer
+
+| Layer | Test what | Skip |
+|---|---|---|
+| Controller | HTTP contract (status + envelope shape), 1 happy + 1-2 error | Business logic (Service has it) |
+| FormRequest | Edge-case validation rules | Trivial `required` |
+| Service | Business rules, transaction integrity, error paths | Pure delegation |
+| Action | Exhaustive (every branch, every race) | — |
+| Model | Non-trivial scopes + accessors | Trivial relationships |
+| Policy | Every rule × every role | — |
+| Observer | Side effect triggers (outbox write, not the outbox worker) | — |
+| Resource | Shape correctness (keys present, sensitive hidden) | |
+| Middleware | Permission denial cases + request ID flow | — |
+
+### Concurrency tests
+
+For atomic UPDATEs (inventory, voucher):
+
+```php
+it('does not oversell under concurrent reserve', function () {
+    $variant = ProductVariant::factory()->create(['stock_quantity' => 1, 'reserved_quantity' => 0]);
+
+    $results = [];
+    $pids = [];
+    for ($i = 0; $i < 3; $i++) {
+        if (($pid = pcntl_fork()) === 0) {
+            try {
+                (new ReserveInventory)->execute($variant->id, 1);
+                exit(0);
+            } catch (InsufficientStockException) {
+                exit(1);
+            }
+        }
+        $pids[] = $pid;
+    }
+
+    foreach ($pids as $pid) {
+        pcntl_waitpid($pid, $status);
+        $results[] = pcntl_wexitstatus($status);
+    }
+
+    expect(array_sum($results))->toBe(2); // 1 success (0) + 2 failures (1)
+});
+```
+
+Requires `pcntl` ext (already in Docker image per `02-tech-stack.md`).
+
+---
+
+## Fixtures for external services
+
+### OpenAI
+
+`tests/Fixtures/openai/` — recorded JSON responses.
+
+```php
+use OpenAI\Laravel\Facades\OpenAI;
+
+OpenAI::fake([
+    ChatResponse::fake([
+        'choices' => [
+            ['message' => ['content' => 'Sản phẩm này làm từ gỗ sồi...']]
+        ]
+    ])
+]);
+```
+
+Record once from real API, commit fixture, use offline thereafter.
+
+### PayOS / Stripe
+
+`PayosFakeGateway` and `StripeFakeGateway` in `tests/Fakes/`. Deterministic, returns fixed `tx_id`. Register in test service container:
+
+```php
+$this->app->bind(PaymentGateway::class, fn () => new PayosFakeGateway);
+```
+
+### Cloudinary
+
+Fake signed URL generator — return `https://res.cloudinary.com/fake/<random>`. Never hits real API.
+
+---
+
+## CI gate
+
+Every PR must pass:
+
+1. `make lint` — Pint clean.
+2. `make test` — Pest green with coverage ≥ 80%.
+3. `php artisan migrate --pretend` — migrations syntactically valid.
+
+GitHub Actions workflow YAML → see [`10-deployment.md`](10-deployment.md).
+
+---
+
+## Open questions
+
+Đã close: Pest 4 + PHPUnit 12, real PG test DB, 80% coverage. Không còn open.
