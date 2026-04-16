@@ -260,7 +260,7 @@ WHERE id = ? AND current_usage < max_usage_total
 
 ### `embeddings`
 
-- `vector(1536)` — dimensions của OpenAI `text-embedding-ada-002`.
+- `vector(1536)` — dimensions của OpenAI `text-embedding-3-small` (tương thích dimension với legacy `ada-002`).
 - `chunk_index` — hỗ trợ chia long description thành nhiều chunks.
 - UNIQUE(`entity_type`, `entity_id`, `chunk_index`) — upsert thay vì insert duplicate.
 - **HNSW index** với `vector_cosine_ops` — cho similarity search:
