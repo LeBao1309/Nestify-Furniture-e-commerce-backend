@@ -1,7 +1,8 @@
 # 01 — Overview
 
 > **Status:** Initial design reference. Cập nhật khi requirement thay đổi.
-> **Last updated:** 2026-04
+> **Last updated:** 2026-04-16
+> **See also:** [`README.md`](README.md) cho doc index · [`decisions-pending.md`](decisions-pending.md) cho unresolved choices.
 
 ---
 
@@ -63,6 +64,7 @@ RBAC: roles + permissions, nhiều role cho 1 user. Permission check qua middlew
 - `reserved_quantity` = số lượng đang giữ chỗ cho pending order chưa thanh toán.
 - **Available** = `stock_quantity - reserved_quantity`.
 - Oversell prevention: atomic UPDATE tại DB layer.
+- **Reservation timeout: 30 phút** — scheduler job `ReleaseExpiredReservations` chạy mỗi 5 phút, cancel order và release `reserved_quantity`.
 
 ### Payment
 
@@ -88,6 +90,7 @@ RBAC: roles + permissions, nhiều role cho 1 user. Permission check qua middlew
 - Tạo phòng với kích thước tùy chỉnh.
 - Drag & drop variant vào phòng với transform (position, rotation, scale).
 - Lưu scene, share public qua `share_token`.
+- **Share token không hết hạn mặc định**, owner có thể revoke bất cứ lúc nào (set `is_public = false`).
 - Convert scene → order.
 
 ### AI Chatbot
@@ -124,10 +127,4 @@ RBAC: roles + permissions, nhiều role cho 1 user. Permission check qua middlew
 
 ## Open questions
 
-Cần quyết trước khi implement feature liên quan:
-
-- **Payment gateway nào** — VNPay? MoMo? Stripe? Cả hai? Ảnh hưởng đến adapter pattern trong `PaymentService`.
-- **Voucher stacking** — cho phép áp nhiều voucher 1 đơn, hay chỉ 1?
-- **Chatbot rate limiting** — giới hạn theo user hay IP? Token budget per day?
-- **Reserved inventory timeout** — sau bao lâu order `pending_payment` tự release inventory? (gợi ý: 15-30 phút, chạy qua scheduler job).
-- **Share token expiry** — scene share link có hết hạn không?
+Tất cả open questions đã được consolidate vào [`decisions-pending.md`](decisions-pending.md).
