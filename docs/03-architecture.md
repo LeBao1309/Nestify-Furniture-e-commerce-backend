@@ -23,7 +23,7 @@ Request → Route → Middleware → Controller → Service → Model → Databa
 
 ### Route (`routes/api.php`)
 
-Flat, không versioning. Admin prefix `/api/admin` với middleware group riêng.
+Flat, **không prefix version cho MVP** (decision closed). Admin prefix `/api/admin` với middleware group riêng. Thêm `/api/v2/` sau nếu có breaking change — additive changes không cần version bump.
 
 ```php
 Route::prefix('admin')->middleware(['auth:sanctum', 'check.permission'])->group(function () {
@@ -121,7 +121,7 @@ class OrderService
 **Rules:**
 - Service không gọi Service khác trực tiếp — refactor chung thành Action nếu cần reuse.
 - Service không biết đến HTTP — không truy cập `Request`, không return `Response`.
-- DB transaction wrap trong Service, không phải Controller.
+- **DB transaction wrap trong Service layer, không phải Controller** — decided (see `decisions-pending.md` history). Rollback scope matches business operation boundary.
 
 ### Action (`app/Actions/`)
 
@@ -286,6 +286,61 @@ $events = DB::select("
 
 ---
 
+## State machines
+
+### Order
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending_payment: create
+    pending_payment --> paid: payment success
+    pending_payment --> cancelled: timeout 30min / user cancel
+    paid --> processing: admin confirm
+    processing --> shipped
+    shipped --> delivered
+    paid --> cancelled: admin cancel (refund)
+    cancelled --> [*]
+    delivered --> [*]
+```
+
+### Payment
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending: session created
+    pending --> success: gateway callback
+    pending --> failed: gateway callback / timeout
+    failed --> pending: user retry (new session)
+    success --> refunded: admin refund
+    success --> [*]
+    refunded --> [*]
+```
+
+### Review
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending: user submit
+    pending --> approved: moderator approve
+    pending --> rejected: moderator reject
+    approved --> [*]
+    rejected --> [*]
+```
+
+### Outbox event
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending: Observer writes
+    pending --> processing: worker picks (FOR UPDATE SKIP LOCKED)
+    processing --> processed: embedding success
+    processing --> failed: error
+    failed --> processing: retry (attempts < N)
+    processed --> [*]
+```
+
+---
+
 ## Error handling
 
 - Custom exceptions trong `app/Exceptions/` — semantic, không phải generic.
@@ -321,7 +376,4 @@ Structured logging, key dạng `domain.action`, context là array có ý nghĩa.
 
 ## Open questions
 
-- **DTO library** — tự viết class readonly, hay dùng `spatie/laravel-data`?
-- **Exception → HTTP mapping** — dùng `render()` method trong exception class, hay central handler?
-- **Transaction boundary** — wrap Service method, hay wrap trong Controller? Hiện tại proposal là Service.
-- **API versioning** — flat hiện tại đủ, nhưng nếu frontend breaking change, có nên thêm `/api/v2/`?
+Đã close: DTO (self-written readonly), Transaction boundary (Service layer), API versioning (flat MVP). Còn open: Exception → HTTP mapping (render method vs. central handler) — xem [`decisions-pending.md`](decisions-pending.md).
