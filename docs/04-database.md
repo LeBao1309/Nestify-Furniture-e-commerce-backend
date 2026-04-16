@@ -1,0 +1,253 @@
+# 04 — Database
+
+> **Status:** Initial design reference.
+> **Last updated:** 2026-04
+> **Full DDL:** xem `schema.sql` (nếu có) hoặc reference implementation từ migration files.
+
+---
+
+## Nguyên tắc thiết kế
+
+1. **Defense in depth** — business rule quan trọng enforce ở cả application và DB.
+2. **Immutability** — order history, payment record không thay đổi được sau khi tạo.
+3. **Snapshot pattern** — data phụ thuộc external entity (address, price) được snapshot tại thời điểm tạo.
+4. **Atomic operations** — race condition giải quyết bằng DB constraint + atomic UPDATE, không phải application lock.
+5. **Soft state qua status flag** — không soft delete với `deleted_at`, dùng `status = 'archived'`.
+
+---
+
+## Danh sách tables (22)
+
+| Domain | Tables |
+|---|---|
+| Auth & RBAC | `users`, `roles`, `permissions`, `role_permission`, `user_role` |
+| Address | `addresses` |
+| Catalog | `categories`, `products`, `product_variants`, `product_media` |
+| Cart | `carts`, `cart_items` |
+| Order | `orders`, `order_items`, `order_shipping_addresses` |
+| Payment | `payments` |
+| Voucher | `vouchers`, `voucher_usages` |
+| Review | `reviews`, `review_comments` |
+| 3D Planner | `room_scenes`, `room_scene_items` |
+| AI/RAG | `outbox_events`, `embeddings` |
+| System | `audit_logs` |
+
+---
+
+## Domain: Auth & RBAC
+
+### `users`
+
+- `email` UNIQUE — không cho trùng.
+- `password` — hash bằng bcrypt cost >= 12.
+- `status` — `active` / `archived`. Không dùng soft delete.
+- `email_verified_at` — nullable, set khi user click verify link.
+
+### `roles`, `permissions`, `role_permission`, `user_role`
+
+Classic RBAC many-to-many. Một user nhiều role, một role nhiều permission.
+
+**Decision:** không dùng package `spatie/laravel-permission` sẵn — tự implement đơn giản, tránh dependency thừa. Có thể switch sau nếu cần features nâng cao (guards, teams).
+
+---
+
+## Domain: Address
+
+### `addresses`
+
+- `is_default` — partial unique index: `CREATE UNIQUE INDEX ... WHERE is_default = TRUE` → mỗi user tối đa 1 default tại DB.
+- Transaction cần unset default cũ trước khi set default mới.
+
+**Address trong order không reference vào table này** — xem `order_shipping_addresses`.
+
+---
+
+## Domain: Catalog
+
+### `categories`
+
+- 2 levels only. Level 1: `parent_id IS NULL`. Level 2: `parent_id NOT NULL`.
+- Application enforce: parent phải có `parent_id IS NULL` trước khi assign làm parent.
+
+### `products`
+
+- `attributes` JSONB — faceted filter data: style, brand, wood_type, origin, warranty_years.
+- `search_vector` tsvector **GENERATED ALWAYS AS** — tự động update khi name/description thay đổi.
+- GIN index trên cả `attributes` và `search_vector`.
+
+```sql
+-- Full-text search
+SELECT * FROM products WHERE search_vector @@ to_tsquery('simple', 'sofa & da');
+
+-- Faceted filter
+SELECT * FROM products WHERE attributes @> '{"brand": "IKEA", "wood_type": "Sồi"}';
+```
+
+### `product_variants`
+
+- `sku` UNIQUE.
+- `attributes` JSONB — variant-defining: color, material, size, finish.
+- `stock_quantity` + `reserved_quantity` — CHECK constraint `reserved_quantity <= stock_quantity`.
+- `model_3d_url` — Cloudinary URL cho `.glb` file, nullable.
+
+### `product_media`
+
+- Media level sản phẩm (image, video). Không có 3D model ở đây — 3D model gắn với variant.
+
+---
+
+## Domain: Cart
+
+### `carts`, `cart_items`
+
+- `carts.user_id` UNIQUE — 1 user 1 cart active.
+- `cart_items` UNIQUE `(cart_id, variant_id)` — cùng variant trong cart chỉ có 1 dòng, quantity cộng dồn.
+
+Sau checkout: xóa `cart_items`, giữ `carts` record.
+
+---
+
+## Domain: Order
+
+### `orders`
+
+- `status` — state machine: `pending_payment` → `paid` → `processing` → `shipped` → `delivered`, hoặc → `cancelled`.
+- `voucher_id` nullable — voucher có thể đã archived sau khi order tạo, dùng ON DELETE SET NULL.
+- `subtotal`, `discount_amount`, `total` — precomputed tại thời điểm đặt.
+
+### `order_items`
+
+- `variant_snapshot` JSONB — lưu full thông tin variant tại thời điểm mua (product_name, variant_sku, attributes, category_name).
+- **Bất biến** — dù product sau này rename, category đổi, order item giữ đúng thông tin lúc mua.
+- `unit_price` — giá tại thời điểm mua. Không reference `product_variants.price` vì giá thay đổi.
+
+### `order_shipping_addresses`
+
+- UNIQUE(`order_id`) — 1 order 1 địa chỉ.
+- **Tách khỏi `addresses`** — snapshot hoàn toàn, không FK về `addresses.id`. User xóa address cũ không ảnh hưởng order cũ.
+
+---
+
+## Domain: Payment
+
+### `payments`
+
+- `gateway_transaction_id` UNIQUE — **idempotency key**. Gateway retry callback không tạo duplicate payment.
+- Một order có thể có nhiều `payments` record (lần trước fail, retry). Application check: chỉ cần 1 `status = 'success'` là order được `paid`.
+
+---
+
+## Domain: Voucher
+
+### `vouchers`
+
+- `type` — `percentage` hoặc `fixed`.
+- `max_discount` — ceiling cho percentage type, NULL cho fixed.
+- `current_usage` — counter, atomic UPDATE:
+
+```sql
+UPDATE vouchers SET current_usage = current_usage + 1
+WHERE id = ? AND current_usage < max_usage_total
+-- Affected rows = 0 → voucher hết quota
+```
+
+### `voucher_usages`
+
+- Track per-user usage. Query `COUNT(*) WHERE voucher_id=? AND user_id=?` so với `max_usage_per_user`.
+- UNIQUE(`voucher_id`, `order_id`) — 1 voucher 1 lần cho 1 order.
+
+---
+
+## Domain: Review
+
+### `reviews`
+
+- `order_id` — chứng minh Verified Purchase. ON DELETE RESTRICT — không xóa order có review.
+- UNIQUE(`product_id`, `user_id`) — 1 user 1 review cho 1 product.
+- `status` — `pending` → `approved` / `rejected`. Chỉ `approved` hiển thị công khai.
+
+### `review_comments`
+
+- 1 cấp only. Không có `parent_id`. Muốn reply nested → restructure UI/logic.
+
+---
+
+## Domain: 3D Room Planner
+
+### `room_scenes`
+
+- `share_token` — random string, UNIQUE. NULL nếu scene private.
+- `is_public` — flag cho share link hoạt động.
+- `width`, `depth`, `height` — meters, DECIMAL(8,2).
+
+### `room_scene_items`
+
+- `variant_id` ON DELETE RESTRICT — không xóa variant đang dùng trong scene.
+- 9 columns cho transform: position (x,y,z), rotation (x,y,z), scale (x,y,z).
+
+---
+
+## Domain: AI / RAG
+
+### `outbox_events`
+
+- Ghi từ Observer khi Product/Review thay đổi.
+- `status` — `pending` → `processing` → `processed` hoặc `failed`.
+- `attempts` — retry counter.
+- **Partial index** `WHERE status IN ('pending', 'failed')` — chỉ index rows cần xử lý, bỏ qua processed (đa số sau thời gian).
+
+### `embeddings`
+
+- `vector(1536)` — dimensions của OpenAI `text-embedding-ada-002`.
+- `chunk_index` — hỗ trợ chia long description thành nhiều chunks.
+- UNIQUE(`entity_type`, `entity_id`, `chunk_index`) — upsert thay vì insert duplicate.
+- **HNSW index** với `vector_cosine_ops` — cho similarity search:
+
+```sql
+SELECT * FROM embeddings
+ORDER BY embedding <=> $1::vector
+LIMIT 10;
+```
+
+---
+
+## Domain: Audit
+
+### `audit_logs`
+
+- **Append-only** — application KHÔNG UPDATE hoặc DELETE.
+- `user_id` nullable — system jobs và webhook không có user context.
+- `old_values`, `new_values` JSONB — full diff.
+- `ip_address` type INET — PostgreSQL native type.
+
+---
+
+## Indexes chính
+
+| Table | Index | Mục đích |
+|---|---|---|
+| `products` | GIN(`attributes`) | Faceted filter |
+| `products` | GIN(`search_vector`) | Full-text search |
+| `product_variants` | GIN(`attributes`) | Variant filter |
+| `addresses` | UNIQUE(`user_id`) WHERE `is_default` | Max 1 default per user |
+| `outbox_events` | (`status`, `created_at`) WHERE `status IN ('pending','failed')` | Worker polling |
+| `embeddings` | HNSW(`embedding` vector_cosine_ops) | Vector similarity |
+| `audit_logs` | (`entity_type`, `entity_id`) | Filter by entity |
+
+---
+
+## Conventions migration
+
+- Timestamp prefix chuẩn Laravel (`2026_04_16_120000_create_users_table.php`).
+- 1 migration = 1 table hoặc 1 change rõ ràng.
+- Migration name: `add_X_to_Y`, `create_Z_table`, `change_A_in_B`.
+- Không revert migration trong production — rollback bằng migration mới.
+
+---
+
+## Open questions
+
+- **Audit log retention** — giữ bao lâu? 1 năm? Partition theo tháng?
+- **Outbox cleanup** — sau khi processed N ngày, có delete không?
+- **Embedding model version** — nếu đổi từ `ada-002` sang model khác (dimension khác), làm sao migrate vector cũ?
+- **Full-text search language** — hiện dùng `simple` (không stem). Có cần Vietnamese text search config không?
