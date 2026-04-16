@@ -34,7 +34,7 @@ Nếu repo chỉ có config + docs (fresh scaffold), tạo Laravel skeleton trư
 ```bash
 # Chạy composer trong container tạm thời
 docker run --rm -v $(pwd):/app -w /app composer:2 \
-    create-project laravel/laravel:^11.0 tmp-laravel
+    create-project laravel/laravel:^13.0 tmp-laravel
 
 # Move Laravel files lên root, giữ lại config/docs đã có
 mv tmp-laravel/* tmp-laravel/.* . 2>/dev/null || true
@@ -96,12 +96,14 @@ docker compose exec app php artisan key:generate
 Migration đầu tiên phải tạo extension:
 
 ```php
-// database/migrations/0001_01_01_000000_enable_pgvector.php
+// database/migrations/0001_01_01_000000_enable_vector_extension.php
 public function up(): void
 {
-    DB::statement('CREATE EXTENSION IF NOT EXISTS "pgvector"');
+    DB::statement('CREATE EXTENSION IF NOT EXISTS vector');
 }
 ```
+
+Extension name là `vector` (không phải `pgvector` — đó là tên image). Image `pgvector/pgvector:pg16` đã ship extension sẵn, chỉ cần `CREATE EXTENSION`.
 
 ### Bước 9 — Chạy migrations
 
@@ -231,6 +233,15 @@ Image phải là `pgvector/pgvector:pg16`, không phải `postgres:16`. Check `d
 
 File `docker/php/php.ini` phải có `opcache.validate_timestamps = 1` cho dev.
 
+### Windows-specific
+
+Docker Desktop on Windows yêu cầu WSL2 backend. Nếu thấy slow file I/O:
+
+- Clone repo **vào WSL2 filesystem** (`\\wsl$\Ubuntu\home\<user>\projects\...`), không phải `C:\` drive qua mount.
+- Config line endings: `git config --global core.autocrlf input` — tránh CRLF lẫn vào Bash script / `.env`.
+- PowerShell path casing: Docker Compose trên Windows case-insensitive; giữ lowercase paths nhất quán để khớp Linux container.
+- Nếu `scaffold.sh` không execute: `chmod +x scaffold.sh` bên trong container, hoặc chạy `bash scaffold.sh .` từ host.
+
 ---
 
 ## Seed data cho development
@@ -238,9 +249,10 @@ File `docker/php/php.ini` phải có `opcache.validate_timestamps = 1` cho dev.
 Seeder order:
 
 1. `RolePermissionSeeder` — tạo roles + permissions baseline.
-2. `CategorySeeder` — 2-level category tree.
-3. `ProductSeeder` (nếu có) — sample products + variants.
-4. `UserSeeder` (nếu có) — admin account + vài customer.
+2. `CategorySeeder` — 2-level category tree (~10 lá, ~3 gốc).
+3. `ProductSeeder` — **~200 products, ~500 variants** (đủ để smoke-test faceted filter + pagination).
+4. `UserSeeder` — 1 admin + ~10 customers với mixed addresses.
+5. `ReviewSeeder` (optional) — vài review approved/pending để test moderation + RAG pipeline.
 
 ```bash
 make seed
@@ -263,6 +275,4 @@ make fresh                   # Drop + migrate + seed
 
 ## Open questions
 
-- **Seeder data volume** — bao nhiêu sản phẩm mẫu để test faceted filter? 100? 1000?
-- **Test database** — dùng separate DB instance, hay share với dev DB và dùng transactions rollback?
-- **HMR / hot reload** — không áp dụng vì BE-only. Frontend repo riêng tự config.
+Đã close: seed volume (~200 products). Còn open: test DB strategy — xem [`07-testing.md`](07-testing.md) cho quyết định (separate `furniture_test` DB).
