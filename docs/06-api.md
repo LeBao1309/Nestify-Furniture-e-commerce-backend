@@ -1,0 +1,271 @@
+# 06 — API Contract
+
+> **Status:** Reference. Update khi public contract thay đổi.
+> **Last updated:** 2026-04-16
+> **See also:** [`03-architecture.md`](03-architecture.md), [`08-security.md`](08-security.md).
+
+---
+
+## Base
+
+- **Base URL:** `{APP_URL}/api`
+- **Auth:** Sanctum bearer token — `Authorization: Bearer <token>`
+- **Content-Type:** `application/json`
+- **Response format:** JSON only (middleware `ForceJsonResponse` enforces)
+- **Character encoding:** UTF-8
+
+---
+
+## Response envelope
+
+Consistent shape across every endpoint.
+
+### Success
+
+```json
+{
+  "data": { /* resource or array */ },
+  "meta": {
+    "pagination": {
+      "cursor": "eyJpZCI6MTIz...",
+      "next_cursor": "eyJpZCI6MTIw...",
+      "has_more": true,
+      "limit": 20
+    }
+  }
+}
+```
+
+### Error
+
+```json
+{
+  "error": {
+    "code": "INSUFFICIENT_STOCK",
+    "message": "Sản phẩm không đủ hàng.",
+    "details": {
+      "variant_id": 123,
+      "requested": 5,
+      "available": 2
+    }
+  }
+}
+```
+
+`code` = machine-readable slug (UPPER_SNAKE). `message` = user-facing Vietnamese. `details` = optional context for frontend.
+
+---
+
+## HTTP status codes
+
+| Status | Meaning | Envelope |
+|---|---|---|
+| `200 OK` | Read / update success | `data` |
+| `201 Created` | Resource created | `data` |
+| `204 No Content` | Delete success | (empty body) |
+| `400 Bad Request` | Malformed request | `error` |
+| `401 Unauthorized` | Missing / invalid token | `error` |
+| `403 Forbidden` | Permission denied | `error` |
+| `404 Not Found` | Resource absent | `error` |
+| `409 Conflict` | Race (stock, voucher, unique constraint) | `error` |
+| `422 Unprocessable Entity` | Validation fail (Laravel default) | `error` with `details.fields` |
+| `429 Too Many Requests` | Rate limit | `error` + `Retry-After` header |
+| `500 Internal Server Error` | Bug / unhandled | `error` (no stack trace in prod) |
+
+---
+
+## Error codes (canonical list)
+
+| `error.code` | HTTP | Domain |
+|---|---|---|
+| `VALIDATION_FAILED` | 422 | global |
+| `UNAUTHENTICATED` | 401 | auth |
+| `FORBIDDEN` | 403 | auth |
+| `NOT_FOUND` | 404 | global |
+| `INSUFFICIENT_STOCK` | 409 | inventory |
+| `VOUCHER_EXHAUSTED` | 409 | voucher |
+| `VOUCHER_NOT_APPLICABLE` | 400 | voucher |
+| `ORDER_ALREADY_PAID` | 409 | order |
+| `PAYMENT_SIGNATURE_INVALID` | 400 | payment (webhook) |
+| `RATE_LIMITED` | 429 | global |
+| `AI_TOKEN_BUDGET_EXCEEDED` | 429 | ai |
+
+---
+
+## Pagination
+
+### Cursor (large public lists)
+
+Use for catalog, reviews, chatbot messages.
+
+```
+GET /api/products?cursor=eyJpZCI6MTIz...&limit=20
+```
+
+- `cursor` opaque, base64(JSON with last-seen id + sort values).
+- `limit` default 20, max 100.
+- Client MUST treat `cursor` as opaque; server may change encoding.
+
+### Offset (admin tables)
+
+```
+GET /api/admin/orders?page=1&per_page=20
+```
+
+- `page` 1-indexed, `per_page` default 20, max 100.
+- `meta.pagination` includes `total`, `last_page`.
+
+---
+
+## Filtering, sorting
+
+Follows spatie/laravel-query-builder convention (used in Laravel ecosystem, applied manually without the package):
+
+```
+GET /api/products?filter[category]=sofa&filter[brand]=IKEA&sort=-created_at,price
+```
+
+- `filter[<field>]` — exact match, comma-separated for IN.
+- `sort` — comma-separated fields, `-` prefix for DESC.
+- Whitelist per endpoint (define in the controller, reject unknown filters with `400`).
+
+---
+
+## Rate limiting
+
+Enforced via Laravel `RateLimiter`. Exceeded → `429` with `Retry-After` header.
+
+| Scope | Limit | Notes |
+|---|---|---|
+| Guest (unauthed) | 60/min per IP | Public catalog browse |
+| Authed user | 120/min per user | Most endpoints |
+| Admin | 600/min per user | Bulk operations |
+| Login | 5/min per IP + email | Brute-force protection |
+| Register | 3/min per IP | |
+| Password reset | 3/hour per email | |
+| AI chat | 10/min + 50/day per user | Per `08-security.md` + Redis budget |
+
+Details: see [`08-security.md`](08-security.md).
+
+---
+
+## Idempotency
+
+`Idempotency-Key` header accepted on:
+
+- `POST /api/orders` — prevent double-submit
+- `POST /api/webhooks/payment/*` — gateway callback retries
+
+Server stores `(key, user_id, response)` in Redis for 24h. Duplicate key with same payload → return cached response. Different payload with same key → `409 DUPLICATE_IDEMPOTENCY_KEY`.
+
+---
+
+## Versioning
+
+- No `/v1` prefix on MVP. Current path base: `/api`.
+- **Additive changes** (new optional field, new endpoint) do NOT require version bump.
+- **Breaking changes** (remove field, rename, change semantics) require `/api/v2/` with deprecation notice + 3-month `/api` shim.
+
+---
+
+## Endpoint matrix
+
+### Public (no auth)
+
+| Method | Path | Purpose |
+|---|---|---|
+| `POST` | `/api/auth/register` | Create account, send verify email |
+| `POST` | `/api/auth/login` | Issue Sanctum token |
+| `POST` | `/api/auth/forgot-password` | Send reset email |
+| `POST` | `/api/auth/reset-password` | Consume reset token |
+| `POST` | `/api/auth/verify-email` | Consume verify token |
+| `GET` | `/api/health` | Shallow liveness |
+| `GET` | `/api/categories` | List categories |
+| `GET` | `/api/categories/{slug}` | Category detail |
+| `GET` | `/api/products` | List + faceted filter |
+| `GET` | `/api/products/{slug}` | Product detail with variants |
+| `GET` | `/api/products/{slug}/reviews` | Approved reviews |
+| `GET` | `/api/room-scenes/share/{token}` | Public scene view |
+| `POST` | `/api/webhooks/payment/payos` | PayOS callback |
+| `POST` | `/api/webhooks/payment/stripe` | Stripe callback |
+| `POST` | `/api/webhooks/cloudinary` | Cloudinary upload confirm |
+
+### Authed customer (`auth:sanctum` + `verified`)
+
+| Method | Path | Permission | Purpose |
+|---|---|---|---|
+| `GET` | `/api/auth/me` | — | Current user |
+| `POST` | `/api/auth/logout` | — | Revoke current token |
+| `GET` | `/api/addresses` | — | My addresses |
+| `POST` | `/api/addresses` | — | Create |
+| `PATCH` | `/api/addresses/{id}` | own | Update |
+| `DELETE` | `/api/addresses/{id}` | own | Remove |
+| `PATCH` | `/api/addresses/{id}/default` | own | Set default |
+| `GET` | `/api/cart` | — | Current cart |
+| `POST` | `/api/cart/items` | — | Add variant |
+| `PATCH` | `/api/cart/items/{id}` | own | Update quantity |
+| `DELETE` | `/api/cart/items/{id}` | own | Remove |
+| `POST` | `/api/cart/apply-voucher` | — | Preview discount |
+| `GET` | `/api/orders` | — | My orders |
+| `POST` | `/api/orders` | — | Create (from cart or scene) |
+| `GET` | `/api/orders/{id}` | own | Detail |
+| `POST` | `/api/orders/{id}/payment-session` | own | Create payment redirect |
+| `POST` | `/api/orders/{id}/cancel` | own | Cancel while `pending_payment` |
+| `POST` | `/api/products/{id}/reviews` | verified_purchase | Submit review |
+| `GET` | `/api/room-scenes` | — | My scenes |
+| `POST` | `/api/room-scenes` | — | Create |
+| `GET` | `/api/room-scenes/{id}` | own | Detail |
+| `PATCH` | `/api/room-scenes/{id}` | own | Update transform/share |
+| `DELETE` | `/api/room-scenes/{id}` | own | Delete |
+| `POST` | `/api/room-scenes/{id}/convert-to-order` | own | Convert scene → order |
+| `POST` | `/api/ai/chat` | — | Chatbot turn (rate-limited) |
+| `POST` | `/api/media/sign` | — | Get signed Cloudinary URL |
+
+### Admin (`auth:sanctum` + `check.permission`)
+
+| Method | Path | Permission | Purpose |
+|---|---|---|---|
+| `GET` | `/api/admin/categories` | `manage_categories` | List |
+| `POST` | `/api/admin/categories` | `manage_categories` | Create |
+| `PATCH` | `/api/admin/categories/{id}` | `manage_categories` | Update |
+| `DELETE` | `/api/admin/categories/{id}` | `manage_categories` | Delete |
+| `GET` | `/api/admin/products` | `manage_products` | List |
+| `POST` | `/api/admin/products` | `manage_products` | Create |
+| `PATCH` | `/api/admin/products/{id}` | `manage_products` | Update |
+| `DELETE` | `/api/admin/products/{id}` | `manage_products` | Archive |
+| `POST` | `/api/admin/products/{id}/variants` | `manage_products` | Add variant |
+| `PATCH` | `/api/admin/variants/{id}` | `manage_products` | Update variant |
+| `GET` | `/api/admin/orders` | `manage_orders` | List |
+| `PATCH` | `/api/admin/orders/{id}/status` | `manage_orders` | Transition status |
+| `POST` | `/api/admin/orders/{id}/refund` | `refund` | Initiate refund |
+| `GET` | `/api/admin/reviews` | `moderate_reviews` | Pending list |
+| `PATCH` | `/api/admin/reviews/{id}/approve` | `moderate_reviews` | Approve |
+| `PATCH` | `/api/admin/reviews/{id}/reject` | `moderate_reviews` | Reject |
+| `GET` | `/api/admin/vouchers` | `manage_vouchers` | List |
+| `POST` | `/api/admin/vouchers` | `manage_vouchers` | Create |
+| `PATCH` | `/api/admin/vouchers/{id}` | `manage_vouchers` | Update / archive |
+| `GET` | `/api/admin/audit-logs` | `view_audit` | Paginated audit |
+| `GET` | `/api/admin/users` | `manage_users` | List |
+| `PATCH` | `/api/admin/users/{id}/roles` | `manage_users` | Assign roles |
+| `GET` | `/api/health/deep` | `view_health` | DB/Redis check |
+
+**Total: ~60 endpoints.** Extend as features land; keep the matrix in sync with routes in `routes/api.php`.
+
+---
+
+## Authorization layers
+
+For every endpoint:
+
+1. **Middleware** `auth:sanctum` — token valid.
+2. **Middleware** `check.permission:<slug>` — user has permission.
+3. **Policy** — fine-grained resource ownership (`update`, `delete`).
+4. **Action** — business rules (e.g., "can review only if purchased").
+
+All four can deny. Controllers MUST call `$this->authorize(...)` for non-admin resources.
+
+---
+
+## Open questions
+
+Đã close: response envelope, error codes canonical list, versioning. Còn open: full OpenAPI/Scribe export (deferred post-MVP) — xem [`decisions-pending.md`](decisions-pending.md).
