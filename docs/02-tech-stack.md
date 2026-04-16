@@ -10,17 +10,19 @@
 | Layer | Công nghệ | Lý do |
 |---|---|---|
 | Frontend | React SPA (repo riêng, deploy Vercel) | Tách UI khỏi BE, scale riêng |
-| Backend | Laravel 13 (PHP 8.3) | Mature ecosystem, team đã quen |
+| Backend | Laravel 13 (PHP 8.3+, PHP 8.4 recommended) | Mature ecosystem; minimal breaking changes from v12 |
 | Database | PostgreSQL 16 + pgvector | Full-text native + vector search 1 database |
 | Cache / Session | Redis 7 | In-memory store chuẩn |
 | Queue | Database driver (PostgreSQL) | `SKIP LOCKED` đã đủ, bớt failure point |
 | Email (local) | Mailpit | Fake SMTP, UI web để đọc mail |
 | Email (prod) | Resend / MailerSend | Chưa chốt cuối cùng |
 | Media storage | Cloudinary | CDN + image optimization + video + `.glb` |
-| AI embedding | OpenAI `text-embedding-ada-002` | 1536 dimensions, chi phí hợp lý |
+| AI embedding | OpenAI `text-embedding-3-small` | 1536 dimensions, ~5× cheaper than legacy ada-002 |
 | AI chat | OpenAI `gpt-4o-mini` | Cost/quality tốt cho RAG |
 | Infra local | Docker Compose | Reproducible dev environment |
 | Infra prod | Azure VM (Ubuntu 22.04) + Docker | Chưa scope chi tiết |
+| Monitoring (errors) | Sentry (`sentry/sentry-laravel`) | Centralized error tracking, PII scrubber |
+| Monitoring (dev) | Laravel Pail | Real-time log tail during local dev |
 
 ---
 
@@ -113,9 +115,10 @@ Không có — frontend tách repo riêng. Laravel không cần Vite vì chỉ l
 
 ## Versioning & compatibility
 
-- PHP 8.3 — native enums, readonly properties, typed class constants.
-- Laravel 11 — minimalist `bootstrap/app.php`, không còn `Kernel.php`, middleware config trong bootstrap.
-- PostgreSQL 16 — `pgvector` HNSW index requires pgvector >= 0.5.0.
+- **PHP 8.3+** — minimum required by Laravel 13. PHP 8.4 recommended cho property hooks + perf.
+- **Laravel 13** — minimal breaking changes từ v12. Chú ý: `VerifyCsrfToken` rename thành `PreventRequestForgery` (không ảnh hưởng stateless API nhưng ghi nhớ cho future web routes).
+- **Pest 4 + PHPUnit 12** — required test stack cho Laravel 13 (xem `07-testing.md`).
+- **PostgreSQL 16** — `pgvector` HNSW index requires `vector` extension >= 0.5.0 (image `pgvector/pgvector:pg16` ship sẵn).
 
 **Không downgrade** các version này mà không hỏi trước.
 
@@ -123,7 +126,4 @@ Không có — frontend tách repo riêng. Laravel không cần Vite vì chỉ l
 
 ## Open questions
 
-- **Payment gateway cụ thể** — ảnh hưởng đến library và webhook signature verification logic.
-- **Resend vs MailerSend** cho production — cả 2 đều có Laravel driver, chọn cái nào cost tốt hơn.
-- **Monitoring** — Sentry? Laravel Telescope? Chưa quyết.
-- **Cache strategy cho product catalog** — full cache với TTL, hoặc tag-based invalidation khi admin update.
+Đã close: Payment gateway = PayOS + Stripe, Monitoring = Sentry + Pail. Còn open: mail provider (Resend vs MailerSend), cache strategy — xem [`decisions-pending.md`](decisions-pending.md).
