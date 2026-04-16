@@ -1,0 +1,71 @@
+# BE Nestify — Documentation Index
+
+Furniture e-commerce backend (Laravel 13 + PostgreSQL 16 + pgvector) with two distinguishing features: **3D Room Planner** (drag furniture into custom-sized rooms) and **AI Chatbot RAG** (semantic product Q&A grounded in catalog + reviews).
+
+> **Target:** graduation project, solo BE implementation over a long horizon.
+> **Frontend:** separate repo (React SPA).
+> **Last updated:** 2026-04-16
+
+---
+
+## Status legend
+
+- 🟢 **Stable** — design locked, implement against it.
+- 🟡 **In flux** — decision tracked in `decisions-pending.md`, may change.
+- 🔴 **Draft** — not yet reviewed.
+
+---
+
+## Reading order for new contributors
+
+Read in this order — each builds on the previous:
+
+1. `01-overview.md` 🟢 — what we're building, features, actors.
+2. `02-tech-stack.md` 🟢 — Laravel 13, Postgres 16 + pgvector, Redis, Docker.
+3. `03-architecture.md` 🟢 — layers (Controller → Service → Action), state machines.
+4. `04-database.md` 🟢 — 22 tables, ERD, indexes, retention.
+5. `00-conventions.md` 🟢 — naming, git, PR, code style.
+6. `05-setup.md` 🟢 — local dev in Docker.
+7. `06-api.md` 🟢 — REST contract, endpoint matrix (60+ endpoints).
+8. `07-testing.md` 🟢 — Pest 4, pyramid, coverage target.
+9. `08-security.md` 🟢 — Sanctum, RBAC, rate limits, PII.
+10. `09-observability.md` 🟢 — logs, Sentry, health endpoints.
+11. `10-deployment.md` 🟡 — Azure VM; a couple of items in flux.
+12. `11-ai-rag.md` 🟢 — outbox → embedding → retrieval → LLM.
+13. `12-payment.md` 🟡 — PayOS + Stripe; default-gateway choice pending.
+14. `decisions-pending.md` 🟡 — tracked unresolved choices.
+
+---
+
+## Quick-reference map
+
+| Need to know… | Look in |
+|---|---|
+| How to run the project locally | [`05-setup.md`](05-setup.md) |
+| Full list of endpoints | [`06-api.md`](06-api.md) |
+| Error code catalog | [`06-api.md`](06-api.md#error-codes-canonical-list) |
+| DB table + column | [`04-database.md`](04-database.md) |
+| Why a choice was made / is pending | [`decisions-pending.md`](decisions-pending.md) |
+| Commit / branch format | [`00-conventions.md`](00-conventions.md#git) |
+| How to test a race condition | [`07-testing.md`](07-testing.md#concurrency-tests) |
+| Rate limit per endpoint | [`08-security.md`](08-security.md#rate-limiting) |
+| Log key naming | [`09-observability.md`](09-observability.md#conventions) |
+| Deploy to prod | [`10-deployment.md`](10-deployment.md#deploy-flow) |
+| Chatbot prompt template | [`11-ai-rag.md`](11-ai-rag.md#prompt-template) |
+| Payment webhook signature | [`12-payment.md`](12-payment.md#webhooks) |
+
+---
+
+## Related repos
+
+- **Frontend SPA:** *(repo link pending — placeholder)*
+- **Specs / design history:** `docs/superpowers/specs/`
+- **Implementation plans:** `docs/superpowers/plans/`
+
+---
+
+## Maintenance
+
+- When adding a new doc, insert it at the appropriate number slot (e.g., `13-foo.md`) and add a row in this index.
+- When closing a P0/P1 in `decisions-pending.md`, move it to the ✅ table and update the referencing doc.
+- When changing a stable doc's decision, bump its status to 🟡 until a replacement decision is made.
