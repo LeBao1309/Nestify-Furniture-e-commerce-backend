@@ -16,6 +16,17 @@
 
 ---
 
+## Extensions cần bật
+
+```sql
+CREATE EXTENSION IF NOT EXISTS vector;      -- pgvector; image pgvector/pgvector:pg16 đã ship
+-- CREATE EXTENSION IF NOT EXISTS pg_trgm; -- nếu cần fuzzy search sau này
+```
+
+**Lưu ý:** extension name là `vector`, **không phải** `pgvector` (đó là tên package/image). Migration đầu tiên phải `CREATE EXTENSION IF NOT EXISTS vector` trước khi dùng `vector(1536)` column.
+
+---
+
 ## Danh sách tables (22)
 
 | Domain | Tables |
@@ -31,6 +42,56 @@
 | 3D Planner | `room_scenes`, `room_scene_items` |
 | AI/RAG | `outbox_events`, `embeddings` |
 | System | `audit_logs` |
+
+---
+
+## ERD
+
+Mermaid ERD showing 22 tables grouped by domain. FK arrows show ownership.
+
+```mermaid
+erDiagram
+    users ||--o{ user_role : has
+    roles ||--o{ user_role : assigned
+    roles ||--o{ role_permission : grants
+    permissions ||--o{ role_permission : granted_to
+    users ||--o{ addresses : owns
+
+    categories ||--o{ categories : parent
+    categories ||--o{ products : contains
+    products ||--o{ product_variants : has
+    products ||--o{ product_media : has
+
+    users ||--o| carts : has
+    carts ||--o{ cart_items : contains
+    product_variants ||--o{ cart_items : in
+
+    users ||--o{ orders : places
+    orders ||--o{ order_items : contains
+    orders ||--|| order_shipping_addresses : ships_to
+    product_variants ||--o{ order_items : sold_as
+    vouchers ||--o{ orders : applied
+
+    orders ||--o{ payments : paid_by
+
+    vouchers ||--o{ voucher_usages : tracked
+    users ||--o{ voucher_usages : used_by
+
+    products ||--o{ reviews : receives
+    users ||--o{ reviews : writes
+    orders ||--o{ reviews : verifies
+    reviews ||--o{ review_comments : has
+
+    users ||--o{ room_scenes : owns
+    room_scenes ||--o{ room_scene_items : contains
+    product_variants ||--o{ room_scene_items : placed
+
+    products ||--o{ outbox_events : triggers
+    reviews ||--o{ outbox_events : triggers
+    outbox_events ||--o{ embeddings : generates
+
+    users ||--o{ audit_logs : performs
+```
 
 ---
 
@@ -195,6 +256,7 @@ WHERE id = ? AND current_usage < max_usage_total
 - `status` — `pending` → `processing` → `processed` hoặc `failed`.
 - `attempts` — retry counter.
 - **Partial index** `WHERE status IN ('pending', 'failed')` — chỉ index rows cần xử lý, bỏ qua processed (đa số sau thời gian).
+- **Cleanup**: weekly cron `DELETE FROM outbox_events WHERE status = 'processed' AND processed_at < NOW() - INTERVAL '30 days'`.
 
 ### `embeddings`
 
@@ -219,6 +281,8 @@ LIMIT 10;
 - `user_id` nullable — system jobs và webhook không có user context.
 - `old_values`, `new_values` JSONB — full diff.
 - `ip_address` type INET — PostgreSQL native type.
+- **Retention: 1 năm** — monthly cron `DELETE FROM audit_logs WHERE created_at < NOW() - INTERVAL '1 year'`.
+- **Không partition** cho MVP. Partition theo tháng nếu table vượt 5M rows (decided — xem `decisions-pending.md`).
 
 ---
 
@@ -247,7 +311,4 @@ LIMIT 10;
 
 ## Open questions
 
-- **Audit log retention** — giữ bao lâu? 1 năm? Partition theo tháng?
-- **Outbox cleanup** — sau khi processed N ngày, có delete không?
-- **Embedding model version** — nếu đổi từ `ada-002` sang model khác (dimension khác), làm sao migrate vector cũ?
-- **Full-text search language** — hiện dùng `simple` (không stem). Có cần Vietnamese text search config không?
+Đã close: audit retention (1 năm), outbox cleanup (30 ngày). Còn open: FTS Vietnamese dict, embedding model migration playbook — xem [`decisions-pending.md`](decisions-pending.md).
