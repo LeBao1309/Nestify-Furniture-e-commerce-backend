@@ -21,6 +21,30 @@ php artisan make:resource Admin/OrderResource
 
 ---
 
+## Response contract
+
+```json
+// GET /api/admin/orders → 200 (offset pagination)
+{
+  "data": [
+    { "id": 1, "status": "pending_payment", "total": "15000000.00",
+      "user": { "id": 1, "name": "Nguyen A", "email": "a@test.com" },
+      "created_at": "2026-04-22T00:00:00+00:00" }
+  ],
+  "meta": { "pagination": { "total": 100, "page": 1, "last_page": 5, "per_page": 20 } }
+}
+
+// GET /api/health/deep → 200 (all ok) or 503 (any error)
+{
+  "data": { "database": "ok", "redis": "ok" }
+}
+
+// PATCH /api/admin/orders/{id}/status invalid transition → 422
+{ "error": { "code": "VALIDATION_FAILED", "message": "Không thể chuyển từ delivered sang pending_payment." } }
+```
+
+---
+
 ## Các endpoint cần implement
 
 | Method | Path | Permission | Service method |
@@ -69,6 +93,8 @@ public function index(Request $request, OrderService $service): ResourceCollecti
 
 ### Order status transition
 
+**Artisan:** Thêm method `transition()` vào `app/Services/OrderService.php` (đã tạo ở task 05-order)
+
 **Tại sao:** State machine enforce trực tiếp trong Service — không để Controller hay DB trigger kiểm soát transitions.
 
 **Cách làm:**
@@ -108,9 +134,13 @@ public function transition(Order $order, string $newStatus): Order
 - [ ] State machine enforce — không cho phép transition không hợp lệ
 - [ ] Invalid transition → 422 với message rõ ràng
 
+**Optimize:** State machine array lookup O(1) — không dùng nhiều if/else cho transition check.
+
 ---
 
 ### Health check (deep)
+
+**Artisan:** `php artisan make:controller HealthController`
 
 **Tại sao:** Ops cần endpoint để check app + infra healthy. `/health` (shallow) chỉ check app running. `/health/deep` check DB + Redis.
 
@@ -147,9 +177,13 @@ public function deep(): JsonResponse
 - [ ] `/health/deep` → 200 nếu DB + Redis ok, 503 nếu có lỗi
 - [ ] Deep health cần permission `view_health`
 
+**Optimize:** Shallow health (`GET /health`) không query DB — chỉ return 200. Deep health (`GET /health/deep`) mới query.
+
 ---
 
 ### AuditLog
+
+**Artisan:** Tạo thủ công: `touch app/Services/AuditLogService.php`
 
 **Tại sao:** Audit log append-only — chỉ có `list()`, không có `create/update/delete` từ API. Write audit log trong Service khi có action quan trọng.
 
