@@ -71,6 +71,8 @@ class GenerateEmbedding
 - [ ] Model `text-embedding-3-small` — không dùng `ada-002`
 - [ ] Throw exception nếu OpenAI request fail — Job sẽ retry
 
+**Optimize:** Batch embedding nếu cần embed nhiều chunks — 1 API call với array input thay vì nhiều calls.
+
 ---
 
 ### Action: RetrieveContext
@@ -108,6 +110,8 @@ class RetrieveContext
 ---
 
 ### Job: ProcessOutboxEvents
+
+**Artisan:** `php artisan make:job ProcessOutboxEvents`
 
 **Tại sao:** Outbox pattern — process embeddings async, không block product create/update. `FOR UPDATE SKIP LOCKED` cho phép nhiều worker song song.
 
@@ -172,9 +176,13 @@ Schedule::job(new ProcessOutboxEvents)->everyMinute();
 - [ ] Upsert embedding — re-index product không tạo duplicate
 - [ ] Retry tối đa 3 lần (`attempts < 3`)
 
+**Optimize:** `LIMIT 50 FOR UPDATE SKIP LOCKED` — không lock toàn bảng, worker song song không conflict. Adjust limit theo throughput cần thiết.
+
 ---
 
 ### Service: AiChatService
+
+**Artisan:** Tạo thủ công: `touch app/Services/AiChatService.php`
 
 **Tại sao:** Orchestrate embedding query + context retrieval + LLM call + rate limit check.
 
@@ -235,6 +243,8 @@ class AiChatService
 - [ ] Fallback phrase khi context rỗng: "Tôi không có thông tin này."
 - [ ] Daily limit 50 requests/user
 - [ ] Sources trả về để FE link đến product
+
+**Optimize:** Daily budget check bằng Redis atomic increment — không cần DB query cho rate limit.
 
 ---
 
