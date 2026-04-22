@@ -90,6 +90,8 @@ final class CartItem extends Model
 
 ### Service: CartService
 
+**Artisan:** Tạo thủ công: `touch app/Services/CartService.php`
+
 **Tại sao:** Stock check phải xảy ra khi add/update item. Logic này thuộc Service — không phải Model hay Controller.
 
 **Cách làm:**
@@ -159,6 +161,10 @@ class CartService
 
 ### Controller: CartController
 
+**Artisan:** `php artisan make:controller CartController`
+
+**Tại sao:** Controller là entry point HTTP — nhận FormRequest đã validated, delegate CartService, return CartResource. Không có logic.
+
 **Cách làm:**
 ```php
 class CartController extends Controller
@@ -214,6 +220,8 @@ class CartController extends Controller
 **Kết quả hoàn thành:**
 - [ ] `addItem` → 409 `INSUFFICIENT_STOCK` khi hết hàng với `details`
 - [ ] `show` load đủ relationship để render cart
+
+**Optimize:** `getOrCreate()` dùng `firstOrCreate` — không cần check-then-create, atomic.
 
 ---
 
