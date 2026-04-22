@@ -110,6 +110,8 @@ class ApplyVoucher
 
 ### Service: VoucherService
 
+**Artisan:** Tạo thủ công: `touch app/Services/VoucherService.php`
+
 **Tại sao:** Admin CRUD cho vouchers. Logic apply thuộc Action, không thuộc Service này.
 
 **Cách làm:**
@@ -146,6 +148,8 @@ class VoucherService
 **Kết quả hoàn thành:**
 - [ ] Preview không tăng `current_usage`
 - [ ] CRUD voucher chỉ admin có `manage_vouchers` permission
+
+**Optimize:** Preview không gọi atomic UPDATE — chỉ validate và calculateDiscount. Tránh lock DB row khi user chỉ xem preview.
 
 ---
 
