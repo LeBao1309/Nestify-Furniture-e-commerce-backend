@@ -95,9 +95,13 @@ class ReserveInventory
 - [ ] Throw `InsufficientStockException` với đủ context
 - [ ] Không dùng SELECT rồi UPDATE riêng — không thread-safe
 
+**Optimize:** Atomic UPDATE thay vì SELECT + UPDATE riêng — tránh race condition khi nhiều request cùng lúc mua sản phẩm cuối.
+
 ---
 
 ### Action: SnapshotOrderData
+
+**Artisan:** Tạo thủ công: `touch app/Actions/SnapshotOrderData.php`
 
 **Tại sao:** Order items phải immutable — nếu product đổi giá/tên sau này, order vẫn giữ đúng thông tin lúc mua.
 
@@ -164,9 +168,13 @@ class SnapshotOrderData
 - [ ] `unit_price` = giá tại thời điểm mua, không reference `product_variants.price`
 - [ ] Shipping address snapshot — tách hoàn toàn khỏi `addresses` table
 
+**Optimize:** Preload tất cả variants 1 query (`whereIn`) trước khi loop — không SELECT trong loop.
+
 ---
 
 ### Service: OrderService
+
+**Artisan:** Tạo thủ công: `touch app/Services/OrderService.php`
 
 **Tại sao:** Orchestrate các Actions trong 1 transaction. Controller chỉ gọi `OrderService::create()`.
 
@@ -216,9 +224,13 @@ class OrderService
 - [ ] Cancel release reserved inventory atomic
 - [ ] `cancel()` check ownership + status trước khi proceed
 
+**Optimize:** Transaction scope tối thiểu — chỉ wrap reserve + snapshot + voucher. Không wrap email notification (làm chậm transaction).
+
 ---
 
 ### Job: ReleaseExpiredReservations
+
+**Artisan:** `php artisan make:job ReleaseExpiredReservations`
 
 **Tại sao:** Order `pending_payment` quá 30 phút mà chưa thanh toán → release inventory để người khác có thể mua.
 
@@ -254,6 +266,8 @@ Schedule::job(new ReleaseExpiredReservations)->everyFiveMinutes();
 **Kết quả hoàn thành:**
 - [ ] Chạy mỗi 5 phút
 - [ ] Release inventory atomic với status update
+
+**Optimize:** Chunk expired orders nếu volume lớn — không load tất cả vào memory cùng lúc. Dùng `->chunk(100, fn($orders) => ...)`.
 
 ---
 
