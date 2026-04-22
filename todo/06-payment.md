@@ -80,6 +80,8 @@ interface PaymentGateway
 
 ### Gateway: PayOsGateway
 
+**Artisan:** Tạo thủ công: `touch app/Services/Payment/PayOsGateway.php`
+
 **Tại sao:** Implement PayOS-specific signature verification và API call.
 
 **Cách làm:**
@@ -141,11 +143,15 @@ class PayOsGateway implements PaymentGateway
 - [ ] `verifyCallback()` dùng `hash_equals()` — timing-safe comparison
 - [ ] Signature verify TRƯỚC khi xử lý bất kỳ data nào
 
+**Optimize:** `hash_equals()` cho signature comparison — timing-safe, tránh timing attack.
+
 ---
 
 ### WebhookController
 
-**Tại sao:** Thin controller — chỉ forward đến Service. Signature verify trong Service.
+**Artisan:** `php artisan make:controller WebhookController`
+
+**Tại sao:** Webhook endpoint không có auth middleware — gateway gọi trực tiếp, không có Bearer token. Security qua signature verify.
 
 **Cách làm:**
 ```php
@@ -181,9 +187,13 @@ class WebhookController extends Controller
 - [ ] Webhook route KHÔNG có `auth:sanctum` middleware
 - [ ] Luôn return 200 sau khi xử lý thành công — gateway retry nếu nhận non-2xx
 
+**Optimize:** Return 200 ngay cả khi lỗi business logic (chỉ 400 khi signature sai) — gateway không retry nếu nhận 200.
+
 ---
 
 ### Service: PaymentService (handleCallback)
+
+**Artisan:** Tạo thủ công: `touch app/Services/PaymentService.php`
 
 **Tại sao:** Idempotency + atomic order status update trong 1 transaction.
 
@@ -226,6 +236,8 @@ public function handleCallback(string $gatewaySlug, Request $request): void
 - [ ] Verify signature TRƯỚC khi insert
 - [ ] Idempotency check bằng `gateway_transaction_id` UNIQUE
 - [ ] Order status update atomic với Payment insert
+
+**Optimize:** Check `gateway_transaction_id` EXISTS trước khi bắt đầu transaction — tránh mở transaction cho duplicate callbacks.
 
 ---
 
