@@ -106,6 +106,10 @@ class ReviewService
 
 ### Controller: ReviewController
 
+**Artisan:** `php artisan make:controller ReviewController`
+
+**Tại sao:** Controller delegate ReviewService — không có business logic. Verify purchase check là trách nhiệm của Service.
+
 **Cách làm:**
 ```php
 class ReviewController extends Controller
@@ -140,6 +144,8 @@ class ReviewController extends Controller
 - [ ] `index` chỉ trả approved reviews — public
 - [ ] `store` → 403 nếu chưa mua, 409 nếu đã review
 - [ ] `store` → 201 sau khi tạo thành công
+
+**Optimize:** `actingAs()` trong test — không tạo token thủ công.
 
 ---
 
