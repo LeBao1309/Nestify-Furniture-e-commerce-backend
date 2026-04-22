@@ -98,6 +98,8 @@ final class Category extends Model
 
 ### Observer: ProductObserver
 
+**Artisan:** `php artisan make:observer ProductObserver --model=Product`
+
 **Tại sao:** Khi product thay đổi `name`, `description`, `attributes` → phải re-embed. Dùng outbox pattern để đảm bảo atomic với product UPDATE (cùng transaction).
 
 **Cách làm:**
@@ -136,10 +138,17 @@ Product::observe(ProductObserver::class);
 - [ ] Observer chỉ write outbox khi relevant fields thay đổi
 - [ ] OutboxEvent tạo trong cùng transaction với Product::create/update
 
+**Optimize:** `wasChanged(['name', 'description', 'attributes'])` — chỉ write outbox khi relevant fields đổi. Không write nếu chỉ `updated_at` thay đổi.
+
 ---
 
 ### Service: ProductService (key methods)
 
+**Artisan:** Tạo thủ công: `touch app/Services/ProductService.php`
+
+**Tại sao:** Business logic (filter, search, create) tập trung ở Service — Controller chỉ delegate, không xử lý query trực tiếp.
+
+**Cách làm:**
 ```php
 class ProductService
 {
@@ -200,6 +209,11 @@ class ProductService
 
 ### JsonResource: ProductVariantResource
 
+**Artisan:** `php artisan make:resource ProductVariantResource`
+
+**Tại sao:** Resource transform model thành API response — ẩn internal fields (`reserved_quantity`) và tính toán derived fields (`stock`).
+
+**Cách làm:**
 ```php
 class ProductVariantResource extends JsonResource
 {
@@ -221,6 +235,8 @@ class ProductVariantResource extends JsonResource
 **Kết quả hoàn thành:**
 - [ ] `stock` = `stock_quantity - reserved_quantity` — không expose raw reserved count cho FE
 - [ ] Không expose `reserved_quantity` — internal field
+
+**Optimize:** `stock_quantity - reserved_quantity` tính trong Resource — không expose raw reserved count, FE chỉ thấy available stock.
 
 ---
 
