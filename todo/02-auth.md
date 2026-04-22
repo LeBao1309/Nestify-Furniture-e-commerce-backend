@@ -92,6 +92,8 @@ class ForceJsonResponse
 
 ### Middleware: CheckPermission
 
+**Artisan:** `php artisan make:middleware CheckPermission`
+
 **Tại sao:** Gate thô cho admin endpoints — check user có permission slug không. Policy (fine-grained) xử lý ownership ở Controller.
 
 **Cách làm:**
@@ -114,9 +116,13 @@ class CheckPermission
 - [ ] Route không có user (unauthenticated) → 403 (Sanctum đã chặn 401 trước đó)
 - [ ] User không có permission → 403 với error code `FORBIDDEN`
 
+**Optimize:** `$request->user()?->can()` dùng `?->` — nếu không có user (unauthenticated), không throw null error, trả về false.
+
 ---
 
 ### Service: AuthService
+
+**Artisan:** Tạo thủ công: `touch app/Services/AuthService.php`
 
 **Tại sao:** Logic login/register không thuộc Controller. AuthService orchestrate User model + Sanctum token + email notification.
 
@@ -175,6 +181,10 @@ class AuthService
 
 ### Controller: AuthController
 
+**Artisan:** `php artisan make:controller AuthController`
+
+**Tại sao:** Controller là entry point HTTP — nhận FormRequest đã validated, delegate AuthService, return UserResource. Không có business logic.
+
 **Cách làm:**
 ```php
 class AuthController extends Controller
@@ -226,10 +236,17 @@ class AuthController extends Controller
 - [ ] `logout` → 204 no content
 - [ ] `me` load roles
 
+**Optimize:** Method injection cho Service — không inject qua constructor vì controller có nhiều method ít liên quan.
+
 ---
 
 ### Feature Tests
 
+**Artisan:** `php artisan make:test AuthTest`
+
+**Tại sao:** Feature tests verify toàn bộ HTTP stack — middleware, validation, response shape. Unit test không đủ cho auth flow.
+
+**Cách làm:**
 ```php
 class AuthTest extends TestCase
 {
@@ -269,6 +286,12 @@ class AuthTest extends TestCase
     }
 }
 ```
+
+**Kết quả hoàn thành:**
+- [ ] Tất cả test cases xanh
+- [ ] `RefreshDatabase` trait để isolate tests
+
+**Optimize:** `actingAs($user)` thay vì tạo token thủ công — nhanh hơn và không cần DB insert token.
 
 ---
 
