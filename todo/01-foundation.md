@@ -1,8 +1,14 @@
 # 01 — Foundation: Migrations + Models + RBAC
 
+## Overview
+
 > **Phụ thuộc:** Không có — đây là task đầu tiên.
 > **Complexity:** L — nhiều file nhưng không có business logic phức tạp.
 > **Unblocks:** Tất cả các domain khác.
+
+## Response contract
+
+Domain này không expose API endpoints. Nó tạo DB schema và Models mà tất cả domain khác dùng.
 
 ---
 
@@ -122,6 +128,10 @@ Schema::create('users', function (Blueprint $table) {
 
 ### Migration: roles, permissions, pivot tables
 
+**Artisan:** `php artisan make:migration create_roles_table` (3 migrations)
+
+**Tại sao:** RBAC cần 4 bảng: roles, permissions, và 2 pivot tables. Tách ra để dễ rollback từng bảng.
+
 **Cách làm:**
 ```php
 // roles
@@ -159,9 +169,15 @@ Schema::create('user_role', function (Blueprint $table) {
 - [ ] Composite primary key trên pivot tables
 - [ ] `cascadeOnDelete` trên pivot — xóa user/role thì pivot xóa theo
 
+**Optimize:** Composite primary key trên pivot — không cần id column, tiết kiệm index.
+
 ---
 
 ### Migration: products table
+
+**Artisan:** Đã tạo khi `make:model Product -m`
+
+**Tại sao:** `search_vector` GENERATED ALWAYS AS tự update — không cần trigger hay Observer để sync.
 
 **Cách làm:**
 ```php
@@ -187,9 +203,15 @@ DB::statement('CREATE INDEX products_search_vector_gin ON products USING GIN (se
 - [ ] GIN index cho cả `attributes` và `search_vector`
 - [ ] `restrictOnDelete` — không xóa category có products
 
+**Optimize:** GIN index cho JSONB và tsvector — B-tree không support array/text search.
+
 ---
 
 ### Migration: product_variants table
+
+**Artisan:** Đã tạo khi `make:model ProductVariant -m`
+
+**Tại sao:** CHECK constraint `reserved_quantity <= stock_quantity` enforce ở DB — không chỉ application.
 
 **Cách làm:**
 ```php
@@ -214,9 +236,15 @@ DB::statement('CREATE INDEX product_variants_attributes_gin ON product_variants 
 - [ ] CHECK constraint `reserved_quantity <= stock_quantity` — enforce ở DB level
 - [ ] `sku` UNIQUE
 
+**Optimize:** GIN index trên `attributes` JSONB cho filter theo color/material.
+
 ---
 
 ### Migration: orders table
+
+**Artisan:** Đã tạo khi `make:model Order -m`
+
+**Tại sao:** `voucher_id` nullable + nullOnDelete — voucher archived không làm mất order history.
 
 **Cách làm:**
 ```php
@@ -240,9 +268,15 @@ Schema::create('orders', function (Blueprint $table) {
 - [ ] `voucher_id` nullable + `nullOnDelete` — voucher archived không ảnh hưởng order cũ
 - [ ] `subtotal`, `discount_amount`, `total` precomputed tại thời điểm đặt
 
+**Optimize:** Composite index `(user_id, status)` — query "orders của user X với status Y" rất phổ biến.
+
 ---
 
 ### Migration: order_items table
+
+**Artisan:** Đã tạo khi `make:model OrderItem -m`
+
+**Tại sao:** `variant_snapshot` JSONB NOT NULL — bất biến sau khi tạo. Dù product rename hay delete, order item vẫn đúng.
 
 **Cách làm:**
 ```php
@@ -262,9 +296,15 @@ Schema::create('order_items', function (Blueprint $table) {
 - [ ] `variant_snapshot` JSONB NOT NULL — lưu full thông tin variant tại thời điểm mua
 - [ ] `variant_id` nullable + nullOnDelete — variant bị xóa không ảnh hưởng order history
 
+**Optimize:** `variant_id` nullable (nullOnDelete) — variant bị xóa không ảnh hưởng order history.
+
 ---
 
 ### Migration: payments table
+
+**Artisan:** Đã tạo khi `make:model Payment -m`
+
+**Tại sao:** `gateway_transaction_id` UNIQUE là idempotency key — gateway retry cùng callback không tạo duplicate payment.
 
 **Cách làm:**
 ```php
@@ -283,9 +323,15 @@ Schema::create('payments', function (Blueprint $table) {
 **Kết quả hoàn thành:**
 - [ ] `gateway_transaction_id` UNIQUE — ngăn duplicate payment từ retry callback
 
+**Optimize:** Index trên `order_id` — query "payments của order X" là thường xuyên.
+
 ---
 
 ### Migration: embeddings table
+
+**Artisan:** Đã tạo khi `make:model Embedding -m`
+
+**Tại sao:** HNSW index nhanh hơn IVFFlat cho dataset nhỏ-medium — không cần train trước.
 
 **Cách làm:**
 ```php
@@ -310,10 +356,17 @@ DB::statement('CREATE INDEX embeddings_hnsw ON embeddings USING hnsw (embedding 
 - [ ] HNSW index với `vector_cosine_ops`
 - [ ] UNIQUE `(entity_type, entity_id, chunk_index)` — upsert an toàn
 
+**Optimize:** UNIQUE `(entity_type, entity_id, chunk_index)` cho phép upsert — re-index không tạo duplicate.
+
 ---
 
 ### Model: User
 
+**Artisan:** Đã tạo khi `make:model User -m` (modify file có sẵn)
+
+**Tại sao:** `HasApiTokens` trait từ Sanctum — bắt buộc để `createToken()` hoạt động.
+
+**Cách làm:**
 ```php
 final class User extends Authenticatable
 {
@@ -355,10 +408,17 @@ final class User extends Authenticatable
 - [ ] `password` trong `$hidden` — không bao giờ xuất hiện trong response
 - [ ] `password` cast `hashed` — tự bcrypt khi set
 
+**Optimize:** `$with = []` không khai báo — không eager load roles mặc định. Load khi cần bằng `->load('roles')`.
+
 ---
 
 ### Model: Product
 
+**Artisan:** Đã tạo khi `make:model Product -m` (modify file có sẵn)
+
+**Tại sao:** `base_price` cast `decimal:2` trả string — tránh float precision error khi tính toán tiền.
+
+**Cách làm:**
 ```php
 final class Product extends Model
 {
@@ -380,10 +440,22 @@ final class Product extends Model
 }
 ```
 
+**Kết quả hoàn thành:**
+- [ ] `base_price` cast `decimal:2` — không dùng float
+- [ ] `scopeActive` và `scopeSearch` hoạt động
+- [ ] Relationships đầy đủ: category, variants, media, reviews
+
+**Optimize:** Không dùng `$with` — eager load tùy context. List endpoint cần thumbnail, detail endpoint cần variants+media.
+
 ---
 
 ### Seeder: RolePermissionSeeder
 
+**Artisan:** `php artisan make:seeder RolePermissionSeeder`
+
+**Tại sao:** Seed roles + permissions là foundation cho tất cả RBAC check trong app. Chạy trước AdminUserSeeder.
+
+**Cách làm:**
 ```php
 class RolePermissionSeeder extends Seeder
 {
@@ -409,6 +481,13 @@ class RolePermissionSeeder extends Seeder
     }
 }
 ```
+
+**Kết quả hoàn thành:**
+- [ ] Roles `admin` và `staff` được tạo
+- [ ] `admin` có tất cả permissions
+- [ ] `staff` có `manage_orders` và `moderate_reviews`
+
+**Optimize:** `firstOrCreate` thay vì `create` — seeder idempotent, re-run không duplicate.
 
 ---
 
