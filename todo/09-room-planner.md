@@ -96,9 +96,13 @@ final class RoomSceneItem extends Model
 - [ ] Position/rotation/scale có type `decimal:2`
 - [ ] `is_public` cast boolean
 
+**Optimize:** `share_token` nullable — chỉ generate khi user share. Không generate random string khi create.
+
 ---
 
 ### Service: RoomSceneService
+
+**Artisan:** Tạo thủ công: `touch app/Services/RoomSceneService.php`
 
 **Tại sao:** Ownership check + share token generation + convert to order đều có logic đáng tách vào Service.
 
@@ -153,6 +157,10 @@ class RoomSceneService
 
 ### Controller: RoomSceneController
 
+**Artisan:** `php artisan make:controller RoomSceneController`
+
+**Tại sao:** Controller xử lý ownership check qua Policy — `$this->authorize('update', $scene)` trước khi gọi Service.
+
 **Cách làm:**
 ```php
 class RoomSceneController extends Controller
@@ -186,6 +194,8 @@ class RoomSceneController extends Controller
 **Kết quả hoàn thành:**
 - [ ] `showByToken` không cần auth middleware
 - [ ] `share()` → scene có `share_token` và `is_public = true`
+
+**Optimize:** Policy authorize thay vì check `$scene->user_id === $user->id` trong Controller — tái sử dụng được, testable riêng.
 
 ---
 
