@@ -1,5 +1,5 @@
 # =============================================================
-# PRODUCTION OVERRIDE
+# PRODUCTION OVERLAY
 # Usage: docker compose -f docker-compose.yml -f docker-compose.prod.yml <command>
 # Requires env vars: IMAGE_TAG, GHCR_OWNER (in /opt/nestify/.env)
 # =============================================================
@@ -12,10 +12,8 @@ services:
     volumes:
       - nestify_storage:/var/www/storage
       - /opt/nestify/.env:/var/www/.env:ro
-    environment:
-      - COMPOSER_ALLOW_SUPERUSER=1
 
-  # ----- Nginx (prod config, không mount source) -----
+  # ----- Nginx (prod config, port 80 only) -----
   nginx:
     ports:
       - "80:80"
@@ -49,7 +47,10 @@ services:
     restart: unless-stopped
     command: ["sh", "-c", "while true; do php artisan schedule:run; sleep 60; done"]
     depends_on:
-      - app
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     volumes:
       - nestify_storage:/var/www/storage
       - /opt/nestify/.env:/var/www/.env:ro
@@ -58,3 +59,6 @@ services:
 
 volumes:
   nestify_storage:
+
+networks:
+  furniture_net:
