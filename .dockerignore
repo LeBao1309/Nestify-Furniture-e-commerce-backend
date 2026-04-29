@@ -9,9 +9,17 @@ storage/logs/
 storage/framework/cache/
 storage/framework/sessions/
 storage/framework/views/
+storage/app/
 bootstrap/cache/
 *.log
+*.md
 docker-compose*.yml
 docs/
 tests/
 .phpunit.result.cache
+.phpunit.cache
+scaffold.sh
+Makefile
+.idea
+.vscode
+auth.json
