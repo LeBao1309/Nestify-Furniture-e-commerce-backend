@@ -1,11 +1,9 @@
 FROM php:8.3-fpm-alpine
 
 # -------------------------------------------------------
-# System dependencies
+# Runtime system dependencies
 # -------------------------------------------------------
 RUN apk add --no-cache \
-    git \
-    curl \
     zip \
     unzip \
     libpq-dev \
@@ -15,30 +13,34 @@ RUN apk add --no-cache \
     libjpeg-turbo-dev \
     libpng-dev \
     libwebp-dev \
-    oniguruma-dev \
-    linux-headers \
-    $PHPIZE_DEPS
+    oniguruma-dev
 
 # -------------------------------------------------------
-# PHP extensions
+# PHP extensions + PECL redis
+# [Decision Log] Build deps installed in virtual group và xóa sau compile
+# để giảm image size ~100 MB so với dev Dockerfile.
 # -------------------------------------------------------
-RUN docker-php-ext-configure gd \
-        --with-freetype \
-        --with-jpeg \
-        --with-webp \
+RUN apk add --no-cache --virtual .build-deps \
+        git \
+        linux-headers \
+        $PHPIZE_DEPS \
+    && docker-php-ext-configure gd \
+            --with-freetype \
+            --with-jpeg \
+            --with-webp \
     && docker-php-ext-install -j$(nproc) \
-        pdo_pgsql \
-        pgsql \
-        zip \
-        intl \
-        mbstring \
-        gd \
-        bcmath \
-        opcache \
-        pcntl
-
-RUN pecl install redis \
-    && docker-php-ext-enable redis
+            pdo_pgsql \
+            pgsql \
+            zip \
+            intl \
+            mbstring \
+            gd \
+            bcmath \
+            opcache \
+            pcntl \
+    && pecl install redis \
+    && docker-php-ext-enable redis \
+    && apk del .build-deps
 
 # -------------------------------------------------------
 # Composer
@@ -57,12 +59,18 @@ WORKDIR /var/www
 
 COPY --chown=www-data:www-data . .
 
+# [Decision Log] --no-dev bỏ dev tools; --prefer-dist dùng zip archive, không cần git clone.
+# Composer binary xóa sau install — không cần trong production container.
+# chown vendor/ vì composer install tạo vendor/ dưới root user.
 RUN composer install \
         --no-dev \
+        --prefer-dist \
         --optimize-autoloader \
         --no-interaction \
         --no-progress \
-    && chown -R www-data:www-data storage bootstrap/cache \
+    && rm /usr/bin/composer \
+    && chown -R www-data:www-data vendor \
     && chmod -R 775 storage bootstrap/cache
 
+# [Decision Log] Drop to non-root — PHP-FPM không cần root trong production.
 USER www-data
