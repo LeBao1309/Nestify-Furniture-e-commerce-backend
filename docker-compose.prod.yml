@@ -1,0 +1,60 @@
+# =============================================================
+# PRODUCTION OVERRIDE
+# Usage: docker compose -f docker-compose.yml -f docker-compose.prod.yml <command>
+# Requires env vars: IMAGE_TAG, GHCR_OWNER (in /opt/nestify/.env)
+# =============================================================
+
+services:
+
+  # ----- PHP-FPM (production image từ ghcr.io) -----
+  app:
+    image: ghcr.io/${GHCR_OWNER:-lequanggiabao}/nestify-app:${IMAGE_TAG:-latest}
+    volumes:
+      - nestify_storage:/var/www/storage
+      - /opt/nestify/.env:/var/www/.env:ro
+    environment:
+      - COMPOSER_ALLOW_SUPERUSER=1
+
+  # ----- Nginx (prod config, không mount source) -----
+  nginx:
+    ports:
+      - "80:80"
+    volumes:
+      - ./docker/nginx/prod.conf:/etc/nginx/conf.d/default.conf:ro
+
+  # ----- Mailpit: tắt trong production -----
+  mailpit:
+    profiles:
+      - dev
+
+  # ----- Queue Worker -----
+  queue:
+    image: ghcr.io/${GHCR_OWNER:-lequanggiabao}/nestify-app:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    command: ["php", "artisan", "queue:work", "--sleep=3", "--tries=3", "--max-time=3600"]
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - nestify_storage:/var/www/storage
+      - /opt/nestify/.env:/var/www/.env:ro
+    networks:
+      - furniture_net
+
+  # ----- Scheduler -----
+  scheduler:
+    image: ghcr.io/${GHCR_OWNER:-lequanggiabao}/nestify-app:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    command: ["sh", "-c", "while true; do php artisan schedule:run; sleep 60; done"]
+    depends_on:
+      - app
+    volumes:
+      - nestify_storage:/var/www/storage
+      - /opt/nestify/.env:/var/www/.env:ro
+    networks:
+      - furniture_net
+
+volumes:
+  nestify_storage:

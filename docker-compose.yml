@@ -48,7 +48,7 @@ services:
     container_name: furniture_db
     restart: unless-stopped
     ports:
-      - "${DB_PORT:-5432}:5432"
+      - "127.0.0.1:${DB_PORT:-5432}:5432"
     environment:
       POSTGRES_DB: ${DB_DATABASE:-furniture}
       POSTGRES_USER: ${DB_USERNAME:-furniture}
@@ -69,7 +69,7 @@ services:
     container_name: furniture_redis
     restart: unless-stopped
     ports:
-      - "${REDIS_PORT:-6379}:6379"
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
     volumes:
       - furniture_redis_data:/data
     healthcheck:
