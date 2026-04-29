@@ -1,0 +1,1154 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Nestify — Tài liệu tổng quan dự án</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Segoe UI', Arial, sans-serif;
+      font-size: 13pt;
+      line-height: 1.7;
+      color: #1a1a1a;
+      background: #fff;
+      max-width: 900px;
+      margin: 0 auto;
+      padding: 40px 50px;
+    }
+
+    /* ---- Cover ---- */
+    .cover {
+      text-align: center;
+      padding: 60px 0 80px;
+      border-bottom: 3px solid #2563eb;
+      margin-bottom: 50px;
+    }
+    .cover .tag {
+      display: inline-block;
+      background: #dbeafe;
+      color: #1d4ed8;
+      font-size: 10pt;
+      font-weight: 600;
+      letter-spacing: 2px;
+      text-transform: uppercase;
+      padding: 4px 14px;
+      border-radius: 20px;
+      margin-bottom: 20px;
+    }
+    .cover h1 {
+      font-size: 42pt;
+      font-weight: 800;
+      color: #0f172a;
+      letter-spacing: -1px;
+    }
+    .cover .subtitle {
+      font-size: 16pt;
+      color: #475569;
+      margin-top: 10px;
+    }
+    .cover .meta {
+      margin-top: 30px;
+      font-size: 11pt;
+      color: #64748b;
+    }
+    .cover .meta span { margin: 0 12px; }
+
+    /* ---- Headings ---- */
+    h1 { font-size: 22pt; color: #0f172a; margin: 40px 0 12px; padding-bottom: 8px; border-bottom: 2px solid #e2e8f0; }
+    h2 { font-size: 16pt; color: #1e3a5f; margin: 30px 0 10px; }
+    h3 { font-size: 13pt; color: #334155; margin: 22px 0 8px; font-weight: 700; }
+    h4 { font-size: 12pt; color: #475569; margin: 16px 0 6px; font-weight: 600; }
+
+    /* ---- TOC ---- */
+    .toc {
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      padding: 24px 32px;
+      margin-bottom: 50px;
+    }
+    .toc h2 { margin-top: 0; border-bottom: none; font-size: 13pt; color: #64748b; letter-spacing: 1px; text-transform: uppercase; }
+    .toc ol { margin-top: 12px; padding-left: 20px; }
+    .toc li { margin: 6px 0; font-size: 12pt; }
+    .toc li a { color: #2563eb; text-decoration: none; }
+
+    /* ---- Callout boxes ---- */
+    .callout {
+      border-left: 4px solid #2563eb;
+      background: #eff6ff;
+      padding: 14px 18px;
+      border-radius: 0 6px 6px 0;
+      margin: 16px 0;
+    }
+    .callout.green { border-color: #16a34a; background: #f0fdf4; }
+    .callout.amber { border-color: #d97706; background: #fffbeb; }
+    .callout p { margin: 0; font-size: 12pt; }
+    .callout strong { color: #1e40af; }
+    .callout.green strong { color: #166534; }
+    .callout.amber strong { color: #92400e; }
+
+    /* ---- Tables ---- */
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 16px 0 24px;
+      font-size: 12pt;
+    }
+    th {
+      background: #1e3a5f;
+      color: #fff;
+      font-weight: 600;
+      padding: 10px 14px;
+      text-align: left;
+    }
+    td { padding: 9px 14px; border-bottom: 1px solid #e2e8f0; vertical-align: top; }
+    tr:nth-child(even) td { background: #f8fafc; }
+    tr:hover td { background: #eff6ff; }
+
+    /* ---- Code / pre ---- */
+    pre, code {
+      font-family: 'Consolas', 'Courier New', monospace;
+      font-size: 11pt;
+    }
+    pre {
+      background: #0f172a;
+      color: #e2e8f0;
+      padding: 16px 20px;
+      border-radius: 6px;
+      overflow-x: auto;
+      margin: 14px 0;
+      line-height: 1.5;
+    }
+    code {
+      background: #f1f5f9;
+      color: #dc2626;
+      padding: 2px 6px;
+      border-radius: 4px;
+    }
+    pre code { background: none; color: #e2e8f0; padding: 0; }
+
+    /* ---- Role badges ---- */
+    .badge {
+      display: inline-block;
+      font-size: 10pt;
+      font-weight: 700;
+      padding: 3px 10px;
+      border-radius: 4px;
+      letter-spacing: 0.5px;
+    }
+    .badge-blue   { background: #dbeafe; color: #1d4ed8; }
+    .badge-green  { background: #dcfce7; color: #166534; }
+    .badge-red    { background: #fee2e2; color: #b91c1c; }
+    .badge-amber  { background: #fef3c7; color: #92400e; }
+    .badge-purple { background: #f3e8ff; color: #7e22ce; }
+    .badge-gray   { background: #f1f5f9; color: #475569; }
+
+    /* ---- Feature blocks ---- */
+    .feature-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+      margin: 16px 0;
+    }
+    .feature-card {
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      padding: 16px 18px;
+      background: #fff;
+    }
+    .feature-card h4 { margin-top: 0; color: #1e3a5f; }
+    .feature-card ul { padding-left: 18px; margin-top: 8px; }
+    .feature-card li { margin: 4px 0; font-size: 12pt; }
+
+    /* ---- Domain sections ---- */
+    .domain-header {
+      background: #1e3a5f;
+      color: white;
+      padding: 8px 16px;
+      border-radius: 6px 6px 0 0;
+      font-weight: 700;
+      font-size: 12pt;
+      margin-top: 20px;
+    }
+    .domain-body {
+      border: 1px solid #cbd5e1;
+      border-top: none;
+      border-radius: 0 0 6px 6px;
+      padding: 14px 16px;
+      background: #f8fafc;
+    }
+    .domain-body ul { padding-left: 20px; }
+    .domain-body li { margin: 5px 0; font-size: 12pt; }
+
+    /* ---- ERD diagram (text-based) ---- */
+    .erd-section { margin: 12px 0; }
+    .erd-section h4 {
+      background: #f1f5f9;
+      padding: 6px 12px;
+      border-radius: 4px;
+      font-size: 11pt;
+      color: #334155;
+    }
+    .erd-table {
+      font-family: 'Consolas', monospace;
+      font-size: 10pt;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      padding: 10px 14px;
+      border-radius: 4px;
+      margin: 6px 0;
+      line-height: 1.8;
+    }
+
+    /* ---- Use case list ---- */
+    .uc-list { list-style: none; padding: 0; }
+    .uc-list li {
+      padding: 8px 12px;
+      border-left: 3px solid #93c5fd;
+      margin: 6px 0;
+      background: #f8fafc;
+      border-radius: 0 4px 4px 0;
+      font-size: 12pt;
+    }
+    .uc-list li strong { color: #1e3a5f; }
+
+    /* ---- Page break hint ---- */
+    .page-break { border-top: 2px dashed #e2e8f0; margin: 50px 0 40px; }
+
+    /* ---- Footer ---- */
+    .footer {
+      margin-top: 60px;
+      padding-top: 20px;
+      border-top: 1px solid #e2e8f0;
+      text-align: center;
+      color: #94a3b8;
+      font-size: 11pt;
+    }
+
+    ul, ol { padding-left: 22px; }
+    li { margin: 5px 0; }
+    p { margin: 10px 0; }
+    strong { color: #0f172a; }
+  </style>
+</head>
+<body>
+
+<!-- ========== COVER ========== -->
+<div class="cover">
+  <div class="tag">Đồ án tốt nghiệp</div>
+  <h1>Nestify</h1>
+  <div class="subtitle">Hệ thống thương mại điện tử đồ nội thất<br>với 3D Room Planner &amp; AI Chatbot</div>
+  <div class="meta">
+    <span>📅 Năm học 2025–2026</span>
+    <span>🛠 Laravel 13 · React · PostgreSQL · Docker</span>
+  </div>
+</div>
+
+<!-- ========== TOC ========== -->
+<div class="toc">
+  <h2>Mục lục</h2>
+  <ol>
+    <li><a href="#s1">Tổng quan &amp; Ý tưởng</a></li>
+    <li><a href="#s2">Công nghệ sử dụng</a></li>
+    <li><a href="#s3">Kiến trúc hệ thống</a></li>
+    <li><a href="#s4">Actors, Roles &amp; Phân quyền</a></li>
+    <li><a href="#s5">Use Cases — Chức năng chi tiết</a></li>
+    <li><a href="#s6">ERD — Thiết kế cơ sở dữ liệu</a></li>
+    <li><a href="#s7">API Overview</a></li>
+    <li><a href="#s8">Triển khai (Deployment)</a></li>
+  </ol>
+</div>
+
+
+<!-- ========== SECTION 1: OVERVIEW ========== -->
+<h1 id="s1">1. Tổng quan &amp; Ý tưởng</h1>
+
+<h2>1.1 Bối cảnh</h2>
+<p>
+  <strong>Nestify</strong> là hệ thống thương mại điện tử chuyên bán đồ nội thất, được phát triển như đồ án tốt nghiệp năm học 2025–2026.
+  Dự án bao gồm <strong>Backend API</strong> (Laravel 13, repo này) và <strong>Frontend SPA</strong> (React, repo riêng).
+</p>
+<p>
+  Ngành nội thất có đặc thù riêng: khách hàng cần thấy sản phẩm trong không gian thực tế trước khi quyết định mua.
+  Đây là bài toán mà các sàn TMĐT thông thường chưa giải quyết tốt. Nestify giải quyết bằng hai tính năng đặc trưng:
+</p>
+
+<h2>1.2 Hai tính năng phân biệt</h2>
+
+<div class="callout green">
+  <p><strong>🏠 3D Room Planner</strong><br>
+  Khách tạo phòng ảo với kích thước thực tế (dài × rộng × cao), kéo thả mô hình 3D sản phẩm (<code>.glb</code>) vào phòng,
+  xem trước tổng thể trước khi đặt hàng. Có thể lưu, chia sẻ qua link, và <strong>convert trực tiếp thành đơn hàng</strong>.</p>
+</div>
+
+<div class="callout">
+  <p><strong>🤖 AI Chatbot (RAG)</strong><br>
+  Trả lời câu hỏi ngữ nghĩa về sản phẩm: độ bền, chất liệu, kích thước, so sánh, gợi ý phối phòng.
+  Nguồn dữ liệu: mô tả sản phẩm + đánh giá thực từ khách đã mua. Dùng OpenAI Embeddings + pgvector cho similarity search.</p>
+</div>
+
+<h2>1.3 Các chức năng chính</h2>
+<div class="feature-grid">
+  <div class="feature-card">
+    <h4>🛍 Catalog &amp; Tìm kiếm</h4>
+    <ul>
+      <li>Category 2 cấp</li>
+      <li>Full-text search (PostgreSQL tsvector)</li>
+      <li>Faceted filter bằng JSONB attributes</li>
+      <li>Variants (màu, chất liệu, kích thước)</li>
+    </ul>
+  </div>
+  <div class="feature-card">
+    <h4>🛒 Giỏ hàng &amp; Đặt hàng</h4>
+    <ul>
+      <li>Giỏ hàng DB-backed (không mất khi đóng trình duyệt)</li>
+      <li>Áp mã giảm giá, chọn địa chỉ</li>
+      <li>Snapshot giá + địa chỉ tại thời điểm đặt</li>
+      <li>Retry payment nhiều lần</li>
+    </ul>
+  </div>
+  <div class="feature-card">
+    <h4>💳 Thanh toán</h4>
+    <ul>
+      <li>Tích hợp PayOS (nội địa)</li>
+      <li>Tích hợp Stripe (quốc tế)</li>
+      <li>Idempotency chống double-charge</li>
+      <li>Webhook HMAC verification</li>
+    </ul>
+  </div>
+  <div class="feature-card">
+    <h4>🎟 Voucher</h4>
+    <ul>
+      <li>Percentage (có cap) &amp; Fixed amount</li>
+      <li>Giới hạn toàn hệ thống &amp; per-user</li>
+      <li>Chống race condition bằng atomic DB update</li>
+    </ul>
+  </div>
+  <div class="feature-card">
+    <h4>⭐ Review &amp; Đánh giá</h4>
+    <ul>
+      <li>Chỉ khách đã mua mới review được</li>
+      <li>Moderation: pending → approved / rejected</li>
+      <li>Comment trả lời review (1 cấp)</li>
+    </ul>
+  </div>
+  <div class="feature-card">
+    <h4>👤 Tài khoản</h4>
+    <ul>
+      <li>Đăng ký, đăng nhập, verify email</li>
+      <li>Quản lý nhiều địa chỉ giao hàng</li>
+      <li>Người đặt có thể khác người nhận</li>
+    </ul>
+  </div>
+  <div class="feature-card">
+    <h4>📦 Quản lý kho</h4>
+    <ul>
+      <li>stock_quantity, reserved_quantity</li>
+      <li>Đặt chỗ tự động khi tạo đơn</li>
+      <li>Tự động giải phóng sau 30 phút nếu chưa thanh toán</li>
+    </ul>
+  </div>
+  <div class="feature-card">
+    <h4>🔐 Admin &amp; Audit</h4>
+    <ul>
+      <li>RBAC: nhiều role, nhiều permission per role</li>
+      <li>Quản lý sản phẩm, đơn hàng, voucher, review</li>
+      <li>Audit log mọi thao tác quan trọng</li>
+    </ul>
+  </div>
+</div>
+
+<h2>1.4 Ngoài phạm vi MVP</h2>
+<p>Các tính năng <em>không</em> có trong phiên bản đồ án:</p>
+<ul>
+  <li>Đa ngôn ngữ (i18n), đa tiền tệ</li>
+  <li>Mobile app native</li>
+  <li>Affiliate / referral program</li>
+  <li>Live chat hỗ trợ con người</li>
+  <li>Analytics dashboard nâng cao</li>
+</ul>
+
+<div class="page-break"></div>
+
+<!-- ========== SECTION 2: TECH STACK ========== -->
+<h1 id="s2">2. Công nghệ sử dụng (Tech Stack)</h1>
+
+<table>
+  <tr><th>Layer</th><th>Công nghệ</th><th>Lý do chọn</th></tr>
+  <tr>
+    <td><strong>Frontend</strong></td>
+    <td>React SPA — deploy trên Vercel</td>
+    <td>Tách UI khỏi BE, scale độc lập, Vercel miễn phí cho SPA</td>
+  </tr>
+  <tr>
+    <td><strong>Backend</strong></td>
+    <td>Laravel 13 (PHP 8.3+)</td>
+    <td>Ecosystem mature, convention rõ ràng, nhiều built-in (Sanctum, Queue, Events)</td>
+  </tr>
+  <tr>
+    <td><strong>Database</strong></td>
+    <td>PostgreSQL 16 + pgvector</td>
+    <td>Full-text search + vector search + relational trong 1 database; bớt infra</td>
+  </tr>
+  <tr>
+    <td><strong>Cache / Session</strong></td>
+    <td>Redis 7</td>
+    <td>In-memory, sub-ms latency, hỗ trợ Redis INCR cho token budget</td>
+  </tr>
+  <tr>
+    <td><strong>Queue</strong></td>
+    <td>Laravel Queue — database driver</td>
+    <td>SKIP LOCKED trên PostgreSQL đủ cho scale hiện tại; bớt failure point</td>
+  </tr>
+  <tr>
+    <td><strong>Media / 3D</strong></td>
+    <td>Cloudinary</td>
+    <td>CDN + image optimization + lưu .glb file; direct-upload không qua server</td>
+  </tr>
+  <tr>
+    <td><strong>AI Embeddings</strong></td>
+    <td>OpenAI text-embedding-3-small</td>
+    <td>1536 dimensions, ~5× rẻ hơn ada-002</td>
+  </tr>
+  <tr>
+    <td><strong>AI Chat</strong></td>
+    <td>OpenAI gpt-4o-mini</td>
+    <td>Cost/quality tốt cho RAG use case</td>
+  </tr>
+  <tr>
+    <td><strong>Auth</strong></td>
+    <td>Laravel Sanctum</td>
+    <td>Personal access token cho SPA, không cần session</td>
+  </tr>
+  <tr>
+    <td><strong>Email (dev)</strong></td>
+    <td>Mailpit</td>
+    <td>Fake SMTP local, có UI xem mail trong browser</td>
+  </tr>
+  <tr>
+    <td><strong>Email (prod)</strong></td>
+    <td>Resend / MailerSend</td>
+    <td>Transactional email, free tier đủ cho đồ án</td>
+  </tr>
+  <tr>
+    <td><strong>Payment</strong></td>
+    <td>PayOS + Stripe</td>
+    <td>PayOS cho nội địa VN, Stripe cho quốc tế</td>
+  </tr>
+  <tr>
+    <td><strong>Error monitoring</strong></td>
+    <td>Sentry</td>
+    <td>Centralized error tracking, PII scrubber tích hợp</td>
+  </tr>
+  <tr>
+    <td><strong>Containerization</strong></td>
+    <td>Docker Compose</td>
+    <td>Dev environment reproducible, prod cùng stack trên VPS</td>
+  </tr>
+  <tr>
+    <td><strong>CI/CD</strong></td>
+    <td>GitHub Actions</td>
+    <td>Free, tích hợp với ghcr.io cho Docker image registry</td>
+  </tr>
+  <tr>
+    <td><strong>Infra prod</strong></td>
+    <td>GCP e2-medium → Azure VM (Ubuntu 22.04)</td>
+    <td>GCP free trial cho giai đoạn đầu, chuyển Azure sau bảo vệ</td>
+  </tr>
+</table>
+
+<h2>2.1 Các quyết định kiến trúc quan trọng</h2>
+
+<h3>PostgreSQL thay vì Elasticsearch + Pinecone</h3>
+<p>
+  Không dùng Elasticsearch (full-text) + Pinecone (vector) + PostgreSQL (relational) riêng biệt.
+  Dùng PostgreSQL 16 cho cả 3: relational data, full-text qua <code>tsvector</code>, vector similarity qua extension <code>pgvector</code>.
+  Scale hiện tại không cần &gt;1M vector — pgvector với HNSW index đủ. Bớt 2 service = bớt complexity vận hành.
+</p>
+
+<h3>Queue driver = database, không phải Redis</h3>
+<p>
+  Redis đã dùng cho cache + session. Nếu Redis down, queue vẫn chạy qua PostgreSQL.
+  Job volume nhỏ (embedding sync, email, release reservation) — database driver đủ nhanh.
+</p>
+
+<h3>Outbox pattern thay vì Debezium/Kafka</h3>
+<p>
+  Khi product/review thay đổi cần sync vector embedding: Observer Laravel ghi event vào bảng <code>outbox_events</code>,
+  scheduler polling mỗi phút xử lý. Không cần Kafka infrastructure cho scale hiện tại.
+</p>
+
+<h3>Cloudinary direct upload</h3>
+<p>
+  Không upload file qua Laravel server. Client lấy signed URL từ BE, upload thẳng lên Cloudinary.
+  Cloudinary webhook báo về khi xong. Laravel chỉ nhận URL, không làm proxy — tiết kiệm bandwidth và RAM.
+</p>
+
+<div class="page-break"></div>
+
+<!-- ========== SECTION 3: ARCHITECTURE ========== -->
+<h1 id="s3">3. Kiến trúc hệ thống</h1>
+
+<h2>3.1 Tổng quan phân tầng</h2>
+<pre>
+React SPA (Vercel)
+      │  HTTPS — Bearer Token (Sanctum)
+      ▼
+Nginx 1.27 (reverse proxy)
+      │
+      ▼
+PHP-FPM 8.3 — Laravel 13
+      │
+      ├── Routes → Middleware → Controller → Service → Model
+      │                                         │
+      │                                      Action (reusable business units)
+      │                                         │
+      │                                      Observer → outbox_events table
+      │                                                        │
+      │                                               Scheduler (cron) → Job Queue
+      │
+      ├── PostgreSQL 16 (pgvector) — Relational + Full-text + Vector
+      ├── Redis 7 — Cache + Session + Rate limit counters
+      └── Cloudinary — Media CDN (images, video, .glb 3D models)
+</pre>
+
+<h2>3.2 Trách nhiệm từng layer</h2>
+
+<table>
+  <tr><th>Layer</th><th>Trách nhiệm</th><th>Không được làm</th></tr>
+  <tr>
+    <td><strong>Controller</strong></td>
+    <td>Nhận FormRequest đã validate, gọi Service, trả Resource</td>
+    <td>Business logic, query DB trực tiếp, gọi external API</td>
+  </tr>
+  <tr>
+    <td><strong>FormRequest</strong></td>
+    <td>Validate input, authorize</td>
+    <td>Business logic</td>
+  </tr>
+  <tr>
+    <td><strong>Service</strong></td>
+    <td>Orchestrate Actions + Models, wrap DB transaction</td>
+    <td>Gọi Service khác trực tiếp, biết đến HTTP Request/Response</td>
+  </tr>
+  <tr>
+    <td><strong>Action</strong></td>
+    <td>Single-purpose, reusable across Services (execute())</td>
+    <td>Tạo nếu chỉ dùng ở 1 nơi</td>
+  </tr>
+  <tr>
+    <td><strong>Model</strong></td>
+    <td>Relationships, scopes, casts, simple accessors</td>
+    <td>Business logic phức tạp, dispatch Event</td>
+  </tr>
+  <tr>
+    <td><strong>Observer</strong></td>
+    <td>Side effects khi model thay đổi (ghi outbox)</td>
+    <td>Blocking operations, external HTTP call</td>
+  </tr>
+  <tr>
+    <td><strong>Resource</strong></td>
+    <td>Transform Model → JSON response, ẩn sensitive fields</td>
+    <td>Business logic</td>
+  </tr>
+</table>
+
+<h2>3.3 State machines</h2>
+
+<h3>Order</h3>
+<table>
+  <tr><th>Trạng thái</th><th>Ý nghĩa</th><th>Chuyển sang</th></tr>
+  <tr><td><code>pending_payment</code></td><td>Đơn tạo, chờ thanh toán</td><td>paid, cancelled</td></tr>
+  <tr><td><code>paid</code></td><td>Đã thanh toán thành công</td><td>processing, cancelled (admin)</td></tr>
+  <tr><td><code>processing</code></td><td>Admin đã xác nhận, đang xử lý</td><td>shipped</td></tr>
+  <tr><td><code>shipped</code></td><td>Đã giao vận chuyển</td><td>delivered</td></tr>
+  <tr><td><code>delivered</code></td><td>Khách đã nhận hàng</td><td>— (cuối)</td></tr>
+  <tr><td><code>cancelled</code></td><td>Đã huỷ</td><td>— (cuối)</td></tr>
+</table>
+
+<h3>Payment</h3>
+<table>
+  <tr><th>Trạng thái</th><th>Ý nghĩa</th></tr>
+  <tr><td><code>pending</code></td><td>Session thanh toán đã tạo, chờ callback</td></tr>
+  <tr><td><code>success</code></td><td>Gateway callback thành công</td></tr>
+  <tr><td><code>failed</code></td><td>Thanh toán thất bại</td></tr>
+  <tr><td><code>refunded</code></td><td>Admin đã hoàn tiền</td></tr>
+</table>
+<p><em>Một order có thể có nhiều payment record — retry mỗi lần fail. Chỉ cần 1 record <code>success</code> là order chuyển sang <code>paid</code>.</em></p>
+
+<h3>Review</h3>
+<table>
+  <tr><th>Trạng thái</th><th>Ý nghĩa</th></tr>
+  <tr><td><code>pending</code></td><td>Vừa submit, chờ duyệt</td></tr>
+  <tr><td><code>approved</code></td><td>Hiển thị công khai</td></tr>
+  <tr><td><code>rejected</code></td><td>Không hiển thị</td></tr>
+</table>
+
+<div class="page-break"></div>
+
+<!-- ========== SECTION 4: ROLES & PERMISSIONS ========== -->
+<h1 id="s4">4. Actors, Roles &amp; Phân quyền</h1>
+
+<h2>4.1 Ba loại Actor</h2>
+
+<table>
+  <tr><th>Actor</th><th>Đặc điểm</th><th>Xác thực</th></tr>
+  <tr>
+    <td><span class="badge badge-gray">Guest</span></td>
+    <td>Chưa đăng nhập. Chỉ xem sản phẩm, tìm kiếm, đọc review, xem scene được chia sẻ.</td>
+    <td>Không cần token</td>
+  </tr>
+  <tr>
+    <td><span class="badge badge-blue">Customer</span></td>
+    <td>Đã đăng nhập + verify email. Mua hàng, review, tạo scene 3D, chat AI.</td>
+    <td>Bearer token (Sanctum, TTL 30 ngày)</td>
+  </tr>
+  <tr>
+    <td><span class="badge badge-red">Admin</span></td>
+    <td>Cùng bảng <code>users</code>, phân quyền bằng role. Truy cập thêm <code>/api/admin/*</code>.</td>
+    <td>Bearer token + permission check</td>
+  </tr>
+</table>
+
+<h2>4.2 Cơ chế RBAC</h2>
+<p>Hệ thống dùng <strong>Role-Based Access Control (RBAC)</strong> tự implement (không dùng package spatie):</p>
+<ul>
+  <li>1 user có thể có <strong>nhiều role</strong></li>
+  <li>1 role có nhiều <strong>permission</strong></li>
+  <li>Permission check qua middleware <code>CheckPermission</code> (coarse) và Policy (fine-grained)</li>
+</ul>
+
+<pre>
+users ────────── user_role ────────── roles
+                                         │
+                                    role_permission
+                                         │
+                                    permissions
+</pre>
+
+<h2>4.3 Roles mặc định</h2>
+
+<table>
+  <tr><th>Role</th><th>Mô tả</th><th>Permissions</th></tr>
+  <tr>
+    <td><span class="badge badge-red">super_admin</span></td>
+    <td>Toàn quyền hệ thống</td>
+    <td>Tất cả permissions</td>
+  </tr>
+  <tr>
+    <td><span class="badge badge-amber">product_manager</span></td>
+    <td>Quản lý sản phẩm, danh mục, media</td>
+    <td>manage_categories, manage_products</td>
+  </tr>
+  <tr>
+    <td><span class="badge badge-amber">order_manager</span></td>
+    <td>Quản lý đơn hàng, cập nhật trạng thái</td>
+    <td>manage_orders, refund</td>
+  </tr>
+  <tr>
+    <td><span class="badge badge-amber">content_moderator</span></td>
+    <td>Duyệt review của khách</td>
+    <td>moderate_reviews</td>
+  </tr>
+  <tr>
+    <td><span class="badge badge-amber">voucher_manager</span></td>
+    <td>Tạo và quản lý mã giảm giá</td>
+    <td>manage_vouchers</td>
+  </tr>
+  <tr>
+    <td><span class="badge badge-purple">customer</span></td>
+    <td>Khách hàng thông thường</td>
+    <td>Không dùng permission slug — route group riêng</td>
+  </tr>
+</table>
+
+<h2>4.4 Danh sách Permissions</h2>
+
+<table>
+  <tr><th>Permission slug</th><th>Mô tả</th></tr>
+  <tr><td><code>manage_categories</code></td><td>Tạo, sửa, xoá danh mục</td></tr>
+  <tr><td><code>manage_products</code></td><td>Tạo, sửa, archive sản phẩm và variant</td></tr>
+  <tr><td><code>manage_orders</code></td><td>Xem, cập nhật trạng thái đơn hàng</td></tr>
+  <tr><td><code>refund</code></td><td>Khởi tạo hoàn tiền</td></tr>
+  <tr><td><code>manage_vouchers</code></td><td>Tạo, sửa, archive mã giảm giá</td></tr>
+  <tr><td><code>moderate_reviews</code></td><td>Approve / reject review</td></tr>
+  <tr><td><code>manage_users</code></td><td>Xem danh sách user, gán role</td></tr>
+  <tr><td><code>view_audit</code></td><td>Đọc audit log</td></tr>
+  <tr><td><code>view_health</code></td><td>Xem health check chi tiết (DB, Redis)</td></tr>
+</table>
+
+<h2>4.5 Quyền theo từng Actor</h2>
+
+<h3><span class="badge badge-gray">Guest</span> — không cần đăng nhập</h3>
+<ul class="uc-list">
+  <li>Xem danh sách sản phẩm, lọc, tìm kiếm</li>
+  <li>Xem chi tiết sản phẩm &amp; variants</li>
+  <li>Đọc review đã được duyệt</li>
+  <li>Xem scene 3D được chia sẻ công khai</li>
+  <li>Đăng ký, đăng nhập, reset password</li>
+  <li>Nhận callback webhook thanh toán</li>
+</ul>
+
+<h3><span class="badge badge-blue">Customer</span> — đăng nhập + verify email</h3>
+<ul class="uc-list">
+  <li>Tất cả quyền của Guest</li>
+  <li>Quản lý địa chỉ giao hàng (thêm, sửa, xoá, đặt mặc định)</li>
+  <li>Thao tác giỏ hàng (thêm, sửa, xoá, áp voucher)</li>
+  <li>Tạo và quản lý đơn hàng của mình</li>
+  <li>Thanh toán, huỷ đơn (khi còn pending_payment)</li>
+  <li>Viết review sản phẩm đã mua</li>
+  <li>Tạo, sửa, xoá, chia sẻ scene 3D</li>
+  <li>Convert scene thành đơn hàng</li>
+  <li>Chat với AI chatbot</li>
+  <li>Lấy signed URL để upload media lên Cloudinary</li>
+</ul>
+
+<h3><span class="badge badge-red">Admin</span> — có permission tương ứng</h3>
+<ul class="uc-list">
+  <li><strong>product_manager:</strong> CRUD danh mục, sản phẩm, variant, media</li>
+  <li><strong>order_manager:</strong> Xem tất cả đơn, cập nhật trạng thái, hoàn tiền</li>
+  <li><strong>content_moderator:</strong> Duyệt / từ chối review</li>
+  <li><strong>voucher_manager:</strong> Tạo, sửa, archive voucher</li>
+  <li><strong>manage_users:</strong> Xem danh sách user, gán / thu hồi role</li>
+  <li><strong>view_audit:</strong> Đọc audit log toàn hệ thống</li>
+  <li><strong>view_health:</strong> Xem trạng thái kết nối DB, Redis</li>
+</ul>
+
+<div class="page-break"></div>
+
+<!-- ========== SECTION 5: USE CASES ========== -->
+<h1 id="s5">5. Use Cases — Chức năng chi tiết</h1>
+
+<div class="domain-header">🔑 Auth &amp; Tài khoản</div>
+<div class="domain-body">
+  <ul>
+    <li><strong>UC-01:</strong> Đăng ký tài khoản → gửi email verify → click link → tài khoản active</li>
+    <li><strong>UC-02:</strong> Đăng nhập bằng email/password → nhận Bearer token (TTL 30 ngày)</li>
+    <li><strong>UC-03:</strong> Quên mật khẩu → gửi email reset → click link (TTL 60 phút) → đặt mật khẩu mới</li>
+    <li><strong>UC-04:</strong> Đăng xuất → token bị revoke ngay lập tức</li>
+    <li><strong>UC-05:</strong> Thêm / sửa / xoá địa chỉ giao hàng; đặt địa chỉ mặc định</li>
+  </ul>
+</div>
+
+<div class="domain-header">🛍 Catalog &amp; Tìm kiếm</div>
+<div class="domain-body">
+  <ul>
+    <li><strong>UC-06:</strong> Xem danh sách sản phẩm; lọc theo danh mục (2 cấp)</li>
+    <li><strong>UC-07:</strong> Faceted filter bằng JSONB attributes (brand, wood_type, style, màu sắc…)</li>
+    <li><strong>UC-08:</strong> Full-text search theo tên / mô tả sản phẩm (PostgreSQL tsvector, tiếng Việt)</li>
+    <li><strong>UC-09:</strong> Xem chi tiết sản phẩm: mô tả, tất cả variants, media, đánh giá</li>
+    <li><strong>UC-10:</strong> Xem danh sách variants của sản phẩm (màu, chất liệu, kích thước, giá, tồn kho available)</li>
+  </ul>
+</div>
+
+<div class="domain-header">🛒 Giỏ hàng &amp; Đặt hàng</div>
+<div class="domain-body">
+  <ul>
+    <li><strong>UC-11:</strong> Thêm variant vào giỏ; cập nhật số lượng; xoá khỏi giỏ</li>
+    <li><strong>UC-12:</strong> Áp mã voucher vào giỏ → xem preview giá sau giảm</li>
+    <li><strong>UC-13:</strong> Tạo đơn hàng từ giỏ: chọn địa chỉ, áp voucher, xác nhận<br>
+      → Hệ thống: reserve tồn kho, snapshot giá + địa chỉ, tạo đơn trạng thái <code>pending_payment</code></li>
+    <li><strong>UC-14:</strong> Tạo đơn hàng từ scene 3D (convert scene → order)</li>
+    <li><strong>UC-15:</strong> Xem lịch sử đơn hàng; xem chi tiết từng đơn</li>
+    <li><strong>UC-16:</strong> Huỷ đơn hàng (chỉ khi còn <code>pending_payment</code>) → giải phóng reserved stock</li>
+    <li><strong>UC-17:</strong> Đơn <code>pending_payment</code> sau 30 phút không thanh toán → tự động cancel (scheduler job)</li>
+  </ul>
+</div>
+
+<div class="domain-header">💳 Thanh toán</div>
+<div class="domain-body">
+  <ul>
+    <li><strong>UC-18:</strong> Tạo payment session (PayOS hoặc Stripe) → redirect đến trang thanh toán</li>
+    <li><strong>UC-19:</strong> Nhận webhook callback từ gateway → verify HMAC signature → cập nhật trạng thái đơn</li>
+    <li><strong>UC-20:</strong> Retry thanh toán nếu lần trước fail (tạo payment record mới cho cùng order)</li>
+    <li><strong>UC-21:</strong> Admin hoàn tiền → tạo refund trên gateway → cập nhật payment <code>refunded</code></li>
+  </ul>
+</div>
+
+<div class="domain-header">🎟 Voucher</div>
+<div class="domain-body">
+  <ul>
+    <li><strong>UC-22:</strong> Admin tạo voucher (loại, giá trị, min order, giới hạn lượt dùng)</li>
+    <li><strong>UC-23:</strong> Customer nhập mã voucher → validate điều kiện → xem preview discount</li>
+    <li><strong>UC-24:</strong> Khi đặt hàng: atomic deduct usage counter, kiểm tra per-user limit</li>
+  </ul>
+</div>
+
+<div class="domain-header">⭐ Review</div>
+<div class="domain-body">
+  <ul>
+    <li><strong>UC-25:</strong> Customer viết review (chỉ khi đã mua sản phẩm đó, verified purchase)</li>
+    <li><strong>UC-26:</strong> Admin duyệt review: approved → hiển thị công khai; rejected → ẩn</li>
+    <li><strong>UC-27:</strong> Khách comment reply review (1 cấp, không nested)</li>
+    <li><strong>UC-28:</strong> Xem danh sách review approved của sản phẩm (có phân trang)</li>
+  </ul>
+</div>
+
+<div class="domain-header">🏠 3D Room Planner</div>
+<div class="domain-body">
+  <ul>
+    <li><strong>UC-29:</strong> Tạo phòng ảo với kích thước tùy chỉnh (dài × rộng × cao, đơn vị mét)</li>
+    <li><strong>UC-30:</strong> Drag &amp; drop variant vào phòng; điều chỉnh vị trí (x,y,z), xoay (x,y,z), scale (x,y,z)</li>
+    <li><strong>UC-31:</strong> Lưu scene; cập nhật scene đã lưu</li>
+    <li><strong>UC-32:</strong> Chia sẻ scene qua link công khai (<code>/room-scenes/share/{token}</code>); thu hồi quyền xem bất cứ lúc nào</li>
+    <li><strong>UC-33:</strong> Convert scene thành đơn hàng — các variant trong scene được thêm vào đơn với đúng variant đang preview</li>
+  </ul>
+</div>
+
+<div class="domain-header">🤖 AI Chatbot (RAG)</div>
+<div class="domain-body">
+  <ul>
+    <li><strong>UC-34:</strong> Customer đặt câu hỏi ngôn ngữ tự nhiên về sản phẩm</li>
+    <li><strong>UC-35:</strong> BE embed query → pgvector similarity search Top-K chunks → gọi gpt-4o-mini → trả lời</li>
+    <li><strong>UC-36:</strong> Nguồn dữ liệu: product description + review approved → được embed &amp; lưu tự động khi content thay đổi</li>
+    <li><strong>UC-37:</strong> Rate limit: 10 câu/phút, 50 câu/ngày per user; daily token budget toàn hệ thống</li>
+  </ul>
+</div>
+
+<div class="domain-header">📦 Admin — Quản lý vận hành</div>
+<div class="domain-body">
+  <ul>
+    <li><strong>UC-38:</strong> Quản lý danh mục (CRUD, 2 cấp)</li>
+    <li><strong>UC-39:</strong> Quản lý sản phẩm (tạo, sửa, archive) và variant (thêm, cập nhật tồn kho, model 3D)</li>
+    <li><strong>UC-40:</strong> Xem toàn bộ đơn hàng; lọc theo trạng thái, ngày; cập nhật trạng thái (processing → shipped → delivered)</li>
+    <li><strong>UC-41:</strong> Tạo, sửa, archive voucher</li>
+    <li><strong>UC-42:</strong> Xem hàng đợi review pending; approve / reject</li>
+    <li><strong>UC-43:</strong> Xem danh sách user; gán / thu hồi role</li>
+    <li><strong>UC-44:</strong> Đọc audit log: ai đã làm gì, lúc nào, từ IP nào</li>
+  </ul>
+</div>
+
+<div class="page-break"></div>
+
+<!-- ========== SECTION 6: ERD ========== -->
+<h1 id="s6">6. ERD — Thiết kế cơ sở dữ liệu</h1>
+
+<p>Hệ thống có <strong>22 bảng</strong> chia thành 9 domain:</p>
+
+<table>
+  <tr><th>Domain</th><th>Bảng</th></tr>
+  <tr><td>Auth &amp; RBAC</td><td>users, roles, permissions, role_permission, user_role</td></tr>
+  <tr><td>Địa chỉ</td><td>addresses</td></tr>
+  <tr><td>Catalog</td><td>categories, products, product_variants, product_media</td></tr>
+  <tr><td>Giỏ hàng</td><td>carts, cart_items</td></tr>
+  <tr><td>Đơn hàng</td><td>orders, order_items, order_shipping_addresses</td></tr>
+  <tr><td>Thanh toán</td><td>payments</td></tr>
+  <tr><td>Voucher</td><td>vouchers, voucher_usages</td></tr>
+  <tr><td>Review</td><td>reviews, review_comments</td></tr>
+  <tr><td>3D Planner</td><td>room_scenes, room_scene_items</td></tr>
+  <tr><td>AI / RAG</td><td>outbox_events, embeddings</td></tr>
+  <tr><td>System</td><td>audit_logs</td></tr>
+</table>
+
+<h2>6.1 Chi tiết các bảng chính</h2>
+
+<h3>users</h3>
+<div class="erd-table">
+id (PK) · name · email (UNIQUE) · password (bcrypt cost 12)<br>
+status: active | archived · email_verified_at (nullable)<br>
+created_at · updated_at
+</div>
+
+<h3>roles · permissions · role_permission · user_role</h3>
+<div class="erd-table">
+roles: id · name · slug (UNIQUE) · description<br>
+permissions: id · name · slug (UNIQUE) · description<br>
+role_permission: role_id (FK) · permission_id (FK) — composite PK<br>
+user_role: user_id (FK) · role_id (FK) — composite PK
+</div>
+
+<h3>addresses</h3>
+<div class="erd-table">
+id · user_id (FK) · recipient_name · phone · address_line · ward · district · city<br>
+is_default (BOOLEAN) — PARTIAL UNIQUE INDEX WHERE is_default = TRUE<br>
+→ Đảm bảo tối đa 1 địa chỉ default per user tại DB level
+</div>
+
+<h3>categories</h3>
+<div class="erd-table">
+id · name · slug (UNIQUE) · parent_id (FK → categories.id, nullable)<br>
+2 cấp: Level 1 (parent_id IS NULL) → Level 2 (parent_id NOT NULL)
+</div>
+
+<h3>products</h3>
+<div class="erd-table">
+id · category_id (FK) · name · slug (UNIQUE) · description · status (active|archived)<br>
+attributes (JSONB) — GIN index — ví dụ: {"brand":"IKEA","wood_type":"Sồi","style":"Scandinavia"}<br>
+search_vector (tsvector GENERATED ALWAYS AS) — GIN index — full-text search<br>
+created_at · updated_at
+</div>
+
+<h3>product_variants</h3>
+<div class="erd-table">
+id · product_id (FK) · sku (UNIQUE) · price (DECIMAL 12,2)<br>
+stock_quantity · reserved_quantity — CHECK (reserved_quantity ≤ stock_quantity)<br>
+attributes (JSONB) — GIN index — ví dụ: {"color":"Xám","material":"Vải","size":"2 chỗ"}<br>
+model_3d_url (nullable) — Cloudinary URL cho file .glb<br>
+status (active|archived) · created_at · updated_at
+</div>
+
+<h3>orders</h3>
+<div class="erd-table">
+id · user_id (FK) · voucher_id (FK, nullable, ON DELETE SET NULL)<br>
+status: pending_payment | paid | processing | shipped | delivered | cancelled<br>
+subtotal · discount_amount · total — snapshot tại thời điểm đặt<br>
+idempotency_key (UNIQUE) — chống double-submit · created_at · updated_at
+</div>
+
+<h3>order_items</h3>
+<div class="erd-table">
+id · order_id (FK) · variant_id (FK)<br>
+unit_price — giá tại thời điểm mua (BẤT BIẾN)<br>
+quantity · subtotal<br>
+variant_snapshot (JSONB) — lưu đầy đủ thông tin variant lúc mua:<br>
+  {"product_name":"Ghế Sofa Nordic","sku":"SF-001-GRAY","color":"Xám","category":"Sofa"}
+</div>
+
+<h3>order_shipping_addresses</h3>
+<div class="erd-table">
+id · order_id (FK, UNIQUE) · recipient_name · phone<br>
+address_line · ward · district · city<br>
+→ TÁCH KHỎI bảng addresses — snapshot hoàn toàn, không FK về addresses.id<br>
+→ User xoá địa chỉ cũ không ảnh hưởng đơn đã đặt
+</div>
+
+<h3>payments</h3>
+<div class="erd-table">
+id · order_id (FK) · gateway: payos | stripe<br>
+gateway_transaction_id (UNIQUE) — idempotency key chống duplicate callback<br>
+amount · status: pending | success | failed | refunded<br>
+metadata (JSONB) · created_at · updated_at
+</div>
+
+<h3>vouchers</h3>
+<div class="erd-table">
+id · code (UNIQUE) · type: percentage | fixed<br>
+value — phần trăm hoặc số tiền<br>
+max_discount (nullable) — giới hạn tối đa cho percentage type<br>
+min_order_value · max_usage_total · max_usage_per_user<br>
+current_usage — atomic UPDATE để chống race condition<br>
+starts_at · expires_at · status (active|archived)
+</div>
+
+<h3>reviews</h3>
+<div class="erd-table">
+id · product_id (FK) · user_id (FK) · order_id (FK) — verified purchase<br>
+UNIQUE (product_id, user_id) — 1 user 1 review per product<br>
+rating (1-5) · title · content<br>
+status: pending | approved | rejected<br>
+created_at · updated_at
+</div>
+
+<h3>room_scenes</h3>
+<div class="erd-table">
+id · user_id (FK) · name<br>
+width · depth · height — DECIMAL(8,2), đơn vị mét<br>
+share_token (UNIQUE, nullable) · is_public (BOOLEAN)<br>
+created_at · updated_at
+</div>
+
+<h3>room_scene_items</h3>
+<div class="erd-table">
+id · scene_id (FK) · variant_id (FK, ON DELETE RESTRICT)<br>
+position_x · position_y · position_z — DECIMAL(10,4)<br>
+rotation_x · rotation_y · rotation_z — DECIMAL(10,4)<br>
+scale_x · scale_y · scale_z — DECIMAL(10,4)
+</div>
+
+<h3>outbox_events</h3>
+<div class="erd-table">
+id · entity_type: product | review · entity_id<br>
+event_type: created | updated · status: pending | processing | processed | failed<br>
+attempts · processed_at<br>
+PARTIAL INDEX WHERE status IN ('pending','failed') — chỉ index rows cần xử lý
+</div>
+
+<h3>embeddings</h3>
+<div class="erd-table">
+id · entity_type · entity_id · chunk_index<br>
+UNIQUE (entity_type, entity_id, chunk_index)<br>
+content (TEXT) — đoạn text được embed<br>
+embedding vector(1536) — HNSW index với vector_cosine_ops<br>
+created_at · updated_at
+</div>
+
+<h3>audit_logs</h3>
+<div class="erd-table">
+id · user_id (FK, nullable) — nullable cho system jobs<br>
+action · entity_type · entity_id<br>
+old_values (JSONB) · new_values (JSONB)<br>
+ip_address (INET) · user_agent · created_at<br>
+APPEND-ONLY — không UPDATE, không DELETE. Retention 1 năm.
+</div>
+
+<h2>6.2 Quan hệ tổng thể</h2>
+<pre>
+users ──────── user_role ──── roles ──── role_permission ──── permissions
+  │
+  ├── addresses
+  │
+  ├── carts ──── cart_items ─────────────────────────────┐
+  │                                                        │
+  ├── orders ──── order_items ────────── product_variants ◄┘
+  │       │  └── order_shipping_addresses            │
+  │       │                                          │── product_media
+  │       └── payments                               │
+  │                                                  └── products ─── categories
+  ├── reviews ──── review_comments
+  │
+  ├── room_scenes ──── room_scene_items ── product_variants
+  │
+  └── voucher_usages ──── vouchers
+
+products ──── outbox_events ──── embeddings
+reviews  ────┘
+</pre>
+
+<div class="page-break"></div>
+
+<!-- ========== SECTION 7: API ========== -->
+<h1 id="s7">7. API Overview</h1>
+
+<h2>7.1 Thông tin chung</h2>
+<table>
+  <tr><th>Trường</th><th>Giá trị</th></tr>
+  <tr><td>Base URL</td><td><code>{APP_URL}/api</code></td></tr>
+  <tr><td>Authentication</td><td>Bearer token — <code>Authorization: Bearer &lt;token&gt;</code></td></tr>
+  <tr><td>Content-Type</td><td><code>application/json</code></td></tr>
+  <tr><td>Encoding</td><td>UTF-8</td></tr>
+  <tr><td>Tổng endpoints</td><td>~60</td></tr>
+</table>
+
+<h2>7.2 Response format</h2>
+<pre>
+// Success
+{ "data": { ... }, "meta": { "pagination": { ... } } }
+
+// Error
+{ "error": { "code": "INSUFFICIENT_STOCK", "message": "Sản phẩm không đủ hàng.", "details": { ... } } }</pre>
+
+<h2>7.3 Endpoint theo nhóm</h2>
+
+<h3>Public (không cần token)</h3>
+<table>
+  <tr><th>Method</th><th>Path</th><th>Mục đích</th></tr>
+  <tr><td>POST</td><td>/api/auth/register</td><td>Đăng ký</td></tr>
+  <tr><td>POST</td><td>/api/auth/login</td><td>Đăng nhập</td></tr>
+  <tr><td>POST</td><td>/api/auth/forgot-password</td><td>Gửi email reset</td></tr>
+  <tr><td>POST</td><td>/api/auth/reset-password</td><td>Đặt mật khẩu mới</td></tr>
+  <tr><td>POST</td><td>/api/auth/verify-email</td><td>Xác thực email</td></tr>
+  <tr><td>GET</td><td>/api/categories</td><td>Danh sách danh mục</td></tr>
+  <tr><td>GET</td><td>/api/products</td><td>Danh sách + filter sản phẩm</td></tr>
+  <tr><td>GET</td><td>/api/products/{slug}</td><td>Chi tiết sản phẩm</td></tr>
+  <tr><td>GET</td><td>/api/products/{slug}/reviews</td><td>Reviews đã duyệt</td></tr>
+  <tr><td>GET</td><td>/api/room-scenes/share/{token}</td><td>Xem scene công khai</td></tr>
+  <tr><td>POST</td><td>/api/webhooks/payment/payos</td><td>Callback PayOS</td></tr>
+  <tr><td>POST</td><td>/api/webhooks/payment/stripe</td><td>Callback Stripe</td></tr>
+</table>
+
+<h3>Customer (cần đăng nhập)</h3>
+<table>
+  <tr><th>Method</th><th>Path</th><th>Mục đích</th></tr>
+  <tr><td>GET/PATCH/DELETE</td><td>/api/addresses/{id}</td><td>Quản lý địa chỉ</td></tr>
+  <tr><td>GET/POST</td><td>/api/cart, /api/cart/items</td><td>Giỏ hàng</td></tr>
+  <tr><td>POST</td><td>/api/cart/apply-voucher</td><td>Preview giảm giá</td></tr>
+  <tr><td>GET/POST</td><td>/api/orders</td><td>Lịch sử / tạo đơn hàng</td></tr>
+  <tr><td>POST</td><td>/api/orders/{id}/payment-session</td><td>Tạo session thanh toán</td></tr>
+  <tr><td>POST</td><td>/api/orders/{id}/cancel</td><td>Huỷ đơn</td></tr>
+  <tr><td>POST</td><td>/api/products/{id}/reviews</td><td>Viết review</td></tr>
+  <tr><td>GET/POST/PATCH/DELETE</td><td>/api/room-scenes</td><td>Quản lý scene 3D</td></tr>
+  <tr><td>POST</td><td>/api/room-scenes/{id}/convert-to-order</td><td>Scene → đơn hàng</td></tr>
+  <tr><td>POST</td><td>/api/ai/chat</td><td>Chat với AI</td></tr>
+</table>
+
+<h3>Admin (cần permission tương ứng)</h3>
+<table>
+  <tr><th>Path</th><th>Permission</th><th>Mục đích</th></tr>
+  <tr><td>/api/admin/categories</td><td>manage_categories</td><td>CRUD danh mục</td></tr>
+  <tr><td>/api/admin/products</td><td>manage_products</td><td>CRUD sản phẩm &amp; variant</td></tr>
+  <tr><td>/api/admin/orders</td><td>manage_orders</td><td>Xem + cập nhật đơn</td></tr>
+  <tr><td>/api/admin/orders/{id}/refund</td><td>refund</td><td>Hoàn tiền</td></tr>
+  <tr><td>/api/admin/reviews</td><td>moderate_reviews</td><td>Duyệt review</td></tr>
+  <tr><td>/api/admin/vouchers</td><td>manage_vouchers</td><td>Quản lý voucher</td></tr>
+  <tr><td>/api/admin/users</td><td>manage_users</td><td>Gán / thu hồi role</td></tr>
+  <tr><td>/api/admin/audit-logs</td><td>view_audit</td><td>Xem audit log</td></tr>
+</table>
+
+<h2>7.4 Rate Limiting</h2>
+<table>
+  <tr><th>Loại request</th><th>Giới hạn</th></tr>
+  <tr><td>Khách chưa đăng nhập</td><td>60 request/phút per IP</td></tr>
+  <tr><td>Customer đã đăng nhập</td><td>120 request/phút per user</td></tr>
+  <tr><td>Admin</td><td>600 request/phút per user</td></tr>
+  <tr><td>Đăng nhập</td><td>5 lần/phút per IP+email</td></tr>
+  <tr><td>AI Chatbot</td><td>10 câu/phút, 50 câu/ngày per user</td></tr>
+</table>
+
+<div class="page-break"></div>
+
+<!-- ========== SECTION 8: DEPLOYMENT ========== -->
+<h1 id="s8">8. Triển khai (Deployment)</h1>
+
+<h2>8.1 Môi trường</h2>
+<table>
+  <tr><th>Giai đoạn</th><th>Infra</th><th>Thời gian</th></tr>
+  <tr><td>Phát triển &amp; demo</td><td>GCP e2-medium (Ubuntu 22.04, 2 vCPU / 4GB RAM)</td><td>Đến 26/7/2026 (GCP free trial)</td></tr>
+  <tr><td>Sau bảo vệ</td><td>Azure VM B2s (Ubuntu 22.04)</td><td>Sau khi kết thúc bảo vệ đồ án</td></tr>
+  <tr><td>Frontend</td><td>Vercel (SPA React)</td><td>Miễn phí không giới hạn</td></tr>
+</table>
+
+<h2>8.2 Pipeline CI/CD</h2>
+<pre>
+Git push → branch "production"
+        │
+        ▼
+GitHub Actions
+  ┌─ Job 1: Test ─────────────────────────────────────────┐
+  │  PHP 8.3 + PostgreSQL (pgvector) + Redis service       │
+  │  composer install → php artisan migrate → php artisan test │
+  └────────────────────────────────────────────────────────┘
+        │ pass
+        ▼
+  ┌─ Job 2: Build ─────────────────────────────────────────┐
+  │  docker buildx → push image lên ghcr.io                │
+  │  Tags: ghcr.io/lequanggiabao/nestify-app:{sha}         │
+  │         ghcr.io/lequanggiabao/nestify-app:latest        │
+  └────────────────────────────────────────────────────────┘
+        │ pass
+        ▼
+  ┌─ Job 3: Deploy ────────────────────────────────────────┐
+  │  SSH vào VPS (appleboy/ssh-action)                      │
+  │  → pull image mới → restart containers                  │
+  │  → php artisan migrate --force                          │
+  │  → config:cache · route:cache · storage:link            │
+  │  → queue:restart                                        │
+  └────────────────────────────────────────────────────────┘
+</pre>
+
+<h2>8.3 Services trên VPS</h2>
+<table>
+  <tr><th>Container</th><th>Image</th><th>Vai trò</th></tr>
+  <tr><td>furniture_app</td><td>ghcr.io/.../nestify-app:{sha}</td><td>PHP 8.3-FPM — xử lý API requests</td></tr>
+  <tr><td>furniture_nginx</td><td>nginx:1.27-alpine</td><td>Reverse proxy → PHP-FPM, port 80</td></tr>
+  <tr><td>furniture_db</td><td>pgvector/pgvector:pg16</td><td>PostgreSQL 16 + pgvector</td></tr>
+  <tr><td>furniture_redis</td><td>redis:7-alpine</td><td>Cache + Session + Rate limit counters</td></tr>
+  <tr><td>queue</td><td>ghcr.io/.../nestify-app:{sha}</td><td>Queue worker (php artisan queue:work)</td></tr>
+  <tr><td>scheduler</td><td>ghcr.io/.../nestify-app:{sha}</td><td>Cron: schedule:run mỗi 60 giây</td></tr>
+</table>
+
+<h2>8.4 Migrate sang Azure</h2>
+<p>
+  Khi hết GCP free trial, chỉ cần tạo Azure VM mới và cập nhật 3 GitHub Secrets:
+  <code>GCP_SSH_HOST</code>, <code>GCP_SSH_USER</code>, <code>GCP_SSH_KEY</code>.
+  Không cần thay đổi bất kỳ file code nào trong repo.
+</p>
+
+<!-- ========== FOOTER ========== -->
+<div class="footer">
+  <p>Nestify — Đồ án tốt nghiệp · 2025–2026</p>
+  <p>Backend: github.com/lequanggiabao/nestify-be &nbsp;·&nbsp; Stack: Laravel 13 · PostgreSQL · Docker · GitHub Actions</p>
+</div>
+
+</body>
+</html>
