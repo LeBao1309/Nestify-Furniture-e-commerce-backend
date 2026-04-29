@@ -59,6 +59,3 @@ services:
 
 volumes:
   nestify_storage:
-
-networks:
-  furniture_net:
