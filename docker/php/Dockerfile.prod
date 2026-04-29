@@ -1,0 +1,68 @@
+FROM php:8.3-fpm-alpine
+
+# -------------------------------------------------------
+# System dependencies
+# -------------------------------------------------------
+RUN apk add --no-cache \
+    git \
+    curl \
+    zip \
+    unzip \
+    libpq-dev \
+    libzip-dev \
+    icu-dev \
+    freetype-dev \
+    libjpeg-turbo-dev \
+    libpng-dev \
+    libwebp-dev \
+    oniguruma-dev \
+    linux-headers \
+    $PHPIZE_DEPS
+
+# -------------------------------------------------------
+# PHP extensions
+# -------------------------------------------------------
+RUN docker-php-ext-configure gd \
+        --with-freetype \
+        --with-jpeg \
+        --with-webp \
+    && docker-php-ext-install -j$(nproc) \
+        pdo_pgsql \
+        pgsql \
+        zip \
+        intl \
+        mbstring \
+        gd \
+        bcmath \
+        opcache \
+        pcntl
+
+RUN pecl install redis \
+    && docker-php-ext-enable redis
+
+# -------------------------------------------------------
+# Composer
+# -------------------------------------------------------
+COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
+
+# -------------------------------------------------------
+# PHP prod config
+# -------------------------------------------------------
+COPY docker/php/php.prod.ini /usr/local/etc/php/conf.d/custom.ini
+
+# -------------------------------------------------------
+# Application
+# -------------------------------------------------------
+WORKDIR /var/www
+
+COPY --chown=www-data:www-data . .
+
+RUN composer install \
+        --no-dev \
+        --optimize-autoloader \
+        --no-interaction \
+        --no-progress \
+    && chown -R www-data:www-data storage bootstrap/cache \
+    && chmod -R 775 storage bootstrap/cache
+
+USER www-data
