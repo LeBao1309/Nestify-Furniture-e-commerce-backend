@@ -70,6 +70,12 @@ RUN composer install \
         --no-progress \
     && rm /usr/bin/composer \
     && chown -R www-data:www-data vendor \
+    && mkdir -p bootstrap/cache \
+        storage/logs \
+        storage/framework/cache \
+        storage/framework/sessions \
+        storage/framework/views \
+        storage/app/public \
     && chmod -R 775 storage bootstrap/cache
 
 # [Decision Log] Drop to non-root — PHP-FPM không cần root trong production.
