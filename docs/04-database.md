@@ -27,7 +27,7 @@ CREATE EXTENSION IF NOT EXISTS vector;      -- pgvector; image pgvector/pgvector
 
 ---
 
-## Danh sách tables (22)
+## Danh sách tables (24)
 
 | Domain | Tables |
 |---|---|
@@ -35,6 +35,7 @@ CREATE EXTENSION IF NOT EXISTS vector;      -- pgvector; image pgvector/pgvector
 | Address | `addresses` |
 | Catalog | `categories`, `products`, `product_variants`, `product_media` |
 | Cart | `carts`, `cart_items` |
+| Wishlist | `wishlists`, `wishlist_items` |
 | Order | `orders`, `order_items`, `order_shipping_addresses` |
 | Payment | `payments` |
 | Voucher | `vouchers`, `voucher_usages` |
@@ -47,7 +48,7 @@ CREATE EXTENSION IF NOT EXISTS vector;      -- pgvector; image pgvector/pgvector
 
 ## ERD
 
-Mermaid ERD showing 22 tables grouped by domain. FK arrows show ownership.
+Mermaid ERD showing 24 tables grouped by domain. FK arrows show ownership.
 
 ```mermaid
 erDiagram
@@ -65,6 +66,10 @@ erDiagram
     users ||--o| carts : has
     carts ||--o{ cart_items : contains
     product_variants ||--o{ cart_items : in
+
+    users ||--o| wishlists : has
+    wishlists ||--o{ wishlist_items : contains
+    product_variants ||--o{ wishlist_items : in
 
     users ||--o{ orders : places
     orders ||--o{ order_items : contains
@@ -163,8 +168,38 @@ SELECT * FROM products WHERE attributes @> '{"brand": "IKEA", "wood_type": "Sồ
 
 - `carts.user_id` UNIQUE — 1 user 1 cart active.
 - `cart_items` UNIQUE `(cart_id, variant_id)` — cùng variant trong cart chỉ có 1 dòng, quantity cộng dồn.
+- `cart_items.unit_price_snapshot DECIMAL(12,2)` — giá variant tại thời điểm thêm vào giỏ. Dùng để hiển thị badge "Giá tăng" / "Giá giảm" trên cart UI so với giá hiện tại. Không ảnh hưởng giá thanh toán — checkout luôn dùng giá hiện tại của variant.
 
 Sau checkout: xóa `cart_items`, giữ `carts` record.
+
+Cart cleanup: cron job hàng ngày xóa `cart_items` của cart có `updated_at < NOW() - INTERVAL '90 days'` (giỏ bỏ quên). Đồ nội thất — khách thường cân nhắc lâu, dùng 90 ngày thay vì 7–30 ngày thông thường.
+
+---
+
+## Domain: Wishlist
+
+### `wishlists`
+
+- `user_id` UNIQUE — 1 user 1 wishlist.
+- Lazy create: tạo tự động lần đầu user thêm item, không tạo sẵn khi register.
+
+### `wishlist_items`
+
+- `variant_id` FK `product_variants` — wishlist theo variant cụ thể (user chọn màu/chất liệu trước khi wishlist).
+- UNIQUE(`wishlist_id`, `variant_id`) — mỗi variant chỉ 1 lần trong wishlist.
+- `notify_on_restock BOOLEAN DEFAULT TRUE` — khi variant về hàng (`stock_quantity - reserved_quantity > 0`), gửi email thông báo cho user.
+- `added_at TIMESTAMP DEFAULT NOW()` — ngày thêm, hiển thị trên UI.
+- Không có expiry — wishlist tồn tại vô thời hạn cho đến khi user tự xóa.
+
+**Phân biệt Cart vs Wishlist:**
+
+| | Cart | Wishlist |
+|---|---|---|
+| Intent | Mua ngay trong lần checkout này | Lưu để theo dõi / chờ về hàng |
+| Xóa khi nào | Sau khi checkout thành công | Chỉ khi user xóa thủ công |
+| Hàng hết | Không thể thêm (validate khi add) | Thêm được, nhận thông báo khi về hàng |
+| Checkout | Checkout toàn bộ cart 1 lần | Không checkout trực tiếp — move to cart trước |
+| Cleanup tự động | 90 ngày không activity | Không cleanup |
 
 ---
 

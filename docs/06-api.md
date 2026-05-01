@@ -218,6 +218,11 @@ Server stores `(key, user_id, response)` in Redis for 24h. Duplicate key with sa
 | `PATCH` | `/api/room-scenes/{id}` | own | Update transform/share |
 | `DELETE` | `/api/room-scenes/{id}` | own | Delete |
 | `POST` | `/api/room-scenes/{id}/convert-to-order` | own | Convert scene → order |
+| `GET` | `/api/wishlist` | — | My wishlist |
+| `POST` | `/api/wishlist/items` | — | Add variant to wishlist |
+| `DELETE` | `/api/wishlist/items/{id}` | own | Remove from wishlist |
+| `PATCH` | `/api/wishlist/items/{id}` | own | Toggle notify_on_restock |
+| `POST` | `/api/wishlist/items/{id}/move-to-cart` | own | Move to cart (variant phải còn hàng) |
 | `POST` | `/api/ai/chat` | — | Chatbot turn (rate-limited) |
 | `POST` | `/api/media/sign` | — | Get signed Cloudinary URL |
 
@@ -249,7 +254,7 @@ Server stores `(key, user_id, response)` in Redis for 24h. Duplicate key with sa
 | `PATCH` | `/api/admin/users/{id}/roles` | `manage_users` | Assign roles |
 | `GET` | `/api/health/deep` | `view_health` | DB/Redis check |
 
-**Total: ~60 endpoints.** Extend as features land; keep the matrix in sync with routes in `routes/api.php`.
+**Total: ~65 endpoints.** Extend as features land; keep the matrix in sync with routes in `routes/api.php`.
 
 ---
 

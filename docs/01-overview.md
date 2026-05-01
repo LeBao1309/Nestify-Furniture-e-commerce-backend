@@ -54,9 +54,20 @@ RBAC: roles + permissions, nhiều role cho 1 user. Permission check qua middlew
 ### Cart & Order
 
 - Thêm variant vào giỏ, áp voucher, chọn địa chỉ, đặt hàng.
+- **Checkout = toàn bộ cart** — không checkout từng item riêng lẻ.
+- Cart xóa sau khi checkout thành công. Cart bỏ quên 90 ngày thì cron tự cleanup.
+- `unit_price_snapshot` lưu giá lúc thêm vào giỏ → hiển thị badge "Giá thay đổi" nếu giá variant thay đổi sau đó (giá thanh toán vẫn là giá hiện tại).
 - **Shipping address snapshot tại thời điểm đặt** — bất biến dù user sau này xóa địa chỉ.
 - **Giá sản phẩm snapshot tại thời điểm mua** — bất biến dù giá thay đổi.
 - Một order có thể **retry thanh toán nhiều lần** nếu lần trước fail.
+
+### Wishlist
+
+- Lưu variant để theo dõi lâu dài — không checkout trực tiếp, phải move to cart trước.
+- Hàng hết vẫn thêm được vào wishlist (khác với cart).
+- `notify_on_restock` — khi variant có hàng trở lại, hệ thống gửi email thông báo.
+- Wishlist tồn tại vô thời hạn, không tự xóa.
+- Move-to-cart: chuyển 1 wishlist item sang cart (validate còn hàng trước khi cho phép).
 
 ### Inventory
 
