@@ -1,0 +1,15 @@
+<?php
+namespace App\Models;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+
+class RoomScene extends Model
+{
+    use HasFactory;
+    protected $fillable = ['user_id','name','description','width','depth','height','share_token','is_public'];
+    protected $casts    = ['is_public' => 'boolean', 'width' => 'decimal:2', 'depth' => 'decimal:2', 'height' => 'decimal:2'];
+
+    public function user()  { return $this->belongsTo(User::class); }
+    public function items() { return $this->hasMany(RoomSceneItem::class); }
+    public function scopePublic($query) { return $query->where('is_public', true)->whereNotNull('share_token'); }
+}

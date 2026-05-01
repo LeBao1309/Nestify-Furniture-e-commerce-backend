@@ -1,0 +1,123 @@
+<?php
+
+use App\Http\Controllers\Auth\RegisterController;
+use App\Http\Controllers\Auth\LoginController;
+use App\Http\Controllers\Auth\LogoutController;
+use App\Http\Controllers\Auth\PasswordResetController;
+use App\Http\Controllers\Auth\EmailVerificationController;
+use App\Http\Controllers\ProductController;
+use App\Http\Controllers\CategoryController;
+use App\Http\Controllers\CartController;
+use App\Http\Controllers\OrderController;
+use App\Http\Controllers\WishlistController;
+use App\Http\Controllers\AddressController;
+use App\Http\Controllers\ReviewController;
+use App\Http\Controllers\ReviewCommentController;
+use App\Http\Controllers\RoomSceneController;
+use App\Http\Controllers\ChatbotController;
+use App\Http\Controllers\PaymentWebhookController;
+use App\Http\Controllers\Admin\CategoryController as AdminCategoryController;
+use App\Http\Controllers\Admin\ProductController as AdminProductController;
+use App\Http\Controllers\Admin\ProductVariantController as AdminProductVariantController;
+use App\Http\Controllers\Admin\OrderController as AdminOrderController;
+use App\Http\Controllers\Admin\ReviewModerationController;
+use App\Http\Controllers\Admin\VoucherController as AdminVoucherController;
+use App\Http\Controllers\Admin\AuditLogController;
+use App\Http\Controllers\Admin\UserController;
+use App\Http\Controllers\Admin\HealthController;
+use Illuminate\Support\Facades\Route;
+
+// ─── Public ────────────────────────────────────────────────────────────────
+Route::post('auth/register',        [RegisterController::class, 'store']);
+Route::post('auth/login',           [LoginController::class, 'store']);
+Route::post('auth/forgot-password', [PasswordResetController::class, 'sendLink']);
+Route::post('auth/reset-password',  [PasswordResetController::class, 'reset']);
+Route::post('auth/verify-email',    [EmailVerificationController::class, 'verify']);
+
+Route::get('categories',            [CategoryController::class, 'index']);
+Route::get('categories/{slug}',     [CategoryController::class, 'show']);
+Route::get('products',              [ProductController::class, 'index']);
+Route::get('products/{slug}',       [ProductController::class, 'show']);
+Route::get('products/{slug}/reviews', [ReviewController::class, 'index']);
+
+Route::get('room-scenes/share/{token}', [RoomSceneController::class, 'share']);
+
+Route::post('webhooks/payment/payos',  [PaymentWebhookController::class, 'payos']);
+Route::post('webhooks/payment/stripe', [PaymentWebhookController::class, 'stripe']);
+Route::post('webhooks/cloudinary',     [PaymentWebhookController::class, 'cloudinary']);
+
+// ─── Authed Customer ───────────────────────────────────────────────────────
+Route::middleware(['auth:sanctum', 'verified'])->group(function () {
+    Route::get('auth/me',       [LoginController::class, 'me']);
+    Route::post('auth/logout',  [LogoutController::class, 'destroy']);
+
+    Route::apiResource('addresses', AddressController::class)->except(['index', 'show']);
+    Route::get('addresses',                      [AddressController::class, 'index']);
+    Route::patch('addresses/{id}/default',       [AddressController::class, 'setDefault']);
+
+    Route::get('cart',                           [CartController::class, 'show']);
+    Route::post('cart/items',                    [CartController::class, 'addItem']);
+    Route::patch('cart/items/{id}',              [CartController::class, 'updateItem']);
+    Route::delete('cart/items/{id}',             [CartController::class, 'removeItem']);
+    Route::post('cart/apply-voucher',            [CartController::class, 'applyVoucher']);
+
+    Route::get('orders',                         [OrderController::class, 'index']);
+    Route::post('orders',                        [OrderController::class, 'store']);
+    Route::get('orders/{id}',                    [OrderController::class, 'show']);
+    Route::post('orders/{id}/payment-session',   [OrderController::class, 'createPaymentSession']);
+    Route::post('orders/{id}/cancel',            [OrderController::class, 'cancel']);
+
+    Route::get('wishlist',                       [WishlistController::class, 'show']);
+    Route::post('wishlist/items',                [WishlistController::class, 'addItem']);
+    Route::delete('wishlist/items/{id}',         [WishlistController::class, 'removeItem']);
+    Route::patch('wishlist/items/{id}',          [WishlistController::class, 'updateItem']);
+    Route::post('wishlist/items/{id}/move-to-cart', [WishlistController::class, 'moveToCart']);
+
+    Route::post('products/{id}/reviews',         [ReviewController::class, 'store']);
+    Route::post('reviews/{id}/comments',         [ReviewCommentController::class, 'store']);
+
+    Route::apiResource('room-scenes', RoomSceneController::class)->except(['index', 'show']);
+    Route::get('room-scenes',                    [RoomSceneController::class, 'index']);
+    Route::get('room-scenes/{id}',               [RoomSceneController::class, 'show']);
+    Route::post('room-scenes/{id}/convert-to-order', [RoomSceneController::class, 'convertToOrder']);
+
+    Route::post('ai/chat',                       [ChatbotController::class, 'chat']);
+    Route::post('media/sign',                    [PaymentWebhookController::class, 'signMedia']);
+});
+
+// ─── Admin ─────────────────────────────────────────────────────────────────
+Route::prefix('admin')->middleware(['auth:sanctum'])->group(function () {
+    Route::middleware('check.permission:manage_categories')->group(function () {
+        Route::apiResource('categories', AdminCategoryController::class);
+    });
+    Route::middleware('check.permission:manage_products')->group(function () {
+        Route::apiResource('products', AdminProductController::class);
+        Route::post('products/{id}/variants',    [AdminProductVariantController::class, 'store']);
+        Route::patch('variants/{id}',            [AdminProductVariantController::class, 'update']);
+    });
+    Route::middleware('check.permission:manage_orders')->group(function () {
+        Route::get('orders',                     [AdminOrderController::class, 'index']);
+        Route::patch('orders/{id}/status',       [AdminOrderController::class, 'updateStatus']);
+    });
+    Route::middleware('check.permission:refund')->group(function () {
+        Route::post('orders/{id}/refund',        [AdminOrderController::class, 'refund']);
+    });
+    Route::middleware('check.permission:moderate_reviews')->group(function () {
+        Route::get('reviews',                    [ReviewModerationController::class, 'index']);
+        Route::patch('reviews/{id}/approve',     [ReviewModerationController::class, 'approve']);
+        Route::patch('reviews/{id}/reject',      [ReviewModerationController::class, 'reject']);
+    });
+    Route::middleware('check.permission:manage_vouchers')->group(function () {
+        Route::apiResource('vouchers', AdminVoucherController::class);
+    });
+    Route::middleware('check.permission:manage_users')->group(function () {
+        Route::get('users',                      [UserController::class, 'index']);
+        Route::patch('users/{id}/roles',         [UserController::class, 'assignRoles']);
+    });
+    Route::middleware('check.permission:view_audit')->group(function () {
+        Route::get('audit-logs',                 [AuditLogController::class, 'index']);
+    });
+    Route::middleware('check.permission:view_health')->group(function () {
+        Route::get('health/deep',                [HealthController::class, 'deep']);
+    });
+});

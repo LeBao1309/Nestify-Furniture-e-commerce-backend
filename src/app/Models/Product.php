@@ -1,0 +1,23 @@
+<?php
+namespace App\Models;
+use App\Enums\ProductStatus;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+
+class Product extends Model
+{
+    use HasFactory;
+    protected $fillable = ['category_id','name','slug','description','attributes','status'];
+    protected $casts    = ['attributes' => 'array', 'status' => ProductStatus::class];
+
+    public function category()      { return $this->belongsTo(Category::class); }
+    public function variants()      { return $this->hasMany(ProductVariant::class); }
+    public function media()         { return $this->hasMany(ProductMedia::class)->orderBy('position'); }
+    public function reviews()       { return $this->hasMany(Review::class); }
+    public function outboxEvents()  { return $this->morphMany(OutboxEvent::class, 'entity'); }
+
+    public function scopeActive($query)    { return $query->where('status', ProductStatus::Active); }
+    public function scopeSearch($query, string $term) {
+        return $query->whereRaw("search_vector @@ to_tsquery('simple', ?)", [$term]);
+    }
+}

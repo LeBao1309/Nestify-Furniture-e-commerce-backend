@@ -1,0 +1,24 @@
+<?php
+namespace App\Models;
+use App\Enums\OrderStatus;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+
+class Order extends Model
+{
+    use HasFactory;
+    protected $fillable = ['user_id','voucher_id','status','subtotal','discount_amount','total','notes'];
+    protected $casts    = ['status' => OrderStatus::class, 'subtotal' => 'decimal:2', 'discount_amount' => 'decimal:2', 'total' => 'decimal:2'];
+
+    public function user()            { return $this->belongsTo(User::class); }
+    public function voucher()         { return $this->belongsTo(Voucher::class); }
+    public function items()           { return $this->hasMany(OrderItem::class); }
+    public function shippingAddress() { return $this->hasOne(OrderShippingAddress::class); }
+    public function payments()        { return $this->hasMany(Payment::class); }
+    public function reviews()         { return $this->hasMany(Review::class); }
+
+    public function scopePendingPayment($query) { return $query->where('status', OrderStatus::PendingPayment); }
+    public function scopeExpired($query) {
+        return $query->pendingPayment()->where('created_at', '<', now()->subMinutes(30));
+    }
+}
