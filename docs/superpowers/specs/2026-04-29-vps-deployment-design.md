@@ -11,7 +11,7 @@
 Laravel 13 (PHP 8.3) backend cho Nestify Furniture E-Commerce. Frontend là React SPA deploy trên Vercel (repo riêng). Backend cần deploy lên VPS.
 
 **Giai đoạn 1 (MVP):** GCP e2-medium, Ubuntu 22.04 LTS, hết hạn 26/7/2026, IP-based (chưa có domain).
-**Giai đoạn 2 (sau bảo vệ):** Migrate sang Azure VM — không thay đổi app code, chỉ đổi SSH target trong GitHub Secrets.
+**Giai đoạn 2 (khi bắt đầu bảo vệ):** Migrate sang Azure VM — không thay đổi app code, chỉ đổi SSH target trong GitHub Secrets.
 
 ---
 
