@@ -6,7 +6,7 @@
 
 **Architecture:** Infrastructure files created first (Tasks 1-3). User runs `composer create-project` + `make build` + `make up`. Tasks 4+ overlay domain-specific code onto the clean Laravel install. `src/` is bind-mounted into PHP-FPM at `/var/www`.
 
-**Tech Stack:** Laravel 13 (PHP 8.3), PostgreSQL 16 + pgvector, Redis 7, Mailpit, Docker Compose, Pest 4
+**Tech Stack:** Laravel 13 (PHP 8.4), PostgreSQL 16 + pgvector, Redis 7, Mailpit, Docker Compose, Pest 4
 
 ---
 
