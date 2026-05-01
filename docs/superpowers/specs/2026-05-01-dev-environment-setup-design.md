@@ -414,6 +414,20 @@ php artisan release:expired-reservations  → trigger reservation release manual
 
 ---
 
+## Additional Deliverable — Teammate Onboarding Doc
+
+Sau khi implementation hoàn thành, tạo hoặc cập nhật `docs/03-architecture.md` (hoặc file mới `docs/codebase-guide.md`) với nội dung:
+
+- **Sơ đồ directory tree** có chú thích từng folder làm gì
+- **Pattern giải thích**: Controller → Service → Action → Model flow, khi nào dùng Service vs Action, DTO convention, Observer → Outbox pattern
+- **Ví dụ flow thực tế** end-to-end: ví dụ "POST /api/orders" đi qua những files nào, theo thứ tự nào
+- **Naming conventions**: file naming, class naming, method naming per layer
+- **Quy tắc không làm**: Controller không có business logic, Service không gọi Service, Model không dispatch Event, v.v.
+
+Mục tiêu: teammate đọc xong file này có thể tự tìm đúng chỗ cần đọc/sửa mà không cần hỏi.
+
+---
+
 ## Implementation Notes
 
 - `bootstrap/app.php` registers: middleware aliases (`check.permission`, `verified`), exception handler mappings, service providers
