@@ -1,66 +1,59 @@
-# =============================================================
-# FURNITURE E-COMMERCE — Dev Commands
-# =============================================================
-# Usage: make <target>
-# =============================================================
-
 .PHONY: help build up down restart logs shell db-shell redis-shell \
-        install migrate seed fresh queue schedule test lint
+        install migrate seed fresh queue schedule test lint lint-fix bootstrap
 
-# ----- Default -----
-help: ## Show this help
+help:
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
 		awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-15s\033[0m %s\n", $$1, $$2}'
 
-# ----- Docker -----
 build: ## Build Docker images
 	docker compose build --no-cache
 
-up: ## Start all containers (detached)
+up: ## Start all containers
 	docker compose up -d
 
-down: ## Stop and remove containers
+down: ## Stop containers
 	docker compose down
 
-restart: ## Restart all containers
+restart: ## Restart containers
 	docker compose restart
 
-logs: ## Tail logs (all containers)
+logs: ## Tail logs
 	docker compose logs -f
 
-# ----- Shell access -----
-shell: ## Open bash in app container
+shell: ## Bash in app container
 	docker compose exec app sh
 
-db-shell: ## Open psql in db container
+db-shell: ## psql shell
 	docker compose exec db psql -U furniture -d furniture
 
-redis-shell: ## Open redis-cli
+redis-shell: ## redis-cli
 	docker compose exec redis redis-cli
 
-# ----- Laravel -----
-install: ## composer install + key generate + migrate
-	docker compose exec app composer install
+install: ## composer install + key:generate + migrate
+	docker compose exec app composer install --no-interaction
 	docker compose exec app php artisan key:generate
 	docker compose exec app php artisan migrate
 
-migrate: ## Run migrations
+migrate: ## Run new migrations
 	docker compose exec app php artisan migrate
 
 seed: ## Run seeders
 	docker compose exec app php artisan db:seed
 
-fresh: ## Drop all tables + migrate + seed
+fresh: ## Drop + migrate + seed
 	docker compose exec app php artisan migrate:fresh --seed
 
 queue: ## Start queue worker
 	docker compose exec app php artisan queue:work --tries=3 --backoff=5
 
-schedule: ## Run scheduler once (cron sẽ gọi command này mỗi phút)
+schedule: ## Run scheduler once
 	docker compose exec app php artisan schedule:run
 
 test: ## Run test suite
 	docker compose exec app php artisan test
 
-lint: ## Run Pint (Laravel code style fixer)
+lint: ## Laravel Pint check
 	docker compose exec app ./vendor/bin/pint --test
+
+lint-fix: ## Laravel Pint fix
+	docker compose exec app ./vendor/bin/pint
