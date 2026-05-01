@@ -23,10 +23,10 @@ Read in this order — each builds on the previous:
 1. `01-overview.md` 🟢 — what we're building, features, actors.
 2. `02-tech-stack.md` 🟢 — Laravel 13, Postgres 16 + pgvector, Redis, Docker.
 3. `03-architecture.md` 🟢 — layers (Controller → Service → Action), state machines.
-4. `04-database.md` 🟢 — 22 tables, ERD, indexes, retention.
+4. `04-database.md` 🟢 — 27 tables, ERD, indexes, retention.
 5. `00-conventions.md` 🟢 — naming, git, PR, code style.
 6. `05-setup.md` 🟢 — local dev in Docker.
-7. `06-api.md` 🟢 — REST contract, endpoint matrix (60+ endpoints).
+7. `06-api.md` 🟢 — REST contract, endpoint matrix (~65 endpoints).
 8. `07-testing.md` 🟢 — Pest 4, pyramid, coverage target.
 9. `08-security.md` 🟢 — Sanctum, RBAC, rate limits, PII.
 10. `09-observability.md` 🟢 — logs, Sentry, health endpoints.
