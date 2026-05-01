@@ -27,7 +27,7 @@ CREATE EXTENSION IF NOT EXISTS vector;      -- pgvector; image pgvector/pgvector
 
 ---
 
-## Danh sách tables (24)
+## Danh sách tables (27)
 
 | Domain | Tables |
 |---|---|
@@ -48,7 +48,7 @@ CREATE EXTENSION IF NOT EXISTS vector;      -- pgvector; image pgvector/pgvector
 
 ## ERD
 
-Mermaid ERD showing 24 tables grouped by domain. FK arrows show ownership.
+Mermaid ERD showing 27 tables grouped by domain. FK arrows show ownership.
 
 ```mermaid
 erDiagram
