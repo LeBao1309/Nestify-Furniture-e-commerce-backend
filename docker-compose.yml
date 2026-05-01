@@ -1,81 +1,79 @@
-# =============================================================
-# BASE — shared service definitions
-# Use with an overlay:
-#   Dev:  docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
-#   Prod: docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
-# =============================================================
-
 services:
-
-  # ----- PHP-FPM -----
   app:
-    container_name: furniture_app
-    restart: unless-stopped
+    build:
+      context: .
+      dockerfile: docker/php/Dockerfile
+    container_name: nestify_app
     working_dir: /var/www
+    volumes:
+      - ./src:/var/www
+    environment:
+      - APP_ENV=${APP_ENV:-local}
+    networks:
+      - nestify
     depends_on:
       db:
         condition: service_healthy
       redis:
         condition: service_healthy
-    networks:
-      - furniture_net
 
-  # ----- Nginx -----
   nginx:
     image: nginx:1.27-alpine
-    container_name: furniture_nginx
-    restart: unless-stopped
+    container_name: nestify_nginx
+    ports:
+      - "${APP_PORT:-8080}:80"
+    volumes:
+      - ./src:/var/www
+      - ./docker/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+    networks:
+      - nestify
     depends_on:
       - app
-    networks:
-      - furniture_net
 
-  # ----- PostgreSQL 16 + pgvector -----
   db:
     image: pgvector/pgvector:pg16
-    container_name: furniture_db
-    restart: unless-stopped
+    container_name: nestify_db
     environment:
       POSTGRES_DB: ${DB_DATABASE:-furniture}
       POSTGRES_USER: ${DB_USERNAME:-furniture}
       POSTGRES_PASSWORD: ${DB_PASSWORD:-secret}
     volumes:
-      - furniture_db_data:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME:-furniture} -d ${DB_DATABASE:-furniture}"]
-      interval: 5s
-      timeout: 3s
-      retries: 5
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "${DB_PORT:-5432}:5432"
     networks:
-      - furniture_net
+      - nestify
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME:-furniture}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
 
-  # ----- Redis 7 -----
   redis:
     image: redis:7-alpine
-    container_name: furniture_redis
-    restart: unless-stopped
-    volumes:
-      - furniture_redis_data:/data
+    container_name: nestify_redis
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    networks:
+      - nestify
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 3s
       retries: 5
-    networks:
-      - furniture_net
 
-  # ----- Mailpit (dev email testing) -----
   mailpit:
     image: axllent/mailpit:latest
-    container_name: furniture_mailpit
-    restart: unless-stopped
+    container_name: nestify_mailpit
+    ports:
+      - "${MAILPIT_UI_PORT:-8025}:8025"
+      - "${MAILPIT_SMTP_PORT:-1025}:1025"
     networks:
-      - furniture_net
-
-volumes:
-  furniture_db_data:
-  furniture_redis_data:
+      - nestify
 
 networks:
-  furniture_net:
+  nestify:
     driver: bridge
+
+volumes:
+  pgdata:
