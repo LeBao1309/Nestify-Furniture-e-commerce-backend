@@ -155,3 +155,140 @@ class ReviewController extends Controller
 - [ ] Review duplicate → 409
 - [ ] Admin approve → review xuất hiện trong public list
 - [ ] Admin reject → review không xuất hiện
+
+---
+
+## Phase 2 — Implementation Tasks
+
+### FormRequests — Validation Rules
+
+- [ ] **StoreReviewRequest** — `src/app/Http/Requests/Review/StoreReviewRequest.php`
+
+```php
+public function rules(): array
+{
+    return [
+        'order_id' => ['required', 'integer', 'exists:orders,id'],
+        'rating'   => ['required', 'integer', 'min:1', 'max:5'],
+        'title'    => ['nullable', 'string', 'max:150'],
+        'body'     => ['nullable', 'string', 'max:2000'],
+    ];
+}
+```
+
+- [ ] **StoreReviewCommentRequest** — `body` required|string|max:500
+
+### Resources — Implement toArray
+
+- [ ] **ReviewResource**
+
+```php
+public function toArray(Request $request): array
+{
+    return [
+        'id'         => $this->id,
+        'user'       => new UserResource($this->whenLoaded('user')),
+        'rating'     => $this->rating,
+        'title'      => $this->title,
+        'body'       => $this->body,
+        'status'     => $this->status,
+        'comments'   => ReviewCommentResource::collection($this->whenLoaded('comments')),
+        'created_at' => $this->created_at?->toIso8601String(),
+    ];
+}
+```
+
+- [ ] **ReviewCommentResource** — id, user (whenLoaded), body, created_at
+
+### Service — ReviewService (Phase 2)
+
+- [ ] **Cập nhật ReviewService** với `DuplicateReviewException` guard:
+
+```php
+public function listByProduct(string $productSlug): LengthAwarePaginator
+{
+    $product = Product::where('slug', $productSlug)->firstOrFail();
+    return $product->reviews()->approved()->with('user')->latest()->paginate(10);
+}
+
+public function store(User $user, int $productId, array $data): Review
+{
+    $alreadyReviewed = Review::where('user_id', $user->id)
+        ->where('product_id', $productId)
+        ->exists();
+
+    if ($alreadyReviewed) {
+        throw new DuplicateReviewException();
+    }
+
+    return Review::create([
+        'user_id'    => $user->id,
+        'product_id' => $productId,
+        'order_id'   => $data['order_id'],
+        'rating'     => $data['rating'],
+        'title'      => $data['title'] ?? null,
+        'body'       => $data['body'] ?? null,
+        'status'     => ReviewStatus::Pending,
+    ]);
+}
+```
+
+> **Lưu ý:** Phase 2 bỏ check `delivered order` — chỉ guard `duplicate review`. Check verified purchase có thể thêm lại sau.
+
+### Controller — ReviewController (Phase 2)
+
+- [ ] **Cập nhật ReviewController** — `index($slug)` + `store(request, $productId)`:
+
+```php
+public function index(string $slug): JsonResponse
+{
+    $page = $this->service->listByProduct($slug);
+    return response()->json([
+        'data' => ReviewResource::collection($page->items()),
+        'meta' => ['total' => $page->total()],
+    ]);
+}
+
+public function store(StoreReviewRequest $request, int $id): JsonResponse
+{
+    $review = $this->service->store($request->user(), $id, $request->validated());
+    return response()->json(['data' => new ReviewResource($review)], 201);
+}
+```
+
+### Controller — ReviewCommentController
+
+- [ ] **Implement ReviewCommentController** — `src/app/Http/Controllers/ReviewCommentController.php`:
+
+```php
+public function store(StoreReviewCommentRequest $request, int $id): JsonResponse
+{
+    $review  = Review::findOrFail($id);
+    $comment = $review->comments()->create([
+        'user_id' => $request->user()->id,
+        'body'    => $request->body,
+    ]);
+    return response()->json(['data' => new ReviewCommentResource($comment)], 201);
+}
+```
+
+### Feature Tests — TDD
+
+- [ ] **Tạo `tests/Feature/ReviewTest.php`** — 2 cases:
+  - list approved reviews (pending excluded) → assertOk + assertJsonCount(1, 'data')
+  - reject duplicate review → assertStatus(422)
+
+- [ ] **Chạy ReviewTest** (`Tests: 2 passed`)
+
+```bash
+docker compose exec app php artisan test tests/Feature/ReviewTest.php 2>&1
+```
+
+- [ ] **Commit**
+
+```bash
+git add src/app/Services/ReviewService.php src/app/Http/Controllers/ReviewController.php \
+    src/app/Http/Controllers/ReviewCommentController.php \
+    src/app/Http/Requests/Review/ src/app/Http/Resources/ src/tests/Feature/ReviewTest.php
+git commit -m "feat: implement review list and store with duplicate guard"
+```

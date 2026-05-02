@@ -249,3 +249,164 @@ class ProductVariantResource extends JsonResource
 - [ ] Admin `POST /api/admin/products` tạo product → 201
 - [ ] Observer write outbox sau create/update product
 - [ ] Feature tests xanh, assert JSON shape
+
+---
+
+## Phase 2 — Implementation Tasks
+
+### FormRequests — Validation Rules
+
+- [ ] **Product/CreateProductRequest** — `src/app/Http/Requests/Product/CreateProductRequest.php`
+
+```php
+public function rules(): array
+{
+    return [
+        'category_id' => ['required', 'integer', 'exists:categories,id'],
+        'name'        => ['required', 'string', 'max:255'],
+        'slug'        => ['required', 'string', 'max:255', 'unique:products,slug'],
+        'description' => ['nullable', 'string'],
+        'attributes'  => ['nullable', 'array'],
+        'status'      => ['sometimes', 'in:active,archived'],
+    ];
+}
+```
+
+- [ ] **Product/UpdateProductRequest** — same nhưng `sometimes` + `Rule::unique()->ignore($this->route('id'))`
+
+### Resources — Implement toArray
+
+- [ ] **CategoryResource**
+
+```php
+public function toArray(Request $request): array
+{
+    return [
+        'id'       => $this->id,
+        'name'     => $this->name,
+        'slug'     => $this->slug,
+        'children' => CategoryResource::collection($this->whenLoaded('children')),
+    ];
+}
+```
+
+- [ ] **ProductVariantResource** — expose `available_stock` = stock_quantity - reserved_quantity, `model_3d_url`, `is_active`
+
+### Services
+
+- [ ] **Implement CategoryService** — `src/app/Services/CategoryService.php`
+
+```php
+class CategoryService
+{
+    public function allWithChildren(): Collection
+    {
+        return Category::root()->with('children')->get();
+    }
+
+    public function findBySlug(string $slug): Category
+    {
+        return Category::where('slug', $slug)->with('children')->firstOrFail();
+    }
+}
+```
+
+- [ ] **Implement ProductService (Phase 2)** — cập nhật `src/app/Services/ProductService.php` với `ProductFilterDTO`:
+
+```php
+public function list(ProductFilterDTO $dto): CursorPaginator
+{
+    $query = Product::active()->with(['category', 'variants' => fn($q) => $q->active()]);
+
+    if ($dto->category) {
+        $query->whereHas('category', fn($q) => $q->where('slug', $dto->category));
+    }
+    if ($dto->priceMin !== null) $query->whereHas('variants', fn($q) => $q->where('price', '>=', $dto->priceMin));
+    if ($dto->priceMax !== null) $query->whereHas('variants', fn($q) => $q->where('price', '<=', $dto->priceMax));
+    if ($dto->woodType) {
+        $query->whereRaw("attributes->>'wood_type' = ?", [$dto->woodType]);
+    }
+
+    $column = ltrim($dto->sort, '-');
+    $dir    = str_starts_with($dto->sort, '-') ? 'desc' : 'asc';
+    $query->orderBy($column, $dir);
+
+    return $query->cursorPaginate($dto->limit);
+}
+
+public function findBySlug(string $slug): Product
+{
+    return Product::active()
+        ->with(['category', 'variants' => fn($q) => $q->active(), 'media'])
+        ->where('slug', $slug)
+        ->firstOrFail();
+}
+```
+
+### Controllers
+
+- [ ] **Implement CategoryController** — `src/app/Http/Controllers/CategoryController.php`
+
+```php
+class CategoryController extends Controller
+{
+    public function __construct(private readonly CategoryService $service) {}
+
+    public function index(): JsonResponse
+    {
+        return response()->json(['data' => CategoryResource::collection($this->service->allWithChildren())]);
+    }
+
+    public function show(string $slug): JsonResponse
+    {
+        return response()->json(['data' => new CategoryResource($this->service->findBySlug($slug))]);
+    }
+}
+```
+
+- [ ] **Implement ProductController** — `src/app/Http/Controllers/ProductController.php`
+
+```php
+public function index(Request $request): JsonResponse
+{
+    $dto  = ProductFilterDTO::fromRequest($request);
+    $page = $this->service->list($dto);
+    return response()->json([
+        'data'        => ProductResource::collection($page->items()),
+        'next_cursor' => $page->nextCursor()?->encode(),
+    ]);
+}
+
+public function show(string $slug): JsonResponse
+{
+    return response()->json(['data' => new ProductResource($this->service->findBySlug($slug))]);
+}
+```
+
+- [ ] **Implement Admin\ProductController** — index (paginate 20 + meta), store (CreateProductRequest), update (UpdateProductRequest), destroy 204
+
+- [ ] **Implement Admin\CategoryController** — index (all with children), store (inline validate), update, destroy 204
+
+### Feature Tests
+
+- [ ] **Tạo `tests/Feature/ProductTest.php`** — 4 cases:
+  - list active products (archived excluded) → assertJsonCount(3, 'data')
+  - show by slug → assertJsonPath('data.slug', ...)
+  - 404 for unknown slug
+  - filter by category slug → assertJsonCount(1, 'data')
+
+- [ ] **Chạy ProductTest** (`Tests: 4 passed`)
+
+```bash
+docker compose exec app php artisan test tests/Feature/ProductTest.php 2>&1
+```
+
+- [ ] **Commit**
+
+```bash
+git add src/app/Services/CategoryService.php src/app/Services/ProductService.php \
+    src/app/Http/Controllers/CategoryController.php src/app/Http/Controllers/ProductController.php \
+    src/app/Http/Controllers/Admin/CategoryController.php src/app/Http/Controllers/Admin/ProductController.php \
+    src/app/Http/Requests/Product/ src/app/Http/Resources/ src/tests/Feature/ProductTest.php
+git commit -m "feat: implement category and product public browse with cursor pagination"
+```

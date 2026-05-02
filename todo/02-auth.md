@@ -304,3 +304,177 @@ class AuthTest extends TestCase
 - [ ] `GET /me` có token → 200 với roles
 - [ ] Logout → 204, token bị revoke (gọi lại /me → 401)
 - [ ] Feature tests xanh
+
+---
+
+## Phase 2 — Implementation Tasks
+
+> Implement thực tế với TDD flow: viết test → chạy FAIL → implement → chạy PASS.
+
+### FormRequests — Validation Rules
+
+- [ ] **LoginRequest** — `src/app/Http/Requests/Auth/LoginRequest.php`
+
+```php
+public function rules(): array
+{
+    return [
+        'email'    => ['required', 'email'],
+        'password' => ['required', 'string'],
+    ];
+}
+```
+
+- [ ] **ForgotPasswordRequest** — `email` required|email
+
+- [ ] **ResetPasswordRequest** — `token` required, `email` required|email, `password` min:10|confirmed
+
+### Resource — UserResource
+
+- [ ] **Implement UserResource** — `src/app/Http/Resources/UserResource.php`
+
+```php
+public function toArray(Request $request): array
+{
+    return [
+        'id'                => $this->id,
+        'name'              => $this->name,
+        'email'             => $this->email,
+        'email_verified_at' => $this->email_verified_at?->toIso8601String(),
+        'status'            => $this->status,
+        'roles'             => $this->whenLoaded('roles', fn() => $this->roles->pluck('name')),
+        'created_at'        => $this->created_at?->toIso8601String(),
+    ];
+}
+```
+
+### Model — Add MustVerifyEmail
+
+- [ ] **Thêm `MustVerifyEmail` vào User model** và các relationships đầy đủ:
+
+```php
+class User extends Authenticatable implements MustVerifyEmail
+{
+    use HasApiTokens, HasFactory, Notifiable;
+
+    protected $casts = ['status' => UserStatus::class, 'email_verified_at' => 'datetime', 'password' => 'hashed'];
+
+    public function roles()      { return $this->belongsToMany(Role::class, 'user_role'); }
+    public function addresses()  { return $this->hasMany(Address::class); }
+    public function cart()       { return $this->hasOne(Cart::class); }
+    public function wishlist()   { return $this->hasOne(Wishlist::class); }
+    public function orders()     { return $this->hasMany(Order::class); }
+    public function reviews()    { return $this->hasMany(Review::class); }
+    public function roomScenes() { return $this->hasMany(RoomScene::class); }
+    public function auditLogs()  { return $this->hasMany(AuditLog::class); }
+
+    public function scopeActive($query) { return $query->where('status', UserStatus::Active); }
+}
+```
+
+### Register — TDD
+
+- [ ] **Tạo `tests/Feature/Auth/RegisterTest.php`** — 3 cases:
+  - `it('registers a new user and returns token')` → assertCreated + assertJsonStructure(['data', 'token'])
+  - `it('fails register with duplicate email')` → assertUnprocessable
+  - `it('fails register with weak password')` (min:10) → assertUnprocessable
+
+- [ ] **Chạy RegisterTest — expect FAIL** (stub trả empty)
+
+```bash
+docker compose exec app php artisan test tests/Feature/Auth/RegisterTest.php 2>&1
+```
+
+- [ ] **Implement RegisterController** — tạo user, attach role `customer`, gửi email verification, trả 201 + token:
+
+```php
+public function store(RegisterRequest $request): JsonResponse
+{
+    $user = User::create([
+        'name'     => $request->name,
+        'email'    => $request->email,
+        'password' => $request->password,
+    ]);
+
+    $role = Role::where('name', 'customer')->firstOrFail();
+    $user->roles()->attach($role);
+    $user->sendEmailVerificationNotification();
+
+    return response()->json([
+        'data'  => new UserResource($user),
+        'token' => $user->createToken('auth')->plainTextToken,
+    ], 201);
+}
+```
+
+- [ ] **Chạy RegisterTest — expect PASS** (`Tests: 3 passed`)
+
+### Login + Me + Logout — TDD
+
+- [ ] **Tạo `tests/Feature/Auth/LoginTest.php`** — 4 cases:
+  - login đúng → assertOk + assertJsonStructure(['data', 'token'])
+  - login sai mật khẩu → assertStatus(401)
+  - user bị archived → assertStatus(403)
+  - GET /me → assertOk + assertJsonPath('data.email', $user->email)
+
+- [ ] **Implement LoginController**:
+
+```php
+public function store(LoginRequest $request): JsonResponse
+{
+    $user = User::where('email', $request->email)->first();
+
+    if (! $user || ! Hash::check($request->password, $user->password)) {
+        return response()->json(['error' => ['code' => 'INVALID_CREDENTIALS', 'message' => 'Email hoặc mật khẩu không đúng.']], 401);
+    }
+
+    if ($user->status === UserStatus::Archived) {
+        return response()->json(['error' => ['code' => 'ACCOUNT_INACTIVE', 'message' => 'Tài khoản đã bị vô hiệu hóa.']], 403);
+    }
+
+    return response()->json([
+        'data'  => new UserResource($user->load('roles')),
+        'token' => $user->createToken('auth')->plainTextToken,
+    ]);
+}
+
+public function me(Request $request): JsonResponse
+{
+    return response()->json(['data' => new UserResource($request->user()->load('roles'))]);
+}
+```
+
+- [ ] **Implement LogoutController** — xóa `currentAccessToken()`
+
+- [ ] **Chạy LoginTest — expect PASS** (`Tests: 4 passed`)
+
+- [ ] **Commit**
+
+```bash
+git add src/app/Models/User.php src/app/Http/Controllers/Auth/ src/app/Http/Requests/Auth/ \
+    src/app/Http/Resources/UserResource.php src/tests/Feature/Auth/
+git commit -m "feat: implement auth register, login, me, logout with tests"
+```
+
+### Password Reset + Email Verification
+
+- [ ] **Implement PasswordResetController**:
+  - `sendLink()` — dùng `Password::sendResetLink(['email' => $request->email])`
+  - `reset()` — dùng `Password::reset()`, xóa tất cả tokens sau khi reset
+
+- [ ] **Implement EmailVerificationController**:
+  - verify `hash_equals(sha1($user->email), $request->hash)`
+  - `markEmailAsVerified()`, fire `Verified` event
+
+- [ ] **Tạo `tests/Feature/Auth/PasswordResetTest.php`** — 2 cases:
+  - gửi link tới email tồn tại → assertOk
+  - reset với token hợp lệ → assertOk
+
+- [ ] **Chạy PasswordResetTest** (`Tests: 2 passed`)
+
+- [ ] **Commit**
+
+```bash
+git add src/app/Http/Controllers/Auth/ src/tests/Feature/Auth/
+git commit -m "feat: implement password reset and email verification"
+```

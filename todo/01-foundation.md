@@ -498,3 +498,122 @@ class RolePermissionSeeder extends Seeder
 - [ ] 22 bảng tồn tại trong DB
 - [ ] `vector` extension active: `SELECT * FROM pg_extension WHERE extname = 'vector'`
 - [ ] Seeder tạo đủ roles + permissions
+
+---
+
+## Phase 2 — Test Environment Setup
+
+> Thêm vào sau khi schema xong. Cần thiết trước khi viết bất kỳ feature test nào.
+
+### Tạo test database
+
+- [ ] **Tạo database `furniture_test`**
+
+```bash
+docker compose exec db psql -U furniture -c "CREATE DATABASE furniture_test;"
+```
+
+Expected: `CREATE DATABASE`
+
+### Cập nhật phpunit.xml
+
+- [ ] **Switch DB sang PostgreSQL test DB** — thay block `<php>` trong `src/phpunit.xml`:
+
+```xml
+<php>
+    <env name="APP_ENV" value="testing"/>
+    <env name="APP_MAINTENANCE_DRIVER" value="file"/>
+    <env name="BCRYPT_ROUNDS" value="4"/>
+    <env name="BROADCAST_CONNECTION" value="null"/>
+    <env name="CACHE_STORE" value="array"/>
+    <env name="DB_CONNECTION" value="pgsql"/>
+    <env name="DB_HOST" value="db"/>
+    <env name="DB_PORT" value="5432"/>
+    <env name="DB_DATABASE" value="furniture_test"/>
+    <env name="DB_USERNAME" value="furniture"/>
+    <env name="DB_PASSWORD" value="secret"/>
+    <env name="MAIL_MAILER" value="array"/>
+    <env name="QUEUE_CONNECTION" value="sync"/>
+    <env name="SESSION_DRIVER" value="array"/>
+</php>
+```
+
+### Model Factories
+
+- [ ] **Cập nhật UserFactory** — thêm `customer()` và `admin()` states:
+
+```php
+// src/database/factories/UserFactory.php
+public function customer(): static
+{
+    return $this->afterCreating(function (User $user) {
+        $role = Role::firstOrCreate(['name' => 'customer'], ['display_name' => 'Customer']);
+        $user->roles()->attach($role);
+    });
+}
+
+public function admin(): static
+{
+    return $this->afterCreating(function (User $user) {
+        $role = Role::firstOrCreate(['name' => 'super_admin'], ['display_name' => 'Super Admin']);
+        $user->roles()->attach($role);
+    });
+}
+```
+
+- [ ] **Tạo CategoryFactory** — `src/database/factories/CategoryFactory.php`
+
+```php
+public function definition(): array
+{
+    $name = fake()->unique()->words(2, true);
+    return [
+        'name'      => $name,
+        'slug'      => Str::slug($name) . '-' . fake()->randomNumber(4),
+        'parent_id' => null,
+    ];
+}
+```
+
+- [ ] **Tạo ProductFactory** — `src/database/factories/ProductFactory.php`
+
+States: `archived()` — set status = Archived
+
+- [ ] **Tạo ProductVariantFactory** — `src/database/factories/ProductVariantFactory.php`
+
+Fields: product_id, sku unique, name, attributes=[], price rand(100000-10000000), stock_quantity=100, reserved_quantity=0, is_active=true
+
+States: `outOfStock()` — stock_quantity=0, reserved_quantity=0
+
+- [ ] **Tạo AddressFactory** — `src/database/factories/AddressFactory.php`
+
+Fields: user_id, recipient_name, phone (090#######), address_line1, city='Hà Nội', province='Hà Nội', is_default=false
+
+- [ ] **Tạo VoucherFactory** — `src/database/factories/VoucherFactory.php`
+
+Fields: code unique regexify, type=Fixed, value=50000, max_usage_total=100, current_usage=0, max_usage_per_user=1, status='active'
+
+States: `percentage()`, `exhausted()`, `expired()`
+
+- [ ] **Tạo OrderFactory** — `src/database/factories/OrderFactory.php`
+
+Fields: user_id, status=PendingPayment, subtotal=500000, discount_amount=0, total=500000
+
+- [ ] **Tạo ReviewFactory** — `src/database/factories/ReviewFactory.php`
+
+Fields: user_id, product_id, order_id=null, rating rand(1-5), title sentence, body paragraph, status=Pending
+
+- [ ] **Verify test setup**
+
+```bash
+docker compose exec app php artisan test --filter=ExampleTest 2>&1
+```
+
+Expected: `Tests: 2 passed`
+
+- [ ] **Commit**
+
+```bash
+git add src/phpunit.xml src/database/factories/
+git commit -m "test: configure pgsql test DB and add model factories"
+```

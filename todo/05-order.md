@@ -279,3 +279,173 @@ Schedule::job(new ReleaseExpiredReservations)->everyFiveMinutes();
 - [ ] `GET /api/orders/{id}` của user khác → 403
 - [ ] Order `pending_payment` > 30 phút → cancelled bởi scheduler
 - [ ] Feature tests xanh
+
+---
+
+## Phase 2 — Implementation Tasks
+
+### FormRequest — Validation Rules
+
+- [ ] **CreateOrderRequest** — `src/app/Http/Requests/Order/CreateOrderRequest.php`
+
+```php
+public function rules(): array
+{
+    return [
+        'address_id'   => ['required', 'integer', 'exists:addresses,id'],
+        'voucher_code' => ['nullable', 'string', 'max:50'],
+        'source'       => ['required', 'in:cart,scene'],
+        'scene_id'     => ['required_if:source,scene', 'integer', 'exists:room_scenes,id'],
+        'notes'        => ['nullable', 'string', 'max:500'],
+    ];
+}
+```
+
+### Resources — Implement toArray
+
+- [ ] **OrderItemResource** — id, variant_id, variant_snapshot, quantity, unit_price (float), subtotal (computed)
+
+- [ ] **OrderResource** — id, status, subtotal, discount_amount, total, notes, items (whenLoaded), shipping_address (whenLoaded), created_at
+
+### Action — SnapshotOrderData (cập nhật)
+
+- [ ] **Implement SnapshotOrderData** — `src/app/Actions/SnapshotOrderData.php`
+
+Thực tế nhận `Order $order, Cart $cart, int $addressId` (không như design cũ):
+
+```php
+public function execute(Order $order, Cart $cart, int $addressId): void
+{
+    foreach ($cart->items as $item) {
+        $order->items()->create([
+            'variant_id'       => $item->variant_id,
+            'variant_snapshot' => [
+                'sku'        => $item->variant->sku,
+                'name'       => $item->variant->name,
+                'attributes' => $item->variant->attributes,
+                'price'      => (float) $item->variant->price,
+            ],
+            'quantity'   => $item->quantity,
+            'unit_price' => $item->unit_price_snapshot,
+        ]);
+    }
+
+    $addr = Address::findOrFail($addressId);
+    $order->shippingAddress()->create([
+        'recipient_name' => $addr->recipient_name,
+        'phone'          => $addr->phone,
+        'address_line1'  => $addr->address_line1,
+        'address_line2'  => $addr->address_line2,
+        'city'           => $addr->city,
+        'province'       => $addr->province,
+        'postal_code'    => $addr->postal_code,
+    ]);
+}
+```
+
+### Service — OrderService (Phase 2)
+
+- [ ] **Cập nhật OrderService** — `create()` trong DB::transaction:
+
+```php
+public function create(OrderCreateDTO $dto, User $user): Order
+{
+    return DB::transaction(function () use ($dto, $user) {
+        $cart = $this->cartService->show($user);
+        abort_if($cart->items->isEmpty(), 422, 'Giỏ hàng trống.');
+
+        // Validate address thuộc user
+        $user->addresses()->findOrFail($dto->addressId);
+
+        // Reserve inventory per item
+        foreach ($cart->items as $item) {
+            $this->reserveInventory->execute($item->variant_id, $item->quantity);
+        }
+
+        $subtotal  = $cart->items->sum(fn($i) => $i->unit_price_snapshot * $i->quantity);
+        $discount  = 0;
+        $voucherId = null;
+
+        if ($dto->voucherCode) {
+            $result    = $this->applyVoucher->execute($dto->voucherCode, $subtotal, $user->id);
+            $discount  = $result['discount_amount'];
+            $voucherId = $result['voucher_id'];
+        }
+
+        $order = $user->orders()->create([
+            'voucher_id'      => $voucherId,
+            'status'          => OrderStatus::PendingPayment,
+            'subtotal'        => $subtotal,
+            'discount_amount' => $discount,
+            'total'           => max(0, $subtotal - $discount),
+        ]);
+
+        $this->snapshotOrder->execute($order, $cart, $dto->addressId);
+        $this->cartService->clearAfterCheckout($cart);
+        OrderPlaced::dispatch($order);
+
+        return $order->load(['items', 'shippingAddress']);
+    });
+}
+```
+
+> **Quan trọng:** Trong `cancel()`, không dùng `$this->authorize()` trong Service. Thay bằng:
+> ```php
+> abort_unless($user->id === $order->user_id, 403);
+> abort_unless($order->status === OrderStatus::PendingPayment, 422, 'Chỉ có thể huỷ đơn hàng chưa thanh toán.');
+> ```
+
+### Controller — OrderController (Phase 2)
+
+- [ ] **Implement OrderController** — `src/app/Http/Controllers/OrderController.php`
+
+```php
+public function index(Request $request): JsonResponse
+{
+    $page = $this->service->list($request->user());
+    return response()->json([
+        'data' => OrderResource::collection($page->items()),
+        'meta' => ['total' => $page->total(), 'last_page' => $page->lastPage()],
+    ]);
+}
+
+public function store(CreateOrderRequest $request): JsonResponse
+{
+    $dto = new OrderCreateDTO(
+        addressId:   $request->address_id,
+        voucherCode: $request->voucher_code,
+        source:      $request->source,
+        sceneId:     $request->scene_id,
+    );
+    $order = $this->service->create($dto, $request->user());
+    return response()->json(['data' => new OrderResource($order)], 201);
+}
+
+public function cancel(Request $request, int $id): JsonResponse
+{
+    $order = $this->service->cancel($id, $request->user());
+    return response()->json(['data' => new OrderResource($order)]);
+}
+```
+
+### Feature Tests — TDD
+
+- [ ] **Tạo `tests/Feature/OrderTest.php`** — 3 cases:
+  - create order from cart (variant price 500000 x 2) → assertCreated + assertJsonPath('data.total', 1000000.0)
+  - reject empty cart → assertStatus(422)
+  - list user orders → assertOk + assertJsonStructure(['data', 'meta'])
+
+- [ ] **Chạy OrderTest** (`Tests: 3 passed`)
+
+```bash
+docker compose exec app php artisan test tests/Feature/OrderTest.php 2>&1
+```
+
+- [ ] **Commit**
+
+```bash
+git add src/app/Actions/SnapshotOrderData.php src/app/Services/OrderService.php \
+    src/app/Http/Controllers/OrderController.php src/app/Http/Requests/Order/ \
+    src/app/Http/Resources/ src/tests/Feature/OrderTest.php
+git commit -m "feat: implement order creation with inventory reserve and snapshot"
+```

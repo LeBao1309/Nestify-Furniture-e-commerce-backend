@@ -20,6 +20,8 @@ Thư mục này chứa task file cho từng domain của backend. Mỗi file là
 09-room-planner → 3D Scenes (phụ thuộc catalog)
 10-ai-rag       → Chatbot + Embeddings (phụ thuộc catalog + foundation)
 11-admin        → Admin endpoints (phụ thuộc tất cả)
+12-wishlist     → Wishlist CRUD + moveToCart (phụ thuộc catalog + cart)
+13-address      → Address CRUD + setDefault (phụ thuộc auth)
 ```
 
 ---
@@ -39,6 +41,8 @@ Thư mục này chứa task file cho từng domain của backend. Mỗi file là
 | 09-room-planner | `room_scenes`, `room_scene_items` | `/api/room-scenes/*` |
 | 10-ai-rag | `outbox_events`, `embeddings` | `/api/ai/chat` |
 | 11-admin | — | `/api/admin/*` (tổng hợp) |
+| 12-wishlist | `wishlists`, `wishlist_items` | `/api/wishlist/*` |
+| 13-address | `addresses` | `/api/addresses/*` |
 
 ---
 
