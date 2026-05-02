@@ -6,14 +6,7 @@
 
 ---
 
-## Artisan setup commands
-
-```bash
-php artisan make:request Wishlist/AddWishlistItemRequest
-php artisan make:resource WishlistResource
-php artisan make:resource WishlistItemResource
-touch app/Services/WishlistService.php
-```
+> **Tất cả stub đã tồn tại sẵn trong `src/` — không cần chạy artisan make. Chỉ mở file và thay nội dung.**
 
 ---
 
@@ -72,11 +65,9 @@ CREATE TABLE wishlist_items (
 
 ---
 
-### FormRequest — Validation Rules
+### Bước 1 — FormRequest: điền validation rules
 
-**Phase 2:**
-
-- [ ] **AddWishlistItemRequest** — `src/app/Http/Requests/Wishlist/AddWishlistItemRequest.php`
+**File `src/app/Http/Requests/Wishlist/AddWishlistItemRequest.php`** — thay `rules() => []` thành:
 
 ```php
 public function rules(): array
@@ -88,11 +79,13 @@ public function rules(): array
 }
 ```
 
+- [ ] `AddWishlistItemRequest.php` — thêm rules ✏️
+
 ---
 
-### Resources — Implement toArray
+### Bước 2 — Resources: implement toArray
 
-- [ ] **WishlistItemResource**
+**File `src/app/Http/Resources/WishlistItemResource.php`** — stub hiện tại chỉ trả `['id' => $this->id]`. Thay toàn bộ `toArray`:
 
 ```php
 public function toArray(Request $request): array
@@ -106,7 +99,11 @@ public function toArray(Request $request): array
 }
 ```
 
-- [ ] **WishlistResource**
+- [ ] `WishlistItemResource.php` — implement toArray ✏️
+
+---
+
+**File `src/app/Http/Resources/WishlistResource.php`** — thay toàn bộ `toArray`:
 
 ```php
 public function toArray(Request $request): array
@@ -118,15 +115,14 @@ public function toArray(Request $request): array
 }
 ```
 
+- [ ] `WishlistResource.php` — implement toArray ✏️
+
 ---
 
-### Service: WishlistService
+### Bước 3 — WishlistService: implement methods
 
-**Artisan:** `touch app/Services/WishlistService.php`
+**File `src/app/Services/WishlistService.php`** — stub hiện tại chỉ có `__construct()` trống. Thay toàn bộ:
 
-**Tại sao:** Wishlist có thể được tạo tự động khi user add item lần đầu (`firstOrCreate`). `moveToCart` là cross-domain operation nên WishlistService cần inject CartService.
-
-**Cách làm:**
 ```php
 class WishlistService
 {
@@ -189,8 +185,19 @@ class WishlistService
 
 **Tại sao:** Controller inject cả WishlistService và CartService vì `moveToCart` cần cả 2.
 
-**Cách làm:**
 ```php
+<?php
+namespace App\Http\Controllers;
+
+use App\Http\Controllers\Controller;
+use App\Http\Requests\Wishlist\AddWishlistItemRequest;
+use App\Http\Resources\WishlistItemResource;
+use App\Http\Resources\WishlistResource;
+use App\Services\CartService;
+use App\Services\WishlistService;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+
 class WishlistController extends Controller
 {
     public function __construct(
@@ -198,11 +205,13 @@ class WishlistController extends Controller
         private readonly CartService     $cartService,
     ) {}
 
+    // GET /api/wishlist
     public function show(Request $request): JsonResponse
     {
         return response()->json(['data' => new WishlistResource($this->service->show($request->user()))]);
     }
 
+    // POST /api/wishlist/items
     public function addItem(AddWishlistItemRequest $request): JsonResponse
     {
         $item = $this->service->addItem(
@@ -213,18 +222,21 @@ class WishlistController extends Controller
         return response()->json(['data' => new WishlistItemResource($item->load('variant'))], 201);
     }
 
+    // DELETE /api/wishlist/items/{id}
     public function removeItem(Request $request, int $id): JsonResponse
     {
         $this->service->removeItem($request->user(), $id);
         return response()->json(null, 204);
     }
 
+    // PATCH /api/wishlist/items/{id}
     public function updateItem(Request $request, int $id): JsonResponse
     {
         $item = $this->service->updateItem($request->user(), $id, $request->only('notify_on_restock'));
         return response()->json(['data' => new WishlistItemResource($item)]);
     }
 
+    // POST /api/wishlist/items/{id}/move-to-cart
     public function moveToCart(Request $request, int $id): JsonResponse
     {
         $this->service->moveToCart($request->user(), $id, $this->cartService);
@@ -233,28 +245,38 @@ class WishlistController extends Controller
 }
 ```
 
-**Kết quả hoàn thành:**
-- [ ] `addItem` → 201
-- [ ] `removeItem` → 204
-- [ ] `moveToCart` → 200 + message, item bị xóa khỏi wishlist, xuất hiện trong cart
-
-**Optimize:** Constructor inject CartService thay vì method inject — vì 2 endpoints (`moveToCart`, có thể cả `addItem`) cần cart.
+- [ ] `WishlistController.php` — inject WishlistService + CartService + implement ✏️
 
 ---
 
-### Feature Tests — TDD
+### Bước 5 — Feature Tests (tạo mới)
 
-**Artisan:** `php artisan make:test WishlistTest`
-
-- [ ] **Tạo `tests/Feature/WishlistTest.php`** — 2 cases:
+**Tạo file `src/tests/Feature/WishlistTest.php`:**
 
 ```php
-it('adds item to wishlist', function () {
+<?php
+use App\Models\ProductVariant;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+
+uses(RefreshDatabase::class);
+
+it('adds item to wishlist — returns 201', function () {
     $user    = User::factory()->create(['email_verified_at' => now()]);
     $variant = ProductVariant::factory()->create();
 
     $this->actingAs($user)->postJson('/api/wishlist/items', ['variant_id' => $variant->id])
-        ->assertCreated();
+         ->assertCreated();
+});
+
+it('adding same variant twice is idempotent — no duplicate', function () {
+    $user    = User::factory()->create(['email_verified_at' => now()]);
+    $variant = ProductVariant::factory()->create();
+
+    $this->actingAs($user)->postJson('/api/wishlist/items', ['variant_id' => $variant->id]);
+    $this->actingAs($user)->postJson('/api/wishlist/items', ['variant_id' => $variant->id]);
+
+    expect($user->wishlist()->with('items')->first()->items)->toHaveCount(1);
 });
 
 it('moves wishlist item to cart', function () {
@@ -265,27 +287,39 @@ it('moves wishlist item to cart', function () {
     $itemId = $user->wishlist()->with('items')->first()->items->first()->id;
 
     $this->actingAs($user)->postJson("/api/wishlist/items/{$itemId}/move-to-cart")
-        ->assertOk();
+         ->assertOk();
 
+    // Đã xóa khỏi wishlist
+    expect($user->wishlist()->with('items')->first()->items)->toHaveCount(0);
+    // Đã xuất hiện trong cart
     expect($user->cart()->with('items')->first()->items)->toHaveCount(1);
 });
 ```
 
-- [ ] **Chạy WishlistTest** (`Tests: 2 passed`)
+- [ ] `src/tests/Feature/WishlistTest.php` — tạo mới ✏️
+
+---
+
+### Bước 6 — Chạy test và commit
 
 ```bash
 docker compose exec app php artisan test tests/Feature/WishlistTest.php 2>&1
 ```
 
-Expected: `Tests: 2 passed`
-
-- [ ] **Commit**
+Expected: `Tests: 3 passed`
 
 ```bash
-git add src/app/Services/WishlistService.php src/app/Http/Controllers/WishlistController.php \
-    src/app/Http/Requests/Wishlist/ src/app/Http/Resources/ src/tests/Feature/WishlistTest.php
+git add src/app/Services/WishlistService.php \
+        src/app/Http/Controllers/WishlistController.php \
+        src/app/Http/Requests/Wishlist/ \
+        src/app/Http/Resources/WishlistResource.php \
+        src/app/Http/Resources/WishlistItemResource.php \
+        src/tests/Feature/WishlistTest.php
 git commit -m "feat: implement wishlist CRUD with moveToCart"
 ```
+
+- [ ] `Tests: 3 passed` ✅
+- [ ] Commit done ✅
 
 ---
 

@@ -282,7 +282,342 @@ Schedule::job(new ReleaseExpiredReservations)->everyFiveMinutes();
 
 ---
 
-## Phase 2 — Implementation Tasks
+## Phase 2 — Implementation Tasks (file-by-file)
+
+> Tất cả file bên dưới đã tồn tại dưới dạng **stub trống** trong `src/`. Chỉ mở và thay nội dung — không tạo mới.
+
+---
+
+### Bước 1 — FormRequest: điền validation rules
+
+**File `src/app/Http/Requests/Order/CreateOrderRequest.php`** — thay `rules()`:
+
+```php
+public function rules(): array
+{
+    return [
+        'address_id'   => ['required', 'integer', 'exists:addresses,id'],
+        'voucher_code' => ['nullable', 'string', 'max:50'],
+        'source'       => ['required', 'in:cart,scene'],
+        'scene_id'     => ['required_if:source,scene', 'nullable', 'integer', 'exists:room_scenes,id'],
+        'notes'        => ['nullable', 'string', 'max:500'],
+    ];
+}
+```
+
+> `required_if:source,scene` — chỉ bắt buộc `scene_id` khi `source` là `scene`.
+
+- [ ] `CreateOrderRequest.php` — thêm rules ✏️
+
+---
+
+### Bước 2 — Resources: implement toArray
+
+**File `src/app/Http/Resources/OrderItemResource.php`** — thay toàn bộ `toArray`:
+
+```php
+public function toArray(Request $request): array
+{
+    return [
+        'id'               => $this->id,
+        'variant_id'       => $this->variant_id,
+        // variant_snapshot là JSONB — lưu giá tại thời điểm đặt hàng
+        'variant_snapshot' => $this->variant_snapshot,
+        'quantity'         => $this->quantity,
+        'unit_price'       => (float) $this->unit_price,
+        'subtotal'         => (float) $this->unit_price * $this->quantity,
+    ];
+}
+```
+
+- [ ] `OrderItemResource.php` — implement toArray ✏️
+
+---
+
+**File `src/app/Http/Resources/OrderResource.php`** — thay toàn bộ `toArray`:
+
+```php
+public function toArray(Request $request): array
+{
+    return [
+        'id'              => $this->id,
+        'status'          => $this->status,
+        'subtotal'        => (float) $this->subtotal,
+        'discount_amount' => (float) $this->discount_amount,
+        'total'           => (float) $this->total,
+        'notes'           => $this->notes,
+        // whenLoaded — chỉ load khi cần (dùng ->load(['items', 'shippingAddress']))
+        'items'            => OrderItemResource::collection($this->whenLoaded('items')),
+        'shipping_address' => $this->whenLoaded('shippingAddress'),
+        'created_at'       => $this->created_at?->toIso8601String(),
+    ];
+}
+```
+
+- [ ] `OrderResource.php` — implement toArray ✏️
+
+---
+
+### Bước 3 — OrderService: implement create() + cancel()
+
+**File `src/app/Services/OrderService.php`** — thay toàn bộ:
+
+```php
+<?php
+namespace App\Services;
+
+use App\Actions\ApplyVoucher;
+use App\Actions\ReserveInventory;
+use App\Actions\SnapshotOrderData;
+use App\Enums\OrderStatus;
+use App\Events\OrderPlaced;
+use App\Models\Order;
+use App\Models\User;
+use Illuminate\Support\Facades\DB;
+
+class OrderService
+{
+    public function __construct(
+        private readonly CartService       $cartService,
+        private readonly ReserveInventory  $reserveInventory,
+        private readonly ApplyVoucher      $applyVoucher,
+        private readonly SnapshotOrderData $snapshotOrder,
+    ) {}
+
+    public function create(array $data, User $user): Order
+    {
+        return DB::transaction(function () use ($data, $user) {
+            $cart = $this->cartService->show($user);
+
+            // Giỏ hàng phải có ít nhất 1 item
+            abort_if($cart->items->isEmpty(), 422, 'Giỏ hàng đang trống.');
+
+            // Địa chỉ phải thuộc user hiện tại
+            $user->addresses()->findOrFail($data['address_id']);
+
+            // Reserve tồn kho cho từng item — throw InsufficientStockException nếu không đủ
+            foreach ($cart->items as $item) {
+                $this->reserveInventory->execute($item->variant_id, $item->quantity);
+            }
+
+            $subtotal  = $cart->items->sum(fn($i) => $i->unit_price_snapshot * $i->quantity);
+            $discount  = 0;
+            $voucherId = null;
+
+            if (! empty($data['voucher_code'])) {
+                $result    = $this->applyVoucher->execute($data['voucher_code'], $subtotal, $user->id);
+                $discount  = $result['discount_amount'];
+                $voucherId = $result['voucher_id'];
+            }
+
+            $order = $user->orders()->create([
+                'voucher_id'      => $voucherId,
+                'status'          => OrderStatus::PendingPayment,
+                'subtotal'        => $subtotal,
+                'discount_amount' => $discount,
+                'total'           => max(0, $subtotal - $discount),
+                'notes'           => $data['notes'] ?? null,
+            ]);
+
+            // Ghi snapshot variant + địa chỉ vào order
+            $this->snapshotOrder->execute($order, $cart, $data['address_id']);
+
+            // Xóa giỏ hàng sau checkout
+            $this->cartService->clearAfterCheckout($cart);
+
+            OrderPlaced::dispatch($order);
+
+            return $order->load(['items', 'shippingAddress']);
+        });
+    }
+
+    public function cancel(int $orderId, User $user): Order
+    {
+        $order = Order::findOrFail($orderId);
+
+        // User chỉ cancel được order của chính mình
+        abort_unless($user->id === $order->user_id, 403, 'Không có quyền huỷ đơn hàng này.');
+
+        // Chỉ huỷ được khi order chưa thanh toán
+        abort_unless($order->status === OrderStatus::PendingPayment, 422, 'Chỉ có thể huỷ đơn hàng chưa thanh toán.');
+
+        $order->update(['status' => OrderStatus::Cancelled]);
+        return $order->fresh();
+    }
+
+    public function list(User $user): \Illuminate\Contracts\Pagination\LengthAwarePaginator
+    {
+        return $user->orders()->with(['items'])->latest()->paginate(10);
+    }
+
+    public function show(int $orderId, User $user): Order
+    {
+        $order = Order::with(['items', 'shippingAddress'])->findOrFail($orderId);
+        abort_unless($user->id === $order->user_id, 403);
+        return $order;
+    }
+}
+```
+
+> **Tại sao dùng `abort_unless` thay vì `$this->authorize()`?**
+> `abort_unless` dùng được trong Service layer — không phụ thuộc vào HTTP context. `$this->authorize()` chỉ dùng được trong Controller.
+
+- [ ] `OrderService.php` — implement create() + cancel() + list() + show() ✏️
+
+---
+
+### Bước 4 — OrderController: inject service
+
+**File `src/app/Http/Controllers/OrderController.php`** — thay toàn bộ:
+
+```php
+<?php
+namespace App\Http\Controllers;
+
+use App\Http\Requests\Order\CreateOrderRequest;
+use App\Http\Resources\OrderResource;
+use App\Services\OrderService;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+
+class OrderController extends Controller
+{
+    public function __construct(private readonly OrderService $service) {}
+
+    // GET /api/orders — danh sách order của user hiện tại
+    public function index(Request $request): JsonResponse
+    {
+        $page = $this->service->list($request->user());
+        return response()->json([
+            'data' => OrderResource::collection($page->items()),
+            'meta' => ['total' => $page->total(), 'last_page' => $page->lastPage()],
+        ]);
+    }
+
+    // POST /api/orders — tạo order từ giỏ hàng
+    public function store(CreateOrderRequest $request): JsonResponse
+    {
+        $order = $this->service->create($request->validated(), $request->user());
+        return response()->json(['data' => new OrderResource($order)], 201);
+    }
+
+    // GET /api/orders/{id}
+    public function show(Request $request, int $id): JsonResponse
+    {
+        $order = $this->service->show($id, $request->user());
+        return response()->json(['data' => new OrderResource($order)]);
+    }
+
+    // POST /api/orders/{id}/cancel
+    public function cancel(Request $request, int $id): JsonResponse
+    {
+        $order = $this->service->cancel($id, $request->user());
+        return response()->json(['data' => new OrderResource($order)]);
+    }
+
+    // POST /api/orders/{id}/payment-session — placeholder, implement ở 06-payment
+    public function createPaymentSession(Request $request, int $id): JsonResponse
+    {
+        return response()->json(['message' => 'Payment session — implement ở 06-payment.md'], 501);
+    }
+}
+```
+
+- [ ] `OrderController.php` — inject OrderService + implement ✏️
+
+---
+
+### Bước 5 — Feature Tests (tạo mới)
+
+**Tạo file `src/tests/Feature/OrderTest.php`:**
+
+```php
+<?php
+use App\Models\Address;
+use App\Models\Category;
+use App\Models\Product;
+use App\Models\ProductVariant;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+
+uses(RefreshDatabase::class);
+
+it('creates an order from cart', function () {
+    $user    = User::factory()->create(['email_verified_at' => now()]);
+    $address = Address::factory()->create(['user_id' => $user->id]);
+    $cat     = Category::factory()->create();
+    $product = Product::factory()->create(['category_id' => $cat->id, 'status' => 'active']);
+    $variant = ProductVariant::factory()->create(['product_id' => $product->id, 'price' => 500000, 'stock_quantity' => 10]);
+
+    // Thêm vào giỏ trước
+    $this->actingAs($user)->postJson('/api/cart/items', [
+        'variant_id' => $variant->id, 'quantity' => 2,
+    ]);
+
+    // Tạo order
+    $this->actingAs($user)->postJson('/api/orders', [
+        'address_id' => $address->id,
+        'source'     => 'cart',
+    ])->assertCreated()
+      ->assertJsonPath('data.total', 1000000.0);
+});
+
+it('rejects order with empty cart', function () {
+    $user    = User::factory()->create(['email_verified_at' => now()]);
+    $address = Address::factory()->create(['user_id' => $user->id]);
+
+    $this->actingAs($user)->postJson('/api/orders', [
+        'address_id' => $address->id,
+        'source'     => 'cart',
+    ])->assertStatus(422);
+});
+
+it('lists user orders', function () {
+    $user = User::factory()->create(['email_verified_at' => now()]);
+    \App\Models\Order::factory()->count(3)->create(['user_id' => $user->id]);
+
+    $this->actingAs($user)->getJson('/api/orders')
+         ->assertOk()
+         ->assertJsonStructure(['data', 'meta']);
+});
+
+it('cannot cancel a paid order', function () {
+    $user  = User::factory()->create(['email_verified_at' => now()]);
+    $order = \App\Models\Order::factory()->create([
+        'user_id' => $user->id,
+        'status'  => \App\Enums\OrderStatus::Paid,
+    ]);
+
+    $this->actingAs($user)->postJson("/api/orders/{$order->id}/cancel")
+         ->assertStatus(422);
+});
+```
+
+- [ ] `src/tests/Feature/OrderTest.php` — tạo mới ✏️
+
+---
+
+### Bước 6 — Chạy test và commit
+
+```bash
+docker compose exec app php artisan test tests/Feature/OrderTest.php 2>&1
+```
+
+Expected: `Tests: 4 passed`
+
+```bash
+git add src/app/Http/Requests/Order/ \
+        src/app/Http/Resources/OrderItemResource.php \
+        src/app/Http/Resources/OrderResource.php \
+        src/app/Services/OrderService.php \
+        src/app/Http/Controllers/OrderController.php \
+        src/tests/Feature/OrderTest.php
+git commit -m "feat: implement order creation with inventory reserve, snapshot, and cancel"
+```
+
+- [ ] `Tests: 4 passed` ✅
+- [ ] Commit done ✅
+
 
 ### FormRequest — Validation Rules
 

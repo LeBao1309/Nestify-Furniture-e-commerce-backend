@@ -220,7 +220,556 @@ AuditLog::create([
 
 ---
 
-## Phase 2 — Implementation Tasks
+## Phase 2 — Implementation Tasks (file-by-file)
+
+> Tất cả file bên dưới đã tồn tại dưới dạng **stub trống** trong `src/`. Chỉ mở và thay nội dung — không tạo mới.
+
+---
+
+### Bước 1 — Admin FormRequests: điền validation rules
+
+**File `src/app/Http/Requests/Admin/UpdateOrderStatusRequest.php`** — thay `rules()`:
+
+```php
+public function rules(): array
+{
+    return [
+        'status' => ['required', 'in:processing,shipped,delivered,cancelled'],
+    ];
+}
+```
+
+- [ ] `Admin/UpdateOrderStatusRequest.php` — thêm rules ✏️
+
+---
+
+**File `src/app/Http/Requests/Admin/AssignRolesRequest.php`** — thay `rules()`:
+
+```php
+public function rules(): array
+{
+    return [
+        'role_ids'   => ['required', 'array'],
+        'role_ids.*' => ['integer', 'exists:roles,id'],
+    ];
+}
+```
+
+- [ ] `Admin/AssignRolesRequest.php` — thêm rules ✏️
+
+---
+
+**File `src/app/Http/Requests/Admin/RefundRequest.php`** — thay `rules()`:
+
+```php
+public function rules(): array
+{
+    return [
+        'amount' => ['required', 'numeric', 'min:1000'],
+        'reason' => ['nullable', 'string', 'max:500'],
+    ];
+}
+```
+
+- [ ] `Admin/RefundRequest.php` — thêm rules ✏️
+
+---
+
+**File `src/app/Http/Requests/Voucher/StoreVoucherRequest.php`** — thay `rules()`:
+
+```php
+public function rules(): array
+{
+    return [
+        'code'               => ['required', 'string', 'max:50', 'unique:vouchers,code'],
+        'type'               => ['required', 'in:percentage,fixed'],
+        'value'              => ['required', 'numeric', 'min:0'],
+        'max_discount'       => ['nullable', 'numeric', 'min:0'],
+        'min_order_value'    => ['nullable', 'numeric', 'min:0'],
+        'max_usage_total'    => ['nullable', 'integer', 'min:1'],
+        'max_usage_per_user' => ['nullable', 'integer', 'min:1'],
+        'starts_at'          => ['nullable', 'date'],
+        'expires_at'         => ['nullable', 'date', 'after:starts_at'],
+    ];
+}
+```
+
+- [ ] `Voucher/StoreVoucherRequest.php` — thêm rules ✏️
+
+---
+
+### Bước 2 — Resources: VoucherResource + AuditLogResource
+
+**File `src/app/Http/Resources/VoucherResource.php`** — thay toàn bộ `toArray`:
+
+```php
+public function toArray(Request $request): array
+{
+    return [
+        'id'                 => $this->id,
+        'code'               => $this->code,
+        'type'               => $this->type,
+        'value'              => (float) $this->value,
+        'max_discount'       => $this->max_discount ? (float) $this->max_discount : null,
+        'min_order_value'    => $this->min_order_value ? (float) $this->min_order_value : null,
+        'max_usage_total'    => $this->max_usage_total,
+        'current_usage'      => $this->voucher_usages_count ?? 0,
+        'max_usage_per_user' => $this->max_usage_per_user,
+        'starts_at'          => $this->starts_at?->toIso8601String(),
+        'expires_at'         => $this->expires_at?->toIso8601String(),
+    ];
+}
+```
+
+- [ ] `VoucherResource.php` — implement toArray ✏️
+
+---
+
+**File `src/app/Http/Resources/AuditLogResource.php`** — thay toàn bộ `toArray`:
+
+```php
+public function toArray(Request $request): array
+{
+    return [
+        'id'          => $this->id,
+        'user'        => new UserResource($this->whenLoaded('user')),
+        'action'      => $this->action,
+        'entity_type' => $this->entity_type,
+        'entity_id'   => $this->entity_id,
+        'diff'        => $this->diff,
+        'ip_address'  => $this->ip_address,
+        'created_at'  => $this->created_at?->toIso8601String(),
+    ];
+}
+```
+
+- [ ] `AuditLogResource.php` — implement toArray ✏️
+
+---
+
+### Bước 3 — Admin\OrderController
+
+**File `src/app/Http/Controllers/Admin/OrderController.php`** — thay toàn bộ:
+
+```php
+<?php
+namespace App\Http\Controllers\Admin;
+
+use App\Http\Controllers\Controller;
+use App\Http\Requests\Admin\RefundRequest;
+use App\Http\Requests\Admin\UpdateOrderStatusRequest;
+use App\Http\Resources\OrderResource;
+use App\Models\Order;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+
+class OrderController extends Controller
+{
+    // GET /api/admin/orders?status=processing
+    public function index(Request $request): JsonResponse
+    {
+        $orders = Order::with(['user', 'items'])
+            ->when($request->status, fn($q) => $q->where('status', $request->status))
+            ->latest()->paginate(20);
+        return response()->json([
+            'data' => OrderResource::collection($orders->items()),
+            'meta' => ['total' => $orders->total()],
+        ]);
+    }
+
+    // PATCH /api/admin/orders/{id}/status
+    public function updateStatus(UpdateOrderStatusRequest $request, int $id): JsonResponse
+    {
+        $order = Order::findOrFail($id);
+        $order->update(['status' => $request->status]);
+        return response()->json(['data' => new OrderResource($order->fresh())]);
+    }
+
+    // POST /api/admin/orders/{id}/refund
+    public function refund(RefundRequest $request, int $id): JsonResponse
+    {
+        // TODO: Integrate payment gateway refund API (06-payment.md)
+        $order = Order::findOrFail($id);
+        return response()->json([
+            'data' => ['order_id' => $order->id, 'message' => 'Refund queued.'],
+        ]);
+    }
+}
+```
+
+- [ ] `Admin\OrderController.php` — implement index() + updateStatus() + refund() ✏️
+
+---
+
+### Bước 4 — Admin\VoucherController
+
+**File `src/app/Http/Controllers/Admin/VoucherController.php`** — thay toàn bộ:
+
+```php
+<?php
+namespace App\Http\Controllers\Admin;
+
+use App\Http\Controllers\Controller;
+use App\Http\Requests\Voucher\StoreVoucherRequest;
+use App\Http\Resources\VoucherResource;
+use App\Models\Voucher;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+
+class VoucherController extends Controller
+{
+    public function index(): JsonResponse
+    {
+        $vouchers = Voucher::withCount('voucherUsages')->latest()->paginate(20);
+        return response()->json([
+            'data' => VoucherResource::collection($vouchers->items()),
+            'meta' => ['total' => $vouchers->total()],
+        ]);
+    }
+
+    public function store(StoreVoucherRequest $request): JsonResponse
+    {
+        $voucher = Voucher::create($request->validated());
+        return response()->json(['data' => new VoucherResource($voucher)], 201);
+    }
+
+    public function update(Request $request, int $id): JsonResponse
+    {
+        $voucher = Voucher::findOrFail($id);
+        $request->validate([
+            'expires_at'      => ['nullable', 'date'],
+            'max_usage_total' => ['nullable', 'integer', 'min:1'],
+        ]);
+        $voucher->update($request->only('expires_at', 'max_usage_total'));
+        return response()->json(['data' => new VoucherResource($voucher->fresh())]);
+    }
+
+    public function destroy(int $id): JsonResponse
+    {
+        Voucher::findOrFail($id)->delete();
+        return response()->json(null, 204);
+    }
+}
+```
+
+- [ ] `Admin\VoucherController.php` — implement CRUD ✏️
+
+---
+
+### Bước 5 — Admin\UserController
+
+**File `src/app/Http/Controllers/Admin/UserController.php`** — thay toàn bộ:
+
+```php
+<?php
+namespace App\Http\Controllers\Admin;
+
+use App\Http\Controllers\Controller;
+use App\Http\Requests\Admin\AssignRolesRequest;
+use App\Http\Resources\UserResource;
+use App\Models\User;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+
+class UserController extends Controller
+{
+    // GET /api/admin/users?search=email@...
+    public function index(Request $request): JsonResponse
+    {
+        $users = User::with('roles')
+            ->when($request->search, fn($q) => $q->where('email', 'like', "%{$request->search}%"))
+            ->paginate(20);
+        return response()->json([
+            'data' => UserResource::collection($users->items()),
+            'meta' => ['total' => $users->total()],
+        ]);
+    }
+
+    // POST /api/admin/users/{id}/roles
+    public function assignRoles(AssignRolesRequest $request, int $id): JsonResponse
+    {
+        $user = User::findOrFail($id);
+        $user->roles()->sync($request->role_ids); // sync = thay thế toàn bộ roles cũ
+        return response()->json(['data' => new UserResource($user->fresh()->load('roles'))]);
+    }
+}
+```
+
+- [ ] `Admin\UserController.php` — implement index() + assignRoles() ✏️
+
+---
+
+### Bước 6 — Admin\ReviewModerationController
+
+**File `src/app/Http/Controllers/Admin/ReviewModerationController.php`** — thay toàn bộ:
+
+```php
+<?php
+namespace App\Http\Controllers\Admin;
+
+use App\Enums\ReviewStatus;
+use App\Http\Controllers\Controller;
+use App\Http\Resources\ReviewResource;
+use App\Models\Review;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+
+class ReviewModerationController extends Controller
+{
+    // GET /api/admin/reviews?status=pending
+    public function index(Request $request): JsonResponse
+    {
+        $reviews = Review::with(['user', 'product'])
+            ->when($request->status, fn($q) => $q->where('status', $request->status))
+            ->latest()->paginate(20);
+        return response()->json([
+            'data' => ReviewResource::collection($reviews->items()),
+            'meta' => ['total' => $reviews->total()],
+        ]);
+    }
+
+    // POST /api/admin/reviews/{id}/approve
+    public function approve(int $id): JsonResponse
+    {
+        $review = Review::findOrFail($id);
+        $review->update(['status' => ReviewStatus::Approved]);
+        return response()->json(['data' => new ReviewResource($review->fresh())]);
+    }
+
+    // POST /api/admin/reviews/{id}/reject
+    public function reject(int $id): JsonResponse
+    {
+        $review = Review::findOrFail($id);
+        $review->update(['status' => ReviewStatus::Rejected]);
+        return response()->json(['data' => new ReviewResource($review->fresh())]);
+    }
+}
+```
+
+- [ ] `Admin\ReviewModerationController.php` — implement CRUD ✏️
+
+---
+
+### Bước 7 — Admin\AuditLogController + Admin\HealthController
+
+**File `src/app/Http/Controllers/Admin/AuditLogController.php`** — thay toàn bộ:
+
+```php
+<?php
+namespace App\Http\Controllers\Admin;
+
+use App\Http\Controllers\Controller;
+use App\Http\Resources\AuditLogResource;
+use App\Models\AuditLog;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+
+class AuditLogController extends Controller
+{
+    // GET /api/admin/audit-logs?entity_type=Product
+    public function index(Request $request): JsonResponse
+    {
+        $logs = AuditLog::with('user')
+            ->when($request->entity_type, fn($q) => $q->where('entity_type', $request->entity_type))
+            ->latest()->paginate(50);
+        return response()->json([
+            'data' => AuditLogResource::collection($logs->items()),
+            'meta' => ['total' => $logs->total()],
+        ]);
+    }
+}
+```
+
+- [ ] `Admin\AuditLogController.php` — implement index() ✏️
+
+---
+
+**File `src/app/Http/Controllers/Admin/HealthController.php`** — thay toàn bộ:
+
+```php
+<?php
+namespace App\Http\Controllers\Admin;
+
+use App\Http\Controllers\Controller;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Redis;
+
+class HealthController extends Controller
+{
+    // GET /api/admin/health/deep — kiểm tra DB, Redis, Cache
+    public function deep(Request $request): JsonResponse
+    {
+        $checks = [];
+
+        // Kiểm tra database
+        try {
+            DB::select('SELECT 1');
+            $checks['database'] = 'ok';
+        } catch (\Exception $e) {
+            $checks['database'] = 'fail: ' . $e->getMessage();
+        }
+
+        // Kiểm tra Redis
+        try {
+            Redis::ping();
+            $checks['redis'] = 'ok';
+        } catch (\Exception $e) {
+            $checks['redis'] = 'fail: ' . $e->getMessage();
+        }
+
+        // Kiểm tra Cache (put + get)
+        try {
+            Cache::put('health_check', true, 5);
+            $checks['cache'] = Cache::get('health_check') ? 'ok' : 'fail';
+        } catch (\Exception $e) {
+            $checks['cache'] = 'fail: ' . $e->getMessage();
+        }
+
+        $allOk      = ! in_array(false, array_map(fn($v) => $v === 'ok', $checks), true);
+        $httpStatus = $allOk ? 200 : 503;
+
+        return response()->json([
+            'status' => $allOk ? 'healthy' : 'degraded',
+            'checks' => $checks,
+        ], $httpStatus);
+    }
+}
+```
+
+- [ ] `Admin\HealthController.php` — implement deep() ✏️
+
+---
+
+### Bước 8 — Feature Tests (tạo mới)
+
+**Tạo file `src/tests/Feature/Admin/AdminOrderTest.php`:**
+
+```php
+<?php
+use App\Enums\OrderStatus;
+use App\Models\Order;
+use App\Models\Role;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+
+uses(RefreshDatabase::class);
+
+function makeAdmin(): User {
+    $user = User::factory()->create(['email_verified_at' => now()]);
+    $role = Role::firstOrCreate(['name' => 'admin'], ['display_name' => 'Admin']);
+    $user->roles()->attach($role);
+    return $user;
+}
+
+it('admin lists all orders', function () {
+    $admin = makeAdmin();
+    Order::factory()->count(3)->create();
+
+    $this->actingAs($admin)->getJson('/api/admin/orders')
+         ->assertOk()
+         ->assertJsonCount(3, 'data');
+});
+
+it('admin updates order status', function () {
+    $admin = makeAdmin();
+    $order = Order::factory()->create(['status' => OrderStatus::PendingPayment]);
+
+    $this->actingAs($admin)->patchJson("/api/admin/orders/{$order->id}/status", [
+        'status' => 'processing',
+    ])->assertOk()->assertJsonPath('data.status.value', 'processing');
+});
+
+it('non-admin cannot access admin orders', function () {
+    $user = User::factory()->create(['email_verified_at' => now()]);
+    $this->actingAs($user)->getJson('/api/admin/orders')->assertForbidden();
+});
+```
+
+- [ ] `src/tests/Feature/Admin/AdminOrderTest.php` — tạo mới ✏️
+
+---
+
+**Tạo file `src/tests/Feature/Admin/AdminReviewTest.php`:**
+
+```php
+<?php
+use App\Enums\ReviewStatus;
+use App\Models\Category;
+use App\Models\Product;
+use App\Models\Review;
+use App\Models\Role;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+
+uses(RefreshDatabase::class);
+
+it('admin approves a review', function () {
+    $admin   = makeAdmin(); // dùng hàm từ AdminOrderTest nếu cùng file, hoặc định nghĩa lại
+    $cat     = Category::factory()->create();
+    $product = Product::factory()->create(['category_id' => $cat->id]);
+    $review  = Review::factory()->create(['product_id' => $product->id, 'status' => ReviewStatus::Pending]);
+
+    $this->actingAs($admin)->postJson("/api/admin/reviews/{$review->id}/approve")
+         ->assertOk()
+         ->assertJsonPath('data.status.value', 'approved');
+});
+
+it('admin rejects a review', function () {
+    $admin  = makeAdmin();
+    $cat    = Category::factory()->create();
+    $product = Product::factory()->create(['category_id' => $cat->id]);
+    $review = Review::factory()->create(['product_id' => $product->id, 'status' => ReviewStatus::Pending]);
+
+    $this->actingAs($admin)->postJson("/api/admin/reviews/{$review->id}/reject")
+         ->assertOk()
+         ->assertJsonPath('data.status.value', 'rejected');
+});
+```
+
+- [ ] `src/tests/Feature/Admin/AdminReviewTest.php` — tạo mới ✏️
+
+---
+
+### Bước 9 — Chạy test và commit
+
+```bash
+docker compose exec app php artisan test tests/Feature/Admin/ 2>&1
+```
+
+Expected: `Tests: 5 passed` (hoặc nhiều hơn nếu đã có AdminProductTest từ 03-catalog.md)
+
+```bash
+git add src/app/Http/Requests/Admin/ \
+        src/app/Http/Requests/Voucher/ \
+        src/app/Http/Resources/VoucherResource.php \
+        src/app/Http/Resources/AuditLogResource.php \
+        src/app/Http/Controllers/Admin/ \
+        src/tests/Feature/Admin/
+git commit -m "feat: implement admin order management, voucher CRUD, user roles, review moderation, health check"
+```
+
+- [ ] `Tests: 5+ passed` ✅
+- [ ] Commit done ✅
+
+---
+
+### Bước 10 — Final verification
+
+```bash
+# Chạy toàn bộ test suite
+docker compose exec app php artisan test 2>&1
+```
+
+Expected: Tất cả pass, không có `FAILED`.
+
+```bash
+# Kiểm tra routes load đúng
+docker compose exec app php artisan route:list --path=api 2>&1 | tail -10
+```
+
 
 > **Helper function cho tests admin:**
 > ```php

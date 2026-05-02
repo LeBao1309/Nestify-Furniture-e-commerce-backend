@@ -158,7 +158,320 @@ class ReviewController extends Controller
 
 ---
 
-## Phase 2 — Implementation Tasks
+## Phase 2 — Implementation Tasks (file-by-file)
+
+> Tất cả file bên dưới đã tồn tại dưới dạng **stub trống** trong `src/`. Chỉ mở và thay nội dung — không tạo mới.
+
+---
+
+### Bước 1 — FormRequests: điền validation rules
+
+**File `src/app/Http/Requests/Review/StoreReviewRequest.php`** — thay `rules()`:
+
+```php
+public function rules(): array
+{
+    return [
+        'order_id' => ['required', 'integer', 'exists:orders,id'],
+        'rating'   => ['required', 'integer', 'min:1', 'max:5'],
+        'title'    => ['nullable', 'string', 'max:150'],
+        'body'     => ['nullable', 'string', 'max:2000'],
+    ];
+}
+```
+
+- [ ] `StoreReviewRequest.php` — thêm rules ✏️
+
+---
+
+**File `src/app/Http/Requests/Review/StoreReviewCommentRequest.php`** — thay `rules()`:
+
+```php
+public function rules(): array
+{
+    return [
+        'body' => ['required', 'string', 'max:500'],
+    ];
+}
+```
+
+- [ ] `StoreReviewCommentRequest.php` — thêm rules ✏️
+
+---
+
+### Bước 2 — Resources: implement toArray
+
+**File `src/app/Http/Resources/ReviewResource.php`** — thay toàn bộ `toArray`:
+
+```php
+public function toArray(Request $request): array
+{
+    return [
+        'id'         => $this->id,
+        'user'       => new UserResource($this->whenLoaded('user')),
+        'rating'     => $this->rating,
+        'title'      => $this->title,
+        'body'       => $this->body,
+        'status'     => $this->status,
+        // whenLoaded — chỉ xuất comments nếu đã ->load('comments')
+        'comments'   => ReviewCommentResource::collection($this->whenLoaded('comments')),
+        'created_at' => $this->created_at?->toIso8601String(),
+    ];
+}
+```
+
+> Cần thêm `use App\Http\Resources\ReviewCommentResource;` và `use App\Http\Resources\UserResource;` ở đầu file.
+
+- [ ] `ReviewResource.php` — implement toArray ✏️
+
+---
+
+**File `src/app/Http/Resources/ReviewCommentResource.php`** — thay toàn bộ `toArray`:
+
+```php
+public function toArray(Request $request): array
+{
+    return [
+        'id'         => $this->id,
+        'user'       => new UserResource($this->whenLoaded('user')),
+        'body'       => $this->body,
+        'created_at' => $this->created_at?->toIso8601String(),
+    ];
+}
+```
+
+- [ ] `ReviewCommentResource.php` — implement toArray ✏️
+
+---
+
+### Bước 3 — ReviewService: implement methods
+
+**File `src/app/Services/ReviewService.php`** — thay toàn bộ:
+
+```php
+<?php
+namespace App\Services;
+
+use App\Exceptions\DuplicateReviewException;
+use App\Enums\ReviewStatus;
+use App\Models\Product;
+use App\Models\Review;
+use App\Models\User;
+use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+
+class ReviewService
+{
+    // GET /api/products/{slug}/reviews — chỉ trả approved reviews
+    public function listByProduct(string $productSlug): LengthAwarePaginator
+    {
+        $product = Product::where('slug', $productSlug)->firstOrFail();
+
+        return $product->reviews()
+            ->where('status', ReviewStatus::Approved) // Scope: chỉ approved
+            ->with('user')
+            ->latest()
+            ->paginate(10);
+    }
+
+    // POST /api/products/{id}/reviews — tạo review mới
+    public function store(User $user, int $productId, array $data): Review
+    {
+        // Guard: 1 user chỉ được review 1 product 1 lần
+        $alreadyReviewed = Review::where('user_id', $user->id)
+            ->where('product_id', $productId)
+            ->exists();
+
+        if ($alreadyReviewed) {
+            throw new DuplicateReviewException();
+            // DuplicateReviewException sẽ trả về 422 — xem Handler
+        }
+
+        return Review::create([
+            'user_id'    => $user->id,
+            'product_id' => $productId,
+            'order_id'   => $data['order_id'],
+            'rating'     => $data['rating'],
+            'title'      => $data['title'] ?? null,
+            'body'       => $data['body'] ?? null,
+            'status'     => ReviewStatus::Pending, // Admin cần approve trước khi hiện
+        ]);
+    }
+}
+```
+
+> **Lưu ý:** Cần tạo `DuplicateReviewException` nếu chưa có:
+> ```bash
+> php artisan make:exception DuplicateReviewException
+> ```
+> Trong `app/Exceptions/DuplicateReviewException.php`, thêm `render()` trả 422.
+
+- [ ] `ReviewService.php` — implement listByProduct() + store() ✏️
+
+---
+
+### Bước 4 — ReviewController: inject service
+
+**File `src/app/Http/Controllers/ReviewController.php`** — thay toàn bộ:
+
+```php
+<?php
+namespace App\Http\Controllers;
+
+use App\Http\Requests\Review\StoreReviewRequest;
+use App\Http\Resources\ReviewResource;
+use App\Services\ReviewService;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+
+class ReviewController extends Controller
+{
+    public function __construct(private readonly ReviewService $service) {}
+
+    // GET /api/products/{slug}/reviews
+    public function index(string $slug): JsonResponse
+    {
+        $page = $this->service->listByProduct($slug);
+        return response()->json([
+            'data' => ReviewResource::collection($page->items()),
+            'meta' => ['total' => $page->total()],
+        ]);
+    }
+
+    // POST /api/products/{id}/reviews
+    public function store(StoreReviewRequest $request, int $id): JsonResponse
+    {
+        $review = $this->service->store($request->user(), $id, $request->validated());
+        return response()->json(['data' => new ReviewResource($review)], 201);
+    }
+}
+```
+
+- [ ] `ReviewController.php` — inject ReviewService + implement ✏️
+
+---
+
+### Bước 5 — ReviewCommentController: inject service inline
+
+**File `src/app/Http/Controllers/ReviewCommentController.php`** — thay toàn bộ:
+
+```php
+<?php
+namespace App\Http\Controllers;
+
+use App\Http\Requests\Review\StoreReviewCommentRequest;
+use App\Http\Resources\ReviewCommentResource;
+use App\Models\Review;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+
+class ReviewCommentController extends Controller
+{
+    // POST /api/reviews/{id}/comments
+    public function store(StoreReviewCommentRequest $request, int $id): JsonResponse
+    {
+        $review  = Review::findOrFail($id);
+        $comment = $review->comments()->create([
+            'user_id' => $request->user()->id,
+            'body'    => $request->body,
+        ]);
+
+        return response()->json([
+            'data' => new ReviewCommentResource($comment->load('user')),
+        ], 201);
+    }
+}
+```
+
+- [ ] `ReviewCommentController.php` — implement store() ✏️
+
+---
+
+### Bước 6 — Feature Tests (tạo mới)
+
+**Tạo file `src/tests/Feature/ReviewTest.php`:**
+
+```php
+<?php
+use App\Enums\ReviewStatus;
+use App\Models\Category;
+use App\Models\Product;
+use App\Models\Review;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+
+uses(RefreshDatabase::class);
+
+it('lists only approved reviews — pending excluded', function () {
+    $user    = User::factory()->create();
+    $cat     = Category::factory()->create();
+    $product = Product::factory()->create(['category_id' => $cat->id, 'slug' => 'sofa-test', 'status' => 'active']);
+
+    // 1 approved + 1 pending
+    Review::factory()->create(['product_id' => $product->id, 'user_id' => $user->id, 'status' => ReviewStatus::Approved]);
+    Review::factory()->create(['product_id' => $product->id, 'user_id' => User::factory()->create()->id, 'status' => ReviewStatus::Pending]);
+
+    $this->getJson('/api/products/sofa-test/reviews')
+         ->assertOk()
+         ->assertJsonCount(1, 'data');
+});
+
+it('creates a review for a product', function () {
+    $user    = User::factory()->create(['email_verified_at' => now()]);
+    $cat     = Category::factory()->create();
+    $product = Product::factory()->create(['category_id' => $cat->id, 'status' => 'active']);
+    $order   = \App\Models\Order::factory()->create(['user_id' => $user->id]);
+
+    $this->actingAs($user)->postJson("/api/products/{$product->id}/reviews", [
+        'order_id' => $order->id,
+        'rating'   => 5,
+        'title'    => 'Rất tốt',
+        'body'     => 'Chất lượng xuất sắc!',
+    ])->assertCreated();
+});
+
+it('rejects duplicate review from same user', function () {
+    $user    = User::factory()->create(['email_verified_at' => now()]);
+    $cat     = Category::factory()->create();
+    $product = Product::factory()->create(['category_id' => $cat->id, 'status' => 'active']);
+    $order   = \App\Models\Order::factory()->create(['user_id' => $user->id]);
+
+    // Review lần 1
+    Review::factory()->create(['product_id' => $product->id, 'user_id' => $user->id]);
+
+    // Review lần 2 — phải bị từ chối
+    $this->actingAs($user)->postJson("/api/products/{$product->id}/reviews", [
+        'order_id' => $order->id,
+        'rating'   => 4,
+    ])->assertStatus(422);
+});
+```
+
+- [ ] `src/tests/Feature/ReviewTest.php` — tạo mới ✏️
+
+---
+
+### Bước 7 — Chạy test và commit
+
+```bash
+docker compose exec app php artisan test tests/Feature/ReviewTest.php 2>&1
+```
+
+Expected: `Tests: 3 passed`
+
+```bash
+git add src/app/Http/Requests/Review/ \
+        src/app/Http/Resources/ReviewResource.php \
+        src/app/Http/Resources/ReviewCommentResource.php \
+        src/app/Services/ReviewService.php \
+        src/app/Http/Controllers/ReviewController.php \
+        src/app/Http/Controllers/ReviewCommentController.php \
+        src/tests/Feature/ReviewTest.php
+git commit -m "feat: implement review list and store with duplicate guard"
+```
+
+- [ ] `Tests: 3 passed` ✅
+- [ ] Commit done ✅
+
 
 ### FormRequests — Validation Rules
 

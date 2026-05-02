@@ -6,14 +6,7 @@
 
 ---
 
-## Artisan setup commands
-
-```bash
-php artisan make:request Address/StoreAddressRequest
-php artisan make:request Address/UpdateAddressRequest
-php artisan make:resource AddressResource
-touch app/Services/AddressService.php
-```
+> **Tất cả stub đã tồn tại sẵn trong `src/` — không cần chạy artisan make. Chỉ mở file và thay nội dung.**
 
 ---
 
@@ -53,9 +46,9 @@ touch app/Services/AddressService.php
 
 ---
 
-### FormRequests — Validation Rules
+### Bước 1 — FormRequests: điền validation rules
 
-- [ ] **StoreAddressRequest** — `src/app/Http/Requests/Address/StoreAddressRequest.php`
+**File `src/app/Http/Requests/Address/StoreAddressRequest.php`** — thay `rules() => []` thành:
 
 ```php
 public function rules(): array
@@ -72,7 +65,11 @@ public function rules(): array
 }
 ```
 
-- [ ] **UpdateAddressRequest** — same fields nhưng dùng `sometimes` (partial update):
+- [ ] `StoreAddressRequest.php` — thêm rules ✏️
+
+---
+
+**File `src/app/Http/Requests/Address/UpdateAddressRequest.php`** — field tương tự nhưng dùng `sometimes` (cho phép PATCH partial):
 
 ```php
 public function rules(): array
@@ -89,11 +86,13 @@ public function rules(): array
 }
 ```
 
+- [ ] `UpdateAddressRequest.php` — thêm rules ✏️
+
 ---
 
-### Resource — AddressResource
+### Bước 2 — Resource: AddressResource
 
-- [ ] **Implement AddressResource** — `src/app/Http/Resources/AddressResource.php`
+**File `src/app/Http/Resources/AddressResource.php`** — stub hiện tại chỉ trả `['id' => $this->id]`. Thay toàn bộ `toArray`:
 
 ```php
 public function toArray(Request $request): array
@@ -112,20 +111,30 @@ public function toArray(Request $request): array
 }
 ```
 
+- [ ] `AddressResource.php` — implement toArray ✏️
+
 ---
 
-### Service: AddressService
+### Bước 3 — AddressService: implement methods
 
-**Artisan:** `touch app/Services/AddressService.php`
+**File `src/app/Services/AddressService.php`** — stub hiện tại chỉ có `__construct()` trống. Thay toàn bộ:
 
-**Tại sao:** `setDefault()` phải wrap trong transaction — unset all defaults rồi set 1 default là 2 operations cần atomic.
+> `setDefault()` wrap trong `DB::transaction` vì "unset all" + "set target" là 2 operations cần atomic — nếu bước 2 fail thì bước 1 sẽ rollback.
 
-**Cách làm:**
 ```php
+<?php
+namespace App\Services;
+
+use App\Models\Address;
+use App\Models\User;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Facades\DB;
+
 class AddressService
 {
     public function list(User $user): Collection
     {
+        // sort default lên đầu — UX tốt hơn
         return $user->addresses()->orderByDesc('is_default')->get();
     }
 
@@ -147,11 +156,12 @@ class AddressService
 
     public function setDefault(User $user, int $addressId): Address
     {
+        // findOrFail qua relationship — tự filter user_id, 404 nếu không thuộc user
         $address = $user->addresses()->findOrFail($addressId);
 
         DB::transaction(function () use ($user, $address) {
-            $user->addresses()->update(['is_default' => false]);
-            $address->update(['is_default' => true]);
+            $user->addresses()->update(['is_default' => false]); // unset all
+            $address->update(['is_default' => true]);            // set target
         });
 
         return $address->fresh();
@@ -159,52 +169,63 @@ class AddressService
 }
 ```
 
-**Kết quả hoàn thành:**
-- [ ] `list()` sort default lên đầu (`orderByDesc('is_default')`)
-- [ ] `setDefault()` transaction — unset all rồi set target
-- [ ] `delete()` không check — controller đã đảm bảo ownership
-
-**Optimize:** `user->addresses()->findOrFail()` trong `setDefault()` — tự filter theo user_id, không cần thêm where clause.
+- [ ] `AddressService.php` — implement tất cả methods ✏️
 
 ---
 
-### Controller: AddressController
+### Bước 4 — AddressController: inject service
 
-**Artisan:** `php artisan make:controller AddressController`
+**File `src/app/Http/Controllers/AddressController.php`** — stub hiện tại có tất cả methods trả `['data' => []]`. Thay toàn bộ:
 
-**Tại sao:** Ownership check thực hiện ở Controller qua `$request->user()->addresses()->findOrFail($id)` — không cần Policy riêng cho resource đơn giản này.
+> Ownership check thực hiện qua `$request->user()->addresses()->findOrFail($id)` ngay trong controller — không cần Policy riêng cho resource đơn giản này.
 
-**Cách làm:**
 ```php
+<?php
+namespace App\Http\Controllers;
+
+use App\Http\Controllers\Controller;
+use App\Http\Requests\Address\StoreAddressRequest;
+use App\Http\Requests\Address\UpdateAddressRequest;
+use App\Http\Resources\AddressResource;
+use App\Services\AddressService;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+
 class AddressController extends Controller
 {
     public function __construct(private readonly AddressService $service) {}
 
+    // GET /api/addresses
     public function index(Request $request): JsonResponse
     {
         return response()->json(['data' => AddressResource::collection($this->service->list($request->user()))]);
     }
 
+    // POST /api/addresses
     public function store(StoreAddressRequest $request): JsonResponse
     {
         $address = $this->service->store($request->user(), $request->validated());
         return response()->json(['data' => new AddressResource($address)], 201);
     }
 
+    // PATCH /api/addresses/{id}
     public function update(UpdateAddressRequest $request, int $id): JsonResponse
     {
-        $address = $request->user()->addresses()->findOrFail($id); // ownership check
+        // findOrFail qua relationship = ownership check ngầm, 404 nếu không thuộc user
+        $address = $request->user()->addresses()->findOrFail($id);
         $address = $this->service->update($address, $request->validated());
         return response()->json(['data' => new AddressResource($address)]);
     }
 
+    // DELETE /api/addresses/{id}
     public function destroy(Request $request, int $id): JsonResponse
     {
-        $address = $request->user()->addresses()->findOrFail($id); // ownership check
+        $address = $request->user()->addresses()->findOrFail($id);
         $this->service->delete($address);
         return response()->json(null, 204);
     }
 
+    // PATCH /api/addresses/{id}/default
     public function setDefault(Request $request, int $id): JsonResponse
     {
         $address = $this->service->setDefault($request->user(), $id);
@@ -213,31 +234,33 @@ class AddressController extends Controller
 }
 ```
 
-**Kết quả hoàn thành:**
-- [ ] `update` và `destroy` dùng `$request->user()->addresses()->findOrFail()` — sẽ 404 nếu address không thuộc user
-- [ ] `store` → 201
-- [ ] `destroy` → 204 no content
-
-**Optimize:** `$request->user()->addresses()->findOrFail($id)` thay vì `Address::findOrFail($id)` + check ownership riêng — 1 query, implicit authorization.
+- [ ] `AddressController.php` — inject AddressService + implement ✏️
 
 ---
 
-### Feature Tests — TDD
+### Bước 5 — Feature Tests (tạo mới)
 
-- [ ] **Tạo `tests/Feature/AddressTest.php`** — 4 cases:
+**Tạo file `src/tests/Feature/AddressTest.php`:**
 
 ```php
-it('lists user addresses', function () {
-    $user = User::factory()->create();
+<?php
+use App\Models\Address;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+
+uses(RefreshDatabase::class);
+
+it('lists only current user addresses', function () {
+    $user = User::factory()->create(['email_verified_at' => now()]);
     Address::factory()->count(2)->create(['user_id' => $user->id]);
-    Address::factory()->create(); // another user's address
+    Address::factory()->create(); // address của user khác — không được trả về
 
     $this->actingAs($user)->getJson('/api/addresses')
-        ->assertOk()->assertJsonCount(2, 'data');
+         ->assertOk()->assertJsonCount(2, 'data');
 });
 
-it('stores a new address', function () {
-    $user = User::factory()->create();
+it('stores a new address — returns 201', function () {
+    $user = User::factory()->create(['email_verified_at' => now()]);
 
     $this->actingAs($user)->postJson('/api/addresses', [
         'recipient_name' => 'Nguyễn Văn A',
@@ -248,27 +271,31 @@ it('stores a new address', function () {
     ])->assertCreated()->assertJsonStructure(['data' => ['id']]);
 });
 
-it('sets default address', function () {
-    $user  = User::factory()->create();
+it('sets default address — old default becomes false', function () {
+    $user  = User::factory()->create(['email_verified_at' => now()]);
     $addr1 = Address::factory()->create(['user_id' => $user->id, 'is_default' => true]);
-    $addr2 = Address::factory()->create(['user_id' => $user->id]);
+    $addr2 = Address::factory()->create(['user_id' => $user->id, 'is_default' => false]);
 
     $this->actingAs($user)->patchJson("/api/addresses/{$addr2->id}/default")
-        ->assertOk()->assertJsonPath('data.is_default', true);
+         ->assertOk()->assertJsonPath('data.is_default', true);
 
     expect($addr1->fresh()->is_default)->toBeFalse();
 });
 
-it('cannot update another user address', function () {
-    $user  = User::factory()->create();
-    $other = Address::factory()->create(); // different user
+it('cannot update another user address — returns 404', function () {
+    $user  = User::factory()->create(['email_verified_at' => now()]);
+    $other = Address::factory()->create(); // address thuộc user khác
 
     $this->actingAs($user)->patchJson("/api/addresses/{$other->id}", ['city' => 'HCM'])
-        ->assertNotFound(); // findOrFail returns 404, not 403
+         ->assertNotFound(); // findOrFail qua relationship ⇒ 404, không phải 403
 });
 ```
 
-- [ ] **Chạy AddressTest** (`Tests: 4 passed`)
+- [ ] `src/tests/Feature/AddressTest.php` — tạo mới ✏️
+
+---
+
+### Bước 6 — Chạy test và commit
 
 ```bash
 docker compose exec app php artisan test tests/Feature/AddressTest.php 2>&1
@@ -276,14 +303,17 @@ docker compose exec app php artisan test tests/Feature/AddressTest.php 2>&1
 
 Expected: `Tests: 4 passed`
 
-- [ ] **Commit**
-
 ```bash
-git add src/app/Services/AddressService.php src/app/Http/Controllers/AddressController.php \
-    src/app/Http/Requests/Address/ src/app/Http/Resources/AddressResource.php \
-    src/tests/Feature/AddressTest.php
+git add src/app/Services/AddressService.php \
+        src/app/Http/Controllers/AddressController.php \
+        src/app/Http/Requests/Address/ \
+        src/app/Http/Resources/AddressResource.php \
+        src/tests/Feature/AddressTest.php
 git commit -m "feat: implement address CRUD with ownership check and setDefault"
 ```
+
+- [ ] `Tests: 4 passed` ✅
+- [ ] Commit done ✅
 
 ---
 

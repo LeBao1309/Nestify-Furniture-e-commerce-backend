@@ -236,126 +236,384 @@ class CartController extends Controller
 
 ---
 
-## Phase 2 — Implementation Tasks
+## Phase 2 — Implementation Tasks (file-by-file)
 
-### FormRequests — Validation Rules
+> Tất cả file dưới đây đã tồn tại dưới dạng **stub trống** trong `src/`. Chỉ cần mở và thay thế nội dung, không cần tạo mới.
 
-- [ ] **AddCartItemRequest** — `src/app/Http/Requests/Cart/AddCartItemRequest.php`
+---
+
+### Bước 1 — FormRequests: điền validation rules
+
+**File:** `src/app/Http/Requests/Cart/AddCartItemRequest.php`
+
+Stub hiện tại có `rules() => []`. Thay thành:
 
 ```php
-public function rules(): array
+<?php
+namespace App\Http\Requests\Cart;
+use Illuminate\Foundation\Http\FormRequest;
+
+class AddCartItemRequest extends FormRequest
 {
-    return [
-        'variant_id' => ['required', 'integer', 'exists:product_variants,id'],
-        'quantity'   => ['required', 'integer', 'min:1', 'max:100'],
-    ];
+    public function authorize(): bool { return true; }
+
+    public function rules(): array
+    {
+        return [
+            'variant_id' => ['required', 'integer', 'exists:product_variants,id'],
+            'quantity'   => ['required', 'integer', 'min:1', 'max:100'],
+        ];
+    }
 }
 ```
 
-- [ ] **UpdateCartItemRequest** — `quantity` required|integer|min:1|max:100
-- [ ] **ApplyVoucherRequest** — `code` required|string|max:50
+- [ ] `src/app/Http/Requests/Cart/AddCartItemRequest.php` — thêm rules
 
-### Resources — Implement toArray
+---
 
-- [ ] **CartItemResource**
+**File:** `src/app/Http/Requests/Cart/UpdateCartItemRequest.php`
 
 ```php
-public function toArray(Request $request): array
+<?php
+namespace App\Http\Requests\Cart;
+use Illuminate\Foundation\Http\FormRequest;
+
+class UpdateCartItemRequest extends FormRequest
 {
-    return [
-        'id'                  => $this->id,
-        'variant'             => new ProductVariantResource($this->whenLoaded('variant')),
-        'quantity'            => $this->quantity,
-        'unit_price_snapshot' => (float) $this->unit_price_snapshot,
-        'subtotal'            => (float) $this->unit_price_snapshot * $this->quantity,
-    ];
+    public function authorize(): bool { return true; }
+
+    public function rules(): array
+    {
+        return [
+            'quantity' => ['required', 'integer', 'min:1', 'max:100'],
+        ];
+    }
 }
 ```
 
-- [ ] **CartResource** — id, items (whenLoaded CartItemResource collection), total (sum computed)
+- [ ] `src/app/Http/Requests/Cart/UpdateCartItemRequest.php` — thêm rules
 
-### Service — CartService (Full Phase 2)
+---
 
-- [ ] **Cập nhật CartService** — thêm các method còn thiếu:
+**File:** `src/app/Http/Requests/Cart/ApplyVoucherRequest.php`
 
 ```php
-// Inject ApplyVoucher action
-public function __construct(private readonly ApplyVoucher $applyVoucher) {}
+<?php
+namespace App\Http\Requests\Cart;
+use Illuminate\Foundation\Http\FormRequest;
 
-public function show(User $user): Cart
+class ApplyVoucherRequest extends FormRequest
 {
-    $cart = $this->getOrCreate($user);
-    return $cart->load(['items.variant.product']);
+    public function authorize(): bool { return true; }
+
+    public function rules(): array
+    {
+        return [
+            'code' => ['required', 'string', 'max:50'],
+        ];
+    }
 }
+```
 
-public function addItem(User $user, int $variantId, int $quantity): Cart
+- [ ] `src/app/Http/Requests/Cart/ApplyVoucherRequest.php` — thêm rules
+
+---
+
+### Bước 2 — Resources: implement toArray
+
+**File:** `src/app/Http/Resources/CartItemResource.php`
+
+Stub hiện tại chỉ trả `['id' => $this->id]`. Thay toàn bộ thành:
+
+```php
+<?php
+namespace App\Http\Resources;
+use Illuminate\Http\Request;
+use Illuminate\Http\Resources\Json\JsonResource;
+
+class CartItemResource extends JsonResource
 {
-    $cart    = $this->getOrCreate($user);
-    $variant = ProductVariant::active()->findOrFail($variantId);
+    public function toArray(Request $request): array
+    {
+        return [
+            'id'                  => $this->id,
+            'variant'             => new ProductVariantResource($this->whenLoaded('variant')),
+            'quantity'            => $this->quantity,
+            'unit_price_snapshot' => (float) $this->unit_price_snapshot,
+            'subtotal'            => (float) $this->unit_price_snapshot * $this->quantity,
+        ];
+    }
+}
+```
 
-    if ($variant->available_stock < $quantity) {
-        throw new InsufficientStockException($variantId, $quantity, $variant->available_stock);
+- [ ] `src/app/Http/Resources/CartItemResource.php` — implement toArray
+
+---
+
+**File:** `src/app/Http/Resources/CartResource.php`
+
+```php
+<?php
+namespace App\Http\Resources;
+use Illuminate\Http\Request;
+use Illuminate\Http\Resources\Json\JsonResource;
+
+class CartResource extends JsonResource
+{
+    public function toArray(Request $request): array
+    {
+        $items = $this->whenLoaded('items', fn() => CartItemResource::collection($this->items));
+        $total = $this->relationLoaded('items')
+            ? $this->items->sum(fn($i) => $i->unit_price_snapshot * $i->quantity)
+            : 0;
+
+        return [
+            'id'    => $this->id,
+            'items' => $items,
+            'total' => (float) $total,
+        ];
+    }
+}
+```
+
+- [ ] `src/app/Http/Resources/CartResource.php` — implement toArray
+
+---
+
+### Bước 3 — CartService: implement các method TODO
+
+**File:** `src/app/Services/CartService.php`
+
+Stub hiện tại có các method với `/* TODO */`. Thay **toàn bộ file** thành:
+
+```php
+<?php
+namespace App\Services;
+use App\Actions\ApplyVoucher;
+use App\Exceptions\InsufficientStockException;
+use App\Models\Cart;
+use App\Models\CartItem;
+use App\Models\ProductVariant;
+use App\Models\User;
+use Illuminate\Support\Facades\DB;
+
+class CartService
+{
+    public function __construct(private readonly ApplyVoucher $applyVoucher) {}
+
+    public function getOrCreate(User $user): Cart
+    {
+        return Cart::firstOrCreate(['user_id' => $user->id]);
     }
 
-    $item = $cart->items()->where('variant_id', $variantId)->first();
-    if ($item) {
-        $item->increment('quantity', $quantity);
-    } else {
-        $cart->items()->create([
-            'variant_id'          => $variantId,
-            'quantity'            => $quantity,
-            'unit_price_snapshot' => $variant->price,
-        ]);
+    public function show(User $user): Cart
+    {
+        $cart = $this->getOrCreate($user);
+        return $cart->load(['items.variant.product']);
     }
-    return $cart->load(['items.variant']);
-}
 
-public function applyVoucher(User $user, string $code): array
-{
-    $cart     = $this->show($user);
-    $subtotal = $cart->items->sum(fn($i) => $i->unit_price_snapshot * $i->quantity);
-    return $this->applyVoucher->execute($code, $subtotal, $user->id);
-}
+    public function addItem(User $user, int $variantId, int $quantity): Cart
+    {
+        $cart    = $this->getOrCreate($user);
+        $variant = ProductVariant::active()->findOrFail($variantId);
 
-public function clearAfterCheckout(Cart $cart): void
-{
-    $cart->items()->delete();
+        if ($variant->available_stock < $quantity) {
+            throw new InsufficientStockException($variantId, $quantity, $variant->available_stock);
+        }
+
+        $item = $cart->items()->where('variant_id', $variantId)->first();
+        if ($item) {
+            $item->increment('quantity', $quantity);
+        } else {
+            $cart->items()->create([
+                'variant_id'          => $variantId,
+                'quantity'            => $quantity,
+                'unit_price_snapshot' => $variant->price,
+            ]);
+        }
+
+        return $cart->load(['items.variant']);
+    }
+
+    public function updateItem(int $cartItemId, int $quantity, User $user): void
+    {
+        $item = CartItem::whereHas('cart', fn($q) => $q->where('user_id', $user->id))
+            ->findOrFail($cartItemId);
+        $item->update(['quantity' => $quantity]);
+    }
+
+    public function removeItem(int $cartItemId, User $user): void
+    {
+        CartItem::whereHas('cart', fn($q) => $q->where('user_id', $user->id))
+            ->findOrFail($cartItemId)
+            ->delete();
+    }
+
+    public function applyVoucher(User $user, string $code): array
+    {
+        $cart     = $this->show($user);
+        $subtotal = $cart->items->sum(fn($i) => $i->unit_price_snapshot * $i->quantity);
+        return $this->applyVoucher->execute($code, $subtotal, $user->id);
+    }
+
+    public function clearAfterCheckout(Cart $cart): void
+    {
+        $cart->items()->delete();
+    }
 }
 ```
 
-### Controller — CartController (Full Phase 2)
+- [ ] `src/app/Services/CartService.php` — implement tất cả methods
 
-- [ ] **Cập nhật CartController** — thêm `applyVoucher` endpoint:
+> **Lưu ý:** `ApplyVoucher` action phải đã có tại `src/app/Actions/ApplyVoucher.php`. Kiểm tra trước khi inject.
+
+---
+
+### Bước 4 — CartController: inject service, implement methods
+
+**File:** `src/app/Http/Controllers/CartController.php`
+
+Stub hiện tại chỉ trả `['data' => []]`. Thay **toàn bộ file** thành:
 
 ```php
-public function applyVoucher(ApplyVoucherRequest $request): JsonResponse
+<?php
+namespace App\Http\Controllers;
+use App\Http\Requests\Cart\AddCartItemRequest;
+use App\Http\Requests\Cart\ApplyVoucherRequest;
+use App\Http\Requests\Cart\UpdateCartItemRequest;
+use App\Http\Resources\CartResource;
+use App\Services\CartService;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+
+class CartController extends Controller
 {
-    $result = $this->service->applyVoucher($request->user(), $request->code);
-    return response()->json(['data' => $result]);
+    public function __construct(private readonly CartService $service) {}
+
+    public function show(Request $request): JsonResponse
+    {
+        return response()->json(['data' => new CartResource($this->service->show($request->user()))]);
+    }
+
+    public function addItem(AddCartItemRequest $request): JsonResponse
+    {
+        $cart = $this->service->addItem($request->user(), $request->variant_id, $request->quantity);
+        return response()->json(['data' => new CartResource($cart)]);
+    }
+
+    public function updateItem(UpdateCartItemRequest $request, int $id): JsonResponse
+    {
+        $this->service->updateItem($id, $request->quantity, $request->user());
+        return response()->json(['data' => new CartResource($this->service->show($request->user()))]);
+    }
+
+    public function removeItem(Request $request, int $id): JsonResponse
+    {
+        $this->service->removeItem($id, $request->user());
+        return response()->json(null, 204);
+    }
+
+    public function applyVoucher(ApplyVoucherRequest $request): JsonResponse
+    {
+        $result = $this->service->applyVoucher($request->user(), $request->code);
+        return response()->json(['data' => $result]);
+    }
 }
 ```
 
-Các methods còn lại: `show`, `addItem`, `updateItem`, `removeItem` — pattern tương tự .
+- [ ] `src/app/Http/Controllers/CartController.php` — inject CartService + implement tất cả methods
 
-### Feature Tests — TDD
+---
 
-- [ ] **Tạo `tests/Feature/CartTest.php`** — 5 cases:
-  - empty cart for new user → assertJsonCount(0, 'data.items')
-  - add item → assertJsonCount(1, 'data.items')
-  - out of stock variant → assertStatus(422)
-  - remove item → assertNoContent()
-  - apply fixed voucher → assertJsonPath('data.discount_amount', 50000.0)
+### Bước 5 — Feature Tests
 
-- [ ] **Chạy CartTest** (`Tests: 5 passed`)
+**File cần tạo mới:** `src/tests/Feature/CartTest.php`
+
+```php
+<?php
+use App\Models\Product;
+use App\Models\ProductVariant;
+use App\Models\User;
+use App\Models\Voucher;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+
+uses(RefreshDatabase::class);
+
+it('shows empty cart for new user', function () {
+    $user = User::factory()->create();
+
+    $this->actingAs($user)->getJson('/api/cart')
+        ->assertOk()
+        ->assertJsonCount(0, 'data.items');
+});
+
+it('adds item to cart', function () {
+    $user    = User::factory()->create();
+    $variant = ProductVariant::factory()->create(['stock_quantity' => 10]);
+
+    $this->actingAs($user)->postJson('/api/cart/items', [
+        'variant_id' => $variant->id,
+        'quantity'   => 2,
+    ])->assertOk()->assertJsonCount(1, 'data.items');
+});
+
+it('rejects adding item with insufficient stock', function () {
+    $user    = User::factory()->create();
+    $variant = ProductVariant::factory()->outOfStock()->create();
+
+    $this->actingAs($user)->postJson('/api/cart/items', [
+        'variant_id' => $variant->id,
+        'quantity'   => 1,
+    ])->assertStatus(422);
+});
+
+it('removes an item from cart', function () {
+    $user    = User::factory()->create();
+    $variant = ProductVariant::factory()->create(['stock_quantity' => 10]);
+
+    $this->actingAs($user)->postJson('/api/cart/items', ['variant_id' => $variant->id, 'quantity' => 1]);
+    $cart   = $user->cart()->with('items')->first();
+    $itemId = $cart->items->first()->id;
+
+    $this->actingAs($user)->deleteJson("/api/cart/items/{$itemId}")
+        ->assertNoContent();
+});
+
+it('applies a fixed voucher to cart', function () {
+    $user    = User::factory()->create();
+    $variant = ProductVariant::factory()->create(['price' => 500000, 'stock_quantity' => 10]);
+    $voucher = Voucher::factory()->create(['value' => 50000, 'min_order_value' => 0]);
+
+    $this->actingAs($user)->postJson('/api/cart/items', ['variant_id' => $variant->id, 'quantity' => 1]);
+
+    $this->actingAs($user)->postJson('/api/cart/apply-voucher', ['code' => $voucher->code])
+        ->assertOk()
+        ->assertJsonPath('data.discount_amount', 50000.0);
+});
+```
+
+- [ ] `src/tests/Feature/CartTest.php` — tạo mới file test này
+
+---
+
+### Bước 6 — Chạy test và commit
 
 ```bash
+# Chạy CartTest
 docker compose exec app php artisan test tests/Feature/CartTest.php 2>&1
 ```
 
-- [ ] **Commit**
+Expected: `Tests: 5 passed`
 
 ```bash
-git add src/app/Services/CartService.php src/app/Http/Controllers/CartController.php \
-    src/app/Http/Requests/Cart/ src/app/Http/Resources/ src/tests/Feature/CartTest.php
+git add src/app/Http/Requests/Cart/ \
+        src/app/Http/Resources/CartItemResource.php \
+        src/app/Http/Resources/CartResource.php \
+        src/app/Services/CartService.php \
+        src/app/Http/Controllers/CartController.php \
+        src/tests/Feature/CartTest.php
 git commit -m "feat: implement cart CRUD with stock check and voucher application"
 ```
+
+- [ ] Tests pass — `Tests: 5 passed`
+- [ ] Commit done
