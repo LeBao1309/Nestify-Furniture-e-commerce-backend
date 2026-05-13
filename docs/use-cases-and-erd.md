@@ -705,7 +705,7 @@ erDiagram
 
     carts {
         bigint id PK
-        bigint user_id FK_UK
+        bigint user_id FK
         timestamp created_at
         timestamp updated_at
     }
@@ -720,7 +720,7 @@ erDiagram
 
     wishlists {
         bigint id PK
-        bigint user_id FK_UK
+        bigint user_id FK
         timestamp created_at
     }
 
@@ -796,7 +796,7 @@ erDiagram
 
     order_shipping_addresses {
         bigint id PK
-        bigint order_id FK_UK
+        bigint order_id FK
         varchar recipient_name
         varchar phone
         text address_line
