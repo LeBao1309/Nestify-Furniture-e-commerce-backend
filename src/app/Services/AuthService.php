@@ -1,7 +1,69 @@
 <?php
+declare(strict_types=1);
+
 namespace App\Services;
 
-class AuthService
+use App\DTOs\LoginDTO;
+use App\DTOs\RegisterDTO;
+use Illuminate\Support\Facades\Hash;
+
+final class AuthService
 {
-    public function __construct() {}
+    private const TOKEN_TTL_DAYS = 30;
+    private const TOKEN_NAME = 'api';
+
+    public function register(RegisterDto $registerDto): array
+    {
+        $result = DB::transaction(function () use($registerDto): array {
+            $user = User::create([
+                'name' => $registerDto->name,
+                'email' => $registerDto->email,
+                'password' => Hash::make($registerDto->password),
+            ]);
+
+            $token = $user->createToken(
+                self::TOKEN_NAME,
+                [],
+                now()->addDays(self::TOKEN_TTL_DAYS)
+            )->plainTextToken;
+
+                return ['user' => $user, 'token' => $token];
+        });
+
+        $result['user']->sendEmailVerificationNotification();
+        return $result;
+    }
+
+    public function login(LoginDto $loginDto): array
+    {
+        $user = User::where('email', $loginDto->email)->first();
+
+        $passwordValid = Hash::check(
+            $loginDto->password,
+            $user->password ?? Hash::make('dummy_timing_guard')
+        );
+
+        if ( !$user || !$passwordValid) {
+            throw new InvalidCredentialsException();
+        }
+
+        if ($user->status === 'archived') {
+            throw new AccountArchivedException();
+        }
+
+        $user->tokens()->where('name', self::TOKEN_NAME)->delete();
+
+        $token = $user->createToken(
+            self::TOKEN_NAME,
+            [],
+            now()->addDays(self::TOKEN_TTL_DAYS)
+        )->plainTextToken;
+
+        return ['user' => $user, 'token' => $token];
+    }
+
+    public function logout(User $user): void
+    {
+        $user->currentAccessToken()->delete();
+    }
 }

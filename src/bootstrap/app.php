@@ -23,7 +23,7 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/api/health',
     )
     ->withMiddleware(function (Middleware $middleware) {
-        $middleware->append(ForceJsonResponse::class);
+        $middleware->prepend(ForceJsonResponse::class);
         $middleware->alias([
             'check.permission' => CheckPermission::class,
             'verified'         => EnsureEmailVerified::class,
