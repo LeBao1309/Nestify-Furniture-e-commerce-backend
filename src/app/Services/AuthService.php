@@ -5,7 +5,12 @@ namespace App\Services;
 
 use App\DTOs\LoginDTO;
 use App\DTOs\RegisterDTO;
+use App\Enums\UserStatus;
+use App\Exceptions\InvalidCredentialsException;
+use App\Exceptions\AccountArchivedException;
+use App\Models\User;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\DB;
 
 final class AuthService
 {
@@ -47,7 +52,7 @@ final class AuthService
             throw new InvalidCredentialsException();
         }
 
-        if ($user->status === 'archived') {
+        if ($user->status === UserStatus::Archived) {
             throw new AccountArchivedException();
         }
 

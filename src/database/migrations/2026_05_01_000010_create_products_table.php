@@ -17,10 +17,14 @@ return new class extends Migration {
             $table->string('status')->default('active'); // ProductStatus
             $table->timestamps();
         });
-        DB::statement('CREATE INDEX products_attributes_gin ON products USING GIN (attributes)');
-        // Generated tsvector for full-text search
-        DB::statement("ALTER TABLE products ADD COLUMN search_vector tsvector GENERATED ALWAYS AS (to_tsvector('simple', coalesce(name,'') || ' ' || coalesce(description,''))) STORED");
-        DB::statement('CREATE INDEX products_search_vector_gin ON products USING GIN (search_vector)');
+
+        // PostgreSQL-specific indexes and columns
+        if (DB::getDriverName() === 'pgsql') {
+            DB::statement('CREATE INDEX products_attributes_gin ON products USING GIN (attributes)');
+            // Generated tsvector for full-text search
+            DB::statement("ALTER TABLE products ADD COLUMN search_vector tsvector GENERATED ALWAYS AS (to_tsvector('simple', coalesce(name,'') || ' ' || coalesce(description,''))) STORED");
+            DB::statement('CREATE INDEX products_search_vector_gin ON products USING GIN (search_vector)');
+        }
     }
     public function down(): void { Schema::dropIfExists('products'); }
 };
