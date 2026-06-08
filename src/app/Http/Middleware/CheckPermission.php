@@ -9,16 +9,22 @@ class CheckPermission
     public function handle(Request $request, Closure $next, string $permission): Response
     {
         $user = $request->user();
-        if (! $user) {
-            return response()->json(['error' => ['code' => 'UNAUTHENTICATED', 'message' => 'Vui lòng đăng nhập.']], 401);
+        if (!$user) {
+            return response()->json([
+                'error' => [
+                    'code' => 'UNAUTHENTICATED',
+                    'message' => 'Vui lòng đăng nhập.'
+                ]
+            ], 401);
         }
 
-        $hasPermission = $user->roles()
-            ->whereHas('permissions', fn ($q) => $q->where('slug', $permission))
-            ->exists();
-
-        if (! $hasPermission) {
-            return response()->json(['error' => ['code' => 'FORBIDDEN', 'message' => 'Bạn không có quyền thực hiện thao tác này.']], 403);
+        if (!$user->can($permission)) {
+            return response()->json([
+                'error' => [
+                    'code' => 'FORBIDDEN',
+                    'message' => 'Bạn không có quyền thực hiện thao tác này.'
+                ]
+            ], 403);
         }
 
         return $next($request);
