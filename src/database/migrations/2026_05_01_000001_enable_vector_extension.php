@@ -5,7 +5,10 @@ use Illuminate\Support\Facades\DB;
 return new class extends Migration {
     public function up(): void
     {
-        DB::statement('CREATE EXTENSION IF NOT EXISTS vector');
+        // Only create vector extension on PostgreSQL, skip on SQLite for testing
+        if (DB::getDriverName() === 'pgsql') {
+            DB::statement('CREATE EXTENSION IF NOT EXISTS vector');
+        }
     }
     public function down(): void {} // never drop in production
 };
