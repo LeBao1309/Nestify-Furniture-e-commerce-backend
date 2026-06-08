@@ -2,28 +2,81 @@
 
 namespace App\Http\Controllers\Admin;
 
+use App\Http\Controllers\Controller;
+use App\Http\Requests\Product\CreateProductRequest;
+use App\Http\Requests\Product\UpdateProductRequest;
+use App\Http\Resources\ProductResource;
+use App\Models\Product;
+use App\Services\ProductService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
-class ProductController extends \App\Http\Controllers\Controller
+class ProductController extends Controller
 {
+    public function __construct(private readonly ProductService $service) {}
+
+    /**
+     * GET /api/admin/products — admin product list with offset pagination.
+     */
     public function index(Request $request): JsonResponse
     {
-        return response()->json(['data' => []]);
+        $products = Product::with(['category', 'variants'])
+            ->latest()
+            ->paginate(20);
+
+        return response()->json([
+            'data' => ProductResource::collection($products->items()),
+            'meta' => [
+                'total'     => $products->total(),
+                'last_page' => $products->lastPage(),
+                'page'      => $products->currentPage(),
+            ],
+        ]);
     }
 
-    public function store(Request $request): JsonResponse
+    /**
+     * POST /api/admin/products — create a new product.
+     */
+    public function store(CreateProductRequest $request): JsonResponse
     {
-        return response()->json(['data' => []]);
+        $product = $this->service->create($request->validated());
+
+        return response()->json([
+            'data' => new ProductResource($product),
+        ], 201);
     }
 
-    public function update(Request $request, int $id): JsonResponse
+    /**
+     * PATCH /api/admin/products/{id} — update a product.
+     */
+    public function update(UpdateProductRequest $request, int $id): JsonResponse
     {
-        return response()->json(['data' => []]);
+        try {
+            $product = $this->service->update($id, $request->validated());
+
+            return response()->json([
+                'data' => new ProductResource($product),
+            ]);
+        } catch (\Illuminate\Database\Eloquent\ModelNotFoundException) {
+            return response()->json([
+                'error' => ['code' => 'NOT_FOUND', 'message' => 'Sản phẩm không tồn tại.'],
+            ], 404);
+        }
     }
 
+    /**
+     * DELETE /api/admin/products/{id} — soft-delete a product.
+     */
     public function destroy(int $id): JsonResponse
     {
-        return response()->json(['data' => []]);
+        try {
+            $this->service->delete($id);
+
+            return response()->json(null, 204);
+        } catch (\Illuminate\Database\Eloquent\ModelNotFoundException) {
+            return response()->json([
+                'error' => ['code' => 'NOT_FOUND', 'message' => 'Sản phẩm không tồn tại.'],
+            ], 404);
+        }
     }
 }

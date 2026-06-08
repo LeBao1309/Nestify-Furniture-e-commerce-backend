@@ -2,18 +2,51 @@
 
 namespace App\Http\Controllers;
 
+use App\DTOs\ProductFilterDTO;
+use App\Http\Resources\ProductResource;
+use App\Services\ProductService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 class ProductController extends Controller
 {
+    public function __construct(private readonly ProductService $service) {}
+
+    /**
+     * GET /api/products — public product listing with cursor pagination.
+     */
     public function index(Request $request): JsonResponse
     {
-        return response()->json(['data' => []]);
+        $dto  = ProductFilterDTO::fromRequest($request);
+        $page = $this->service->list($dto);
+
+        return response()->json([
+            'data' => ProductResource::collection($page->items()),
+            'meta' => [
+                'pagination' => [
+                    'next_cursor' => $page->nextCursor()?->encode(),
+                    'has_more'    => $page->hasMorePages(),
+                    'limit'       => $dto->limit,
+                ],
+            ],
+        ]);
     }
 
+    /**
+     * GET /api/products/{slug} — public product detail.
+     */
     public function show(string $slug): JsonResponse
     {
-        return response()->json(['data' => []]);
+        try {
+            $product = $this->service->findBySlug($slug);
+
+            return response()->json([
+                'data' => new ProductResource($product),
+            ]);
+        } catch (\Illuminate\Database\Eloquent\ModelNotFoundException) {
+            return response()->json([
+                'error' => ['code' => 'NOT_FOUND', 'message' => 'Sản phẩm không tồn tại.'],
+            ], 404);
+        }
     }
 }

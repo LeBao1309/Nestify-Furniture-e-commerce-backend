@@ -1,5 +1,7 @@
 <?php
+
 namespace App\Http\Resources;
+
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -8,14 +10,24 @@ class ProductResource extends JsonResource
     public function toArray(Request $request): array
     {
         return [
-            'id'         => $this->id,
-            'name'       => $this->name,
-            'slug'       => $this->slug,
-            'attributes' => $this->attributes,
-            'status'     => $this->status,
-            'category'   => new CategoryResource($this->whenLoaded('category')),
-            'variants'   => ProductVariantResource::collection($this->whenLoaded('variants')),
-            'created_at' => $this->created_at?->toIso8601String(),
+            'id'          => $this->id,
+            'name'        => $this->name,
+            'slug'        => $this->slug,
+            'description' => $this->description,
+            'base_price'  => $this->when(
+                $this->relationLoaded('variants') && $this->variants->isNotEmpty(),
+                fn () => (float) $this->variants->where('is_active', true)->min('price'),
+            ),
+            'attributes'  => $this->attributes,
+            'status'      => $this->status,
+            'thumbnail'   => $this->when(
+                $this->relationLoaded('media') && $this->media->isNotEmpty(),
+                fn () => $this->media->first()?->url,
+            ),
+            'category'    => new CategoryResource($this->whenLoaded('category')),
+            'variants'    => ProductVariantResource::collection($this->whenLoaded('variants')),
+            'media'       => ProductMediaResource::collection($this->whenLoaded('media')),
+            'created_at'  => $this->created_at?->toIso8601String(),
         ];
     }
 }

@@ -2,23 +2,61 @@
 
 namespace App\Http\Controllers\Admin;
 
+use App\Http\Controllers\Controller;
+use App\Http\Resources\ReviewResource;
+use App\Services\ReviewService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
-class ReviewModerationController extends \App\Http\Controllers\Controller
+class ReviewModerationController extends Controller
 {
+    public function __construct(private readonly ReviewService $service) {}
+
+    /**
+     * GET /api/admin/reviews — list pending reviews for moderation.
+     */
     public function index(Request $request): JsonResponse
     {
-        return response()->json(['data' => []]);
+        $reviews = $this->service->listPending();
+
+        return response()->json([
+            'data' => ReviewResource::collection($reviews),
+        ]);
     }
 
+    /**
+     * PATCH /api/admin/reviews/{id}/approve — approve a review.
+     */
     public function approve(int $id): JsonResponse
     {
-        return response()->json(['data' => []]);
+        try {
+            $review = $this->service->approve($id);
+
+            return response()->json([
+                'data' => new ReviewResource($review),
+            ]);
+        } catch (\Illuminate\Database\Eloquent\ModelNotFoundException) {
+            return response()->json([
+                'error' => ['code' => 'NOT_FOUND', 'message' => 'Đánh giá không tồn tại.'],
+            ], 404);
+        }
     }
 
+    /**
+     * PATCH /api/admin/reviews/{id}/reject — reject a review.
+     */
     public function reject(int $id): JsonResponse
     {
-        return response()->json(['data' => []]);
+        try {
+            $review = $this->service->reject($id);
+
+            return response()->json([
+                'data' => new ReviewResource($review),
+            ]);
+        } catch (\Illuminate\Database\Eloquent\ModelNotFoundException) {
+            return response()->json([
+                'error' => ['code' => 'NOT_FOUND', 'message' => 'Đánh giá không tồn tại.'],
+            ], 404);
+        }
     }
 }
