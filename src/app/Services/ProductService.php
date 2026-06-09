@@ -23,7 +23,7 @@ class ProductService
             ->with([
                 'category',
                 'variants' => fn ($q) => $q->active(),
-                'media'    => fn ($q) => $q->orderBy('position')->limit(1),
+                'media'    => fn ($q) => $q->orderBy('sort_order')->limit(1),
             ]);
 
         // Filter by category slug

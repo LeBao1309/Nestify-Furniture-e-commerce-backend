@@ -25,6 +25,7 @@ use App\Http\Controllers\Admin\VoucherController as AdminVoucherController;
 use App\Http\Controllers\Admin\AuditLogController;
 use App\Http\Controllers\Admin\UserController;
 use App\Http\Controllers\Admin\HealthController;
+use App\Http\Controllers\Admin\ProductMediaController;
 use Illuminate\Support\Facades\Route;
 
 // ─── Public ────────────────────────────────────────────────────────────────
@@ -94,6 +95,13 @@ Route::prefix('admin')->middleware(['auth:sanctum'])->group(function () {
         Route::apiResource('products', AdminProductController::class);
         Route::post('products/{id}/variants',    [AdminProductVariantController::class, 'store']);
         Route::patch('variants/{id}',            [AdminProductVariantController::class, 'update']);
+
+        // ── Product Media ────────────────────────────────────────────────────
+        // Decision: reorder is declared BEFORE the {media} wildcard route so that
+        // the literal segment "reorder" is matched first and not treated as a media ID.
+        Route::post('products/{product}/media',                  [ProductMediaController::class, 'store']);
+        Route::patch('products/{product}/media/reorder',         [ProductMediaController::class, 'reorder']);
+        Route::delete('products/{product}/media/{media}',        [ProductMediaController::class, 'destroy']);
     });
     Route::middleware('check.permission:manage_orders')->group(function () {
         Route::get('orders',                     [AdminOrderController::class, 'index']);

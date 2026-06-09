@@ -44,10 +44,11 @@ services:
     networks:
       - nestify
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME:-furniture}"]
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME:-furniture} -d ${DB_DATABASE:-furniture}"]
       interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 10
+      start_period: 10s
 
   redis:
     image: redis:7-alpine

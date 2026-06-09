@@ -56,3 +56,15 @@ WORKDIR /var/www
 
 # [Decision Log] Không COPY source code vào image — local dev dùng
 # bind mount trong docker-compose.yml. Giữ image nhẹ, hot-reload ngay.
+
+# -------------------------------------------------------
+# Entrypoint
+# -------------------------------------------------------
+# [Decision Log] entrypoint.sh chờ DB healthy, chạy migrate --force,
+# cache config/route, rồi mới khởi động php-fpm. Điều này đảm bảo
+# container không nhận traffic trước khi schema đã được migrate.
+COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
+RUN chmod +x /usr/local/bin/entrypoint.sh
+
+ENTRYPOINT ["entrypoint.sh"]
+CMD ["php-fpm"]
