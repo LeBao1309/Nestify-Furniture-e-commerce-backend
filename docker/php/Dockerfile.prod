@@ -57,7 +57,7 @@ COPY docker/php/php.prod.ini /usr/local/etc/php/conf.d/custom.ini
 # -------------------------------------------------------
 WORKDIR /var/www
 
-COPY --chown=www-data:www-data . .
+COPY --chown=www-data:www-data src/ .
 
 # FIX: Copy entrypoint script (chờ DB + chạy migration khi container start)
 # Script phải được copy với quyền www-data để không cần chạy root
