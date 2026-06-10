@@ -1,7 +1,7 @@
 # =============================================================
-# PRODUCTION OVERLAY
+# PRODUCTION STANDALONE FILE
 # Usage: docker compose -f docker-compose.yml -f docker-compose.prod.yml <command>
-# Requires env vars: IMAGE_TAG, GHCR_OWNER (in /opt/nestify/.env)
+# Requires: /opt/nestify/.env đã có đầy đủ production values
 # =============================================================
 
 services:
@@ -9,16 +9,59 @@ services:
   # ----- PHP-FPM (production image từ ghcr.io) -----
   app:
     image: ghcr.io/${GHCR_OWNER:-lequanggiabao}/nestify-app:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    # Không dùng build: . — KHÔNG build trên production server
     volumes:
       - nestify_storage:/var/www/storage
       - /opt/nestify/.env:/var/www/.env:ro
+    # Override environment từ base file — dùng env_file thay vì hardcode
+    environment: []
+    env_file:
+      - /opt/nestify/.env
+    healthcheck:
+      # Kiểm tra PHP-FPM đang lắng nghe — phù hợp hơn HTTP check vì không có web server trong app container
+      test: ["CMD-SHELL", "php-fpm -t 2>/dev/null && kill -0 1 2>/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
 
   # ----- Nginx (prod config, port 80 only) -----
   nginx:
+    restart: unless-stopped
     ports:
       - "80:80"
     volumes:
       - ./docker/nginx/prod.conf:/etc/nginx/conf.d/default.conf:ro
+
+  # ----- PostgreSQL — override base để thêm restart policy -----
+  db:
+    restart: unless-stopped
+    # QUAN TRỌNG: KHÔNG expose port 5432 ra ngoài host trên production
+    # Override ports từ base file (base có ${DB_PORT:-5432}:5432)
+    ports: []
+    environment:
+      POSTGRES_DB: ${DB_DATABASE:-furniture}
+      POSTGRES_USER: ${DB_USERNAME:-furniture}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set in .env}
+    volumes:
+      - nestify_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME:-furniture} -d ${DB_DATABASE:-furniture}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  # ----- Redis — override base để thêm restart policy -----
+  redis:
+    restart: unless-stopped
+    # QUAN TRỌNG: KHÔNG expose port 6379 ra ngoài host trên production
+    ports: []
+    volumes:
+      - nestify_redis_data:/data
+    # Persist data với appendonly
+    command: ["redis-server", "--appendonly", "yes"]
 
   # ----- Mailpit: tắt trong production -----
   mailpit:
@@ -38,14 +81,16 @@ services:
     volumes:
       - nestify_storage:/var/www/storage
       - /opt/nestify/.env:/var/www/.env:ro
+    env_file:
+      - /opt/nestify/.env
     networks:
-      - furniture_net
+      - nestify  # FIX CRITICAL-6: đổi furniture_net → nestify (đúng với base file)
 
   # ----- Scheduler -----
   scheduler:
     image: ghcr.io/${GHCR_OWNER:-lequanggiabao}/nestify-app:${IMAGE_TAG:-latest}
     restart: unless-stopped
-    command: ["sh", "-c", "while true; do php artisan schedule:run; sleep 60; done"]
+    command: ["sh", "-c", "while true; do php artisan schedule:run --no-interaction; sleep 60; done"]
     depends_on:
       db:
         condition: service_healthy
@@ -54,8 +99,16 @@ services:
     volumes:
       - nestify_storage:/var/www/storage
       - /opt/nestify/.env:/var/www/.env:ro
+    env_file:
+      - /opt/nestify/.env
     networks:
-      - furniture_net
+      - nestify  # FIX CRITICAL-6: đổi furniture_net → nestify
 
 volumes:
   nestify_storage:
+  # FIX CRITICAL-3: đổi tên từ pgdata (chung chung) → nestify_pgdata (namespaced)
+  # QUAN TRỌNG: Nếu đã có data trong volume 'pgdata', cần migrate:
+  #   docker volume create nestify_pgdata
+  #   docker run --rm -v pgdata:/from -v nestify_pgdata:/to alpine sh -c "cp -a /from/. /to/"
+  nestify_pgdata:
+  nestify_redis_data:
