@@ -59,6 +59,10 @@ WORKDIR /var/www
 
 COPY --chown=www-data:www-data . .
 
+# FIX: Copy entrypoint script (chờ DB + chạy migration khi container start)
+# Script phải được copy với quyền www-data để không cần chạy root
+COPY --chown=www-data:www-data docker/entrypoint.sh /entrypoint.sh
+
 # [Decision Log] --no-dev bỏ dev tools; --prefer-dist dùng zip archive, không cần git clone.
 # Composer binary xóa sau install — không cần trong production container.
 # chown vendor/ vì composer install tạo vendor/ dưới root user.
@@ -76,7 +80,13 @@ RUN composer install \
         storage/framework/sessions \
         storage/framework/views \
         storage/app/public \
-    && chmod -R 775 storage bootstrap/cache
+    && chmod -R 775 storage bootstrap/cache \
+    && chmod +x /entrypoint.sh
 
 # [Decision Log] Drop to non-root — PHP-FPM không cần root trong production.
 USER www-data
+
+# FIX CRITICAL-4: Entrypoint chờ DB ready, chạy migration, rồi start php-fpm
+# Không có ENTRYPOINT → container start ngay, DB chưa ready → 500 error
+ENTRYPOINT ["/entrypoint.sh"]
+CMD ["php-fpm"]
