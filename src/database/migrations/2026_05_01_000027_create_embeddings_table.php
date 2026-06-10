@@ -17,8 +17,12 @@ return new class extends Migration {
             $table->timestamps();
             $table->unique(['entity_type', 'entity_id', 'chunk_index']);
         });
-        DB::statement('ALTER TABLE embeddings ADD COLUMN embedding vector(1536)');
-        DB::statement('CREATE INDEX embeddings_hnsw ON embeddings USING hnsw (embedding vector_cosine_ops)');
+
+        // Only add vector column and HNSW index on PostgreSQL
+        if (DB::getDriverName() === 'pgsql') {
+            DB::statement('ALTER TABLE embeddings ADD COLUMN embedding vector(1536)');
+            DB::statement('CREATE INDEX embeddings_hnsw ON embeddings USING hnsw (embedding vector_cosine_ops)');
+        }
     }
     public function down(): void { Schema::dropIfExists('embeddings'); }
 };

@@ -20,8 +20,12 @@ return new class extends Migration {
             $table->boolean('is_active')->default(true);
             $table->timestamps();
         });
-        DB::statement('ALTER TABLE product_variants ADD CONSTRAINT reserved_lte_stock CHECK (reserved_quantity <= stock_quantity)');
-        DB::statement('CREATE INDEX product_variants_attributes_gin ON product_variants USING GIN (attributes)');
+
+        // Only add these constraints on PostgreSQL
+        if (DB::getDriverName() === 'pgsql') {
+            DB::statement('ALTER TABLE product_variants ADD CONSTRAINT reserved_lte_stock CHECK (reserved_quantity <= stock_quantity)');
+            DB::statement('CREATE INDEX product_variants_attributes_gin ON product_variants USING GIN (attributes)');
+        }
     }
     public function down(): void { Schema::dropIfExists('product_variants'); }
 };
