@@ -3,12 +3,13 @@
 use App\Http\Middleware\CheckPermission;
 use App\Http\Middleware\EnsureEmailVerified;
 use App\Http\Middleware\ForceJsonResponse;
+use App\Exceptions\DuplicateReviewException;
+use App\Exceptions\GatewayUnavailableException;
 use App\Exceptions\InsufficientStockException;
-use App\Exceptions\VoucherExhaustedException;
-use App\Exceptions\VoucherNotApplicableException;
 use App\Exceptions\OrderAlreadyPaidException;
 use App\Exceptions\PaymentSignatureInvalidException;
-use App\Exceptions\DuplicateReviewException;
+use App\Exceptions\VoucherExhaustedException;
+use App\Exceptions\VoucherNotApplicableException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -44,6 +45,9 @@ return Application::configure(basePath: dirname(__DIR__))
         });
         $exceptions->render(function (PaymentSignatureInvalidException $e): JsonResponse {
             return response()->json(['error' => ['code' => 'PAYMENT_SIGNATURE_INVALID', 'message' => $e->getMessage()]], 400);
+        });
+        $exceptions->render(function (GatewayUnavailableException $e): JsonResponse {
+            return response()->json(['error' => ['code' => 'GATEWAY_UNAVAILABLE', 'message' => $e->getMessage()]], 503);
         });
         $exceptions->render(function (DuplicateReviewException $e): JsonResponse {
             return response()->json(['error' => ['code' => 'DUPLICATE_REVIEW', 'message' => $e->getMessage()]], 409);

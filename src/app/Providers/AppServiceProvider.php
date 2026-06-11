@@ -12,6 +12,9 @@ use App\Observers\OrderObserver;
 use App\Observers\ProductObserver;
 use App\Observers\ProductVariantObserver;
 use App\Observers\ReviewObserver;
+use App\Services\Payment\PaymentGatewayRegistry;
+use App\Services\Payment\PayOsGateway;
+use App\Services\Payment\StripeGateway;
 use Cloudinary\Cloudinary;
 use Illuminate\Contracts\Routing\ResponseFactory;
 use Illuminate\Http\JsonResponse;
@@ -26,6 +29,13 @@ class AppServiceProvider extends ServiceProvider
          * config-reading and object-construction cost only once per request.
          * Credentials come from config/cloudinary.php (env-driven) — not hardcoded.
          */
+        $this->app->singleton(PaymentGatewayRegistry::class, function () {
+            $registry = new PaymentGatewayRegistry();
+            $registry->register(new PayOsGateway());
+            $registry->register(new StripeGateway());
+            return $registry;
+        });
+
         $this->app->singleton(Cloudinary::class, function () {
             return new Cloudinary([
                 'cloud' => [

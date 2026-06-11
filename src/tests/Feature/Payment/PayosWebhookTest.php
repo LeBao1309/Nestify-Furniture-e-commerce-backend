@@ -1,0 +1,156 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Feature\Payment;
+
+use App\Enums\OrderStatus;
+use App\Enums\PaymentStatus;
+use App\Models\Order;
+use App\Models\Payment;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\TestCase;
+
+class PayosWebhookTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private Order $order;
+
+    private const CHECKSUM_KEY = 'test_checksum_key';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        config(['services.payos.checksum_key' => self::CHECKSUM_KEY]);
+
+        $user        = User::factory()->create();
+        $this->order = Order::factory()->create([
+            'user_id' => $user->id,
+            'status'  => OrderStatus::PendingPayment,
+            'total'   => '500000.00',
+        ]);
+    }
+
+    // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private function buildPayload(array $overrides = []): array
+    {
+        $data = array_merge([
+            'orderCode' => $this->order->id,
+            'amount'    => 500000,
+            'code'      => '00',
+        ], $overrides);
+
+        ksort($data);
+        $payload           = collect($data)->map(fn ($v, $k) => "{$k}={$v}")->implode('&');
+        $data['signature'] = hash_hmac('sha256', $payload, self::CHECKSUM_KEY);
+
+        return $data;
+    }
+
+    // ── Happy path ────────────────────────────────────────────────────────────
+
+    public function test_valid_success_callback_marks_order_as_paid(): void
+    {
+        $payload = $this->buildPayload();
+
+        $this->postJson('/api/webhooks/payment/payos', $payload)
+            ->assertOk()
+            ->assertJsonPath('data.received', true);
+
+        $this->assertDatabaseHas('payments', [
+            'order_id'               => $this->order->id,
+            'gateway'                => 'payos',
+            'gateway_transaction_id' => (string) $this->order->id,
+            'status'                 => PaymentStatus::Success->value,
+        ]);
+
+        $this->assertDatabaseHas('orders', [
+            'id'     => $this->order->id,
+            'status' => OrderStatus::Paid->value,
+        ]);
+    }
+
+    public function test_valid_failed_callback_creates_payment_but_does_not_change_order_status(): void
+    {
+        $payload = $this->buildPayload(['code' => '01']);
+
+        $this->postJson('/api/webhooks/payment/payos', $payload)->assertOk();
+
+        $this->assertDatabaseHas('payments', [
+            'order_id' => $this->order->id,
+            'status'   => PaymentStatus::Failed->value,
+        ]);
+
+        $this->assertDatabaseHas('orders', [
+            'id'     => $this->order->id,
+            'status' => OrderStatus::PendingPayment->value,
+        ]);
+    }
+
+    // ── Idempotency ───────────────────────────────────────────────────────────
+
+    public function test_duplicate_callback_is_idempotent(): void
+    {
+        $payload = $this->buildPayload();
+
+        $this->postJson('/api/webhooks/payment/payos', $payload)->assertOk();
+        $this->postJson('/api/webhooks/payment/payos', $payload)->assertOk();
+
+        $this->assertDatabaseCount('payments', 1);
+    }
+
+    // ── Security ──────────────────────────────────────────────────────────────
+
+    public function test_invalid_signature_returns_400(): void
+    {
+        $payload              = $this->buildPayload();
+        $payload['signature'] = 'tampered_signature_value';
+
+        $this->postJson('/api/webhooks/payment/payos', $payload)
+            ->assertStatus(400)
+            ->assertJsonPath('error.code', 'PAYMENT_SIGNATURE_INVALID');
+
+        $this->assertDatabaseCount('payments', 0);
+        $this->assertDatabaseHas('orders', [
+            'id'     => $this->order->id,
+            'status' => OrderStatus::PendingPayment->value,
+        ]);
+    }
+
+    public function test_missing_signature_returns_400(): void
+    {
+        $this->postJson('/api/webhooks/payment/payos', [
+            'orderCode' => $this->order->id,
+            'amount'    => 500000,
+            'code'      => '00',
+        ])
+            ->assertStatus(400)
+            ->assertJsonPath('error.code', 'PAYMENT_SIGNATURE_INVALID');
+    }
+
+    // ── Webhook accessible without auth ──────────────────────────────────────
+
+    public function test_webhook_endpoint_requires_no_auth_token(): void
+    {
+        $payload = $this->buildPayload(['code' => '99']);
+
+        // No actingAs — unauthenticated request must reach the handler (not 401)
+        $this->postJson('/api/webhooks/payment/payos', $payload)
+            ->assertOk();
+    }
+
+    // ── Response shape ────────────────────────────────────────────────────────
+
+    public function test_success_callback_returns_correct_response_structure(): void
+    {
+        $payload = $this->buildPayload();
+
+        $this->postJson('/api/webhooks/payment/payos', $payload)
+            ->assertOk()
+            ->assertJsonStructure(['data' => ['received']]);
+    }
+}
