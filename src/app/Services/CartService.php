@@ -1,18 +1,115 @@
 <?php
+
+declare(strict_types=1);
+
 namespace App\Services;
+
+use App\Actions\ApplyVoucher;
+use App\Exceptions\InsufficientStockException;
 use App\Models\Cart;
+use App\Models\CartItem;
+use App\Models\ProductVariant;
 use App\Models\User;
+use Illuminate\Support\Facades\Log;
 
 class CartService
 {
+    public function __construct(
+        private readonly ApplyVoucher $applyVoucherAction,
+    ) {}
+
     public function getOrCreate(User $user): Cart
     {
         return Cart::firstOrCreate(['user_id' => $user->id]);
     }
 
-    public function addItem(User $user, int $variantId, int $quantity): Cart { /* TODO */ return $this->getOrCreate($user); }
-    public function updateItem(int $cartItemId, int $quantity, User $user): void { /* TODO */ }
-    public function removeItem(int $cartItemId, User $user): void { /* TODO */ }
-    public function applyVoucher(User $user, string $code): array { /* TODO */ return []; }
-    public function clearAfterCheckout(Cart $cart): void { /* TODO */ }
+    public function show(User $user): Cart
+    {
+        $cart = $this->getOrCreate($user);
+
+        return $cart->load(['items.variant.product']);
+    }
+
+    public function addItem(User $user, int $variantId, int $quantity): Cart
+    {
+        Log::info('[Cart] addItem', [
+            'user_id'    => $user->id,
+            'variant_id' => $variantId,
+            'quantity'   => $quantity,
+        ]);
+
+        $cart    = $this->getOrCreate($user);
+        $variant = ProductVariant::active()->findOrFail($variantId);
+
+        // Check stock including existing quantity in cart
+        $existingItem  = $cart->items()->where('variant_id', $variantId)->first();
+        $totalQuantity = $existingItem ? $existingItem->quantity + $quantity : $quantity;
+
+        if ($variant->available_stock < $totalQuantity) {
+            throw new InsufficientStockException($variantId, $totalQuantity, $variant->available_stock);
+        }
+
+        if ($existingItem) {
+            $existingItem->increment('quantity', $quantity);
+        } else {
+            $cart->items()->create([
+                'variant_id'          => $variantId,
+                'quantity'            => $quantity,
+                'unit_price_snapshot' => $variant->price,
+            ]);
+        }
+
+        return $cart->load(['items.variant.product']);
+    }
+
+    public function updateItem(int $cartItemId, int $quantity, User $user): Cart
+    {
+        Log::info('[Cart] updateItem', [
+            'user_id'      => $user->id,
+            'cart_item_id' => $cartItemId,
+            'quantity'     => $quantity,
+        ]);
+
+        $item = CartItem::whereHas('cart', fn ($q) => $q->where('user_id', $user->id))
+            ->findOrFail($cartItemId);
+
+        $variant = $item->variant;
+
+        if ($variant->available_stock < $quantity) {
+            throw new InsufficientStockException($item->variant_id, $quantity, $variant->available_stock);
+        }
+
+        $item->update(['quantity' => $quantity]);
+
+        return $item->cart->load(['items.variant.product']);
+    }
+
+    public function removeItem(int $cartItemId, User $user): void
+    {
+        Log::info('[Cart] removeItem', [
+            'user_id'      => $user->id,
+            'cart_item_id' => $cartItemId,
+        ]);
+
+        CartItem::whereHas('cart', fn ($q) => $q->where('user_id', $user->id))
+            ->findOrFail($cartItemId)
+            ->delete();
+    }
+
+    public function applyVoucher(User $user, string $code): array
+    {
+        Log::info('[Cart] applyVoucher', ['user_id' => $user->id]);
+
+        $cart     = $this->show($user);
+        $subtotal = $cart->items->sum(fn ($i) => $i->unit_price_snapshot * $i->quantity);
+
+        return $this->applyVoucherAction->execute($code, (float) $subtotal, $user->id);
+    }
+
+    public function clearAfterCheckout(Cart $cart): void
+    {
+        Log::info('[Cart] clearAfterCheckout', ['cart_id' => $cart->id]);
+
+        $cart->items()->delete();
+    }
 }

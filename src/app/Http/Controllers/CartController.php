@@ -1,34 +1,114 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Http\Controllers;
 
+use App\Exceptions\InsufficientStockException;
+use App\Exceptions\VoucherExhaustedException;
+use App\Exceptions\VoucherNotApplicableException;
+use App\Http\Requests\Cart\AddCartItemRequest;
+use App\Http\Requests\Cart\ApplyVoucherRequest;
+use App\Http\Requests\Cart\UpdateCartItemRequest;
+use App\Http\Resources\CartResource;
+use App\Services\CartService;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 class CartController extends Controller
 {
+    public function __construct(
+        private readonly CartService $service,
+    ) {}
+
     public function show(Request $request): JsonResponse
     {
-        return response()->json(['data' => []]);
+        $cart = $this->service->show($request->user());
+
+        return response()->json(['data' => new CartResource($cart)], 200, [], JSON_PRESERVE_ZERO_FRACTION | JSON_UNESCAPED_SLASHES);
     }
 
-    public function addItem(Request $request): JsonResponse
+    public function addItem(AddCartItemRequest $request): JsonResponse
     {
-        return response()->json(['data' => []]);
+        try {
+            $cart = $this->service->addItem(
+                $request->user(),
+                (int) $request->validated('variant_id'),
+                (int) $request->validated('quantity'),
+            );
+
+            return response()->json(['data' => new CartResource($cart)], 200, [], JSON_PRESERVE_ZERO_FRACTION | JSON_UNESCAPED_SLASHES);
+        } catch (InsufficientStockException $e) {
+            return response()->json([
+                'error' => [
+                    'code'    => 'INSUFFICIENT_STOCK',
+                    'message' => $e->getMessage(),
+                    'details' => $e->details(),
+                ],
+            ], 409);
+        } catch (ModelNotFoundException) {
+            return response()->json([
+                'error' => ['code' => 'NOT_FOUND', 'message' => 'Sản phẩm không tồn tại hoặc đã ngừng bán.'],
+            ], 404);
+        }
     }
 
-    public function updateItem(Request $request, int $id): JsonResponse
+    public function updateItem(UpdateCartItemRequest $request, int $id): JsonResponse
     {
-        return response()->json(['data' => []]);
+        try {
+            $cart = $this->service->updateItem(
+                $id,
+                (int) $request->validated('quantity'),
+                $request->user(),
+            );
+
+            return response()->json(['data' => new CartResource($cart)], 200, [], JSON_PRESERVE_ZERO_FRACTION | JSON_UNESCAPED_SLASHES);
+        } catch (InsufficientStockException $e) {
+            return response()->json([
+                'error' => [
+                    'code'    => 'INSUFFICIENT_STOCK',
+                    'message' => $e->getMessage(),
+                    'details' => $e->details(),
+                ],
+            ], 409);
+        } catch (ModelNotFoundException) {
+            return response()->json([
+                'error' => ['code' => 'NOT_FOUND', 'message' => 'Mục trong giỏ hàng không tồn tại.'],
+            ], 404);
+        }
     }
 
-    public function removeItem(int $id): JsonResponse
+    public function removeItem(Request $request, int $id): JsonResponse
     {
-        return response()->json(['data' => []]);
+        try {
+            $this->service->removeItem($id, $request->user());
+
+            return response()->json(null, 204);
+        } catch (ModelNotFoundException) {
+            return response()->json([
+                'error' => ['code' => 'NOT_FOUND', 'message' => 'Mục trong giỏ hàng không tồn tại.'],
+            ], 404);
+        }
     }
 
-    public function applyVoucher(Request $request): JsonResponse
+    public function applyVoucher(ApplyVoucherRequest $request): JsonResponse
     {
-        return response()->json(['data' => []]);
+        try {
+            $result = $this->service->applyVoucher(
+                $request->user(),
+                $request->validated('code'),
+            );
+
+            return response()->json(['data' => $result], 200, [], JSON_PRESERVE_ZERO_FRACTION | JSON_UNESCAPED_SLASHES);
+        } catch (VoucherNotApplicableException $e) {
+            return response()->json([
+                'error' => ['code' => 'VOUCHER_NOT_APPLICABLE', 'message' => $e->getMessage()],
+            ], 409);
+        } catch (VoucherExhaustedException $e) {
+            return response()->json([
+                'error' => ['code' => 'VOUCHER_EXHAUSTED', 'message' => $e->getMessage()],
+            ], 409);
+        }
     }
 }
