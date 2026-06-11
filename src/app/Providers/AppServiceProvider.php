@@ -13,6 +13,8 @@ use App\Observers\ProductObserver;
 use App\Observers\ProductVariantObserver;
 use App\Observers\ReviewObserver;
 use Cloudinary\Cloudinary;
+use Illuminate\Contracts\Routing\ResponseFactory;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -33,13 +35,5 @@ class AppServiceProvider extends ServiceProvider
                 ],
             ]);
         });
-    }
-
-    public function boot(): void
-    {
-        Product::observe(ProductObserver::class);
-        ProductVariant::observe(ProductVariantObserver::class);
-        Review::observe(ReviewObserver::class);
-        Order::observe(OrderObserver::class);
     }
 }

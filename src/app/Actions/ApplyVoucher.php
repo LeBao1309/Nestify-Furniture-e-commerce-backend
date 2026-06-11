@@ -28,6 +28,6 @@ class ApplyVoucher
             ? min($subtotal * $voucher->value / 100, $voucher->max_discount ?? PHP_INT_MAX)
             : $voucher->value;
 
-        return ['voucher_id' => $voucher->id, 'discount_amount' => round($discount, 2)];
+        return ['voucher_id' => $voucher->id, 'discount_amount' => (float) round($discount, 2)];
     }
 }
