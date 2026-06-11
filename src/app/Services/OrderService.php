@@ -1,7 +1,151 @@
 <?php
+
+declare(strict_types=1);
+
 namespace App\Services;
+
+use App\Actions\ApplyVoucher;
+use App\Actions\ReleaseInventory;
+use App\Actions\ReserveInventory;
+use App\Actions\SnapshotOrderData;
+use App\DTOs\OrderCreateDTO;
+use App\Enums\OrderStatus;
+use App\Events\OrderPlaced;
+use App\Exceptions\InsufficientStockException;
+use App\Exceptions\VoucherExhaustedException;
+use App\Exceptions\VoucherNotApplicableException;
+use App\Models\Order;
+use App\Models\User;
+use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
 class OrderService
 {
-    public function __construct() {}
+    public function __construct(
+        private readonly CartService        $cartService,
+        private readonly ReserveInventory   $reserveInventory,
+        private readonly ApplyVoucher       $applyVoucher,
+        private readonly SnapshotOrderData  $snapshotOrder,
+        private readonly ReleaseInventory   $releaseInventory,
+    ) {}
+
+    /**
+     * Create an order from the user's cart.
+     *
+     * Flow: validate cart → validate address ownership → reserve inventory →
+     *       apply voucher (optional) → create order → snapshot → clear cart → dispatch event.
+     *
+     * @throws InsufficientStockException
+     * @throws VoucherExhaustedException
+     * @throws VoucherNotApplicableException
+     */
+    public function create(OrderCreateDTO $dto, User $user): Order
+    {
+        Log::info('[Order] create', ['user_id' => $user->id, 'source' => $dto->source]);
+
+        return DB::transaction(function () use ($dto, $user) {
+            $cart = $this->cartService->show($user);
+
+            // Cart must have at least 1 item
+            abort_if($cart->items->isEmpty(), 422, 'Giỏ hàng đang trống.');
+
+            // Address must belong to the current user
+            $user->addresses()->findOrFail($dto->addressId);
+
+            // Reserve inventory for each cart item — throws InsufficientStockException on failure
+            foreach ($cart->items as $item) {
+                $this->reserveInventory->execute($item->variant_id, $item->quantity);
+            }
+
+            // Calculate subtotal from snapshotted prices
+            $subtotal  = $cart->items->sum(fn ($i) => $i->unit_price_snapshot * $i->quantity);
+            $discount  = 0;
+            $voucherId = null;
+
+            // Apply voucher if provided — throws VoucherExhaustedException/VoucherNotApplicableException
+            if ($dto->voucherCode) {
+                $result    = $this->applyVoucher->execute($dto->voucherCode, (float) $subtotal, $user->id);
+                $discount  = $result['discount_amount'];
+                $voucherId = $result['voucher_id'];
+            }
+
+            $order = $user->orders()->create([
+                'voucher_id'      => $voucherId,
+                'status'          => OrderStatus::PendingPayment,
+                'subtotal'        => $subtotal,
+                'discount_amount' => $discount,
+                'total'           => max(0, $subtotal - $discount),
+                'notes'           => $dto->notes,
+            ]);
+
+            // Snapshot variant info + shipping address into order
+            $this->snapshotOrder->execute($order, $cart, $dto->addressId);
+
+            // Clear cart after successful checkout
+            $this->cartService->clearAfterCheckout($cart);
+
+            // Dispatch event AFTER transaction commits (via afterCommit on the event)
+            OrderPlaced::dispatch($order);
+
+            return $order->load(['items', 'shippingAddress']);
+        });
+    }
+
+    /**
+     * Cancel an order (only pending_payment orders can be cancelled by the owner).
+     */
+    public function cancel(int $orderId, User $user): Order
+    {
+        Log::info('[Order] cancel', ['user_id' => $user->id, 'order_id' => $orderId]);
+
+        $order = Order::with('items')->findOrFail($orderId);
+
+        // Ownership check
+        abort_unless($user->id === $order->user_id, 403, 'Không có quyền huỷ đơn hàng này.');
+
+        // Only pending_payment orders can be cancelled
+        abort_unless(
+            $order->status === OrderStatus::PendingPayment,
+            422,
+            'Chỉ có thể huỷ đơn hàng chưa thanh toán.'
+        );
+
+        return DB::transaction(function () use ($order) {
+            // Release reserved inventory
+            foreach ($order->items as $item) {
+                if ($item->variant_id) {
+                    $this->releaseInventory->execute($item->variant_id, $item->quantity);
+                }
+            }
+
+            $order->update(['status' => OrderStatus::Cancelled]);
+
+            return $order->fresh();
+        });
+    }
+
+    /**
+     * List orders for the authenticated user, paginated, newest first.
+     */
+    public function list(User $user): LengthAwarePaginator
+    {
+        return $user->orders()
+            ->with('items')
+            ->latest()
+            ->paginate(10);
+    }
+
+    /**
+     * Show order detail with items and shipping address.
+     * Verifies ownership before returning.
+     */
+    public function show(int $orderId, User $user): Order
+    {
+        $order = Order::with(['items', 'shippingAddress'])->findOrFail($orderId);
+
+        abort_unless($user->id === $order->user_id, 403, 'Không có quyền xem đơn hàng này.');
+
+        return $order;
+    }
 }

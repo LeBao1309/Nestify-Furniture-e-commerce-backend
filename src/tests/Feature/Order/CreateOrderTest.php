@@ -1,0 +1,264 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Feature\Order;
+
+use App\Models\Address;
+use App\Models\Cart;
+use App\Models\CartItem;
+use App\Models\ProductVariant;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Notification;
+use Tests\TestCase;
+
+class CreateOrderTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Notification::fake();
+    }
+
+    // ─── Authentication ──────────────────────────────────────────────────────
+
+    public function test_guest_cannot_create_order(): void
+    {
+        $this->postJson('/api/orders', ['address_id' => 1, 'source' => 'cart'])
+            ->assertUnauthorized();
+    }
+
+    // ─── Happy Path ──────────────────────────────────────────────────────────
+
+    public function test_user_can_create_order_from_cart(): void
+    {
+        $user    = User::factory()->create();
+        $address = Address::factory()->create(['user_id' => $user->id]);
+        $variant = ProductVariant::factory()->create([
+            'price'          => 500000,
+            'stock_quantity' => 10,
+        ]);
+
+        // Add item to cart
+        $cart = Cart::create(['user_id' => $user->id]);
+        CartItem::create([
+            'cart_id'             => $cart->id,
+            'variant_id'          => $variant->id,
+            'quantity'            => 2,
+            'unit_price_snapshot' => $variant->price,
+        ]);
+
+        $this->actingAs($user)
+            ->postJson('/api/orders', [
+                'address_id' => $address->id,
+                'source'     => 'cart',
+            ])
+            ->assertCreated()
+            ->assertJsonStructure([
+                'data' => ['id', 'status', 'subtotal', 'discount_amount', 'total', 'items', 'shipping_address', 'created_at'],
+            ])
+            ->assertJsonPath('data.status', 'pending_payment')
+            ->assertJsonPath('data.total', 1000000);
+
+        $this->assertDatabaseHas('orders', [
+            'user_id' => $user->id,
+            'status'  => 'pending_payment',
+            'total'   => '1000000.00',
+        ]);
+
+        // Cart should be cleared after checkout
+        $this->assertDatabaseMissing('cart_items', ['cart_id' => $cart->id]);
+    }
+
+    public function test_order_creates_variant_snapshot(): void
+    {
+        $user    = User::factory()->create();
+        $address = Address::factory()->create(['user_id' => $user->id]);
+        $variant = ProductVariant::factory()->create([
+            'price'          => 300000,
+            'stock_quantity' => 5,
+        ]);
+
+        $cart = Cart::create(['user_id' => $user->id]);
+        CartItem::create([
+            'cart_id'             => $cart->id,
+            'variant_id'          => $variant->id,
+            'quantity'            => 1,
+            'unit_price_snapshot' => $variant->price,
+        ]);
+
+        $response = $this->actingAs($user)
+            ->postJson('/api/orders', ['address_id' => $address->id, 'source' => 'cart'])
+            ->assertCreated();
+
+        // Order items should have variant snapshot
+        $this->assertNotEmpty($response->json('data.items.0.variant_snapshot'));
+        $this->assertEquals($variant->sku, $response->json('data.items.0.variant_snapshot.sku'));
+    }
+
+    public function test_order_creates_shipping_address_snapshot(): void
+    {
+        $user    = User::factory()->create();
+        $address = Address::factory()->create([
+            'user_id'        => $user->id,
+            'recipient_name' => 'Nguyen Van A',
+            'city'           => 'Hồ Chí Minh',
+        ]);
+        $variant = ProductVariant::factory()->create(['stock_quantity' => 5, 'price' => 100000]);
+
+        $cart = Cart::create(['user_id' => $user->id]);
+        CartItem::create([
+            'cart_id'             => $cart->id,
+            'variant_id'          => $variant->id,
+            'quantity'            => 1,
+            'unit_price_snapshot' => $variant->price,
+        ]);
+
+        $response = $this->actingAs($user)
+            ->postJson('/api/orders', ['address_id' => $address->id, 'source' => 'cart'])
+            ->assertCreated();
+
+        $this->assertDatabaseHas('order_shipping_addresses', [
+            'recipient_name' => 'Nguyen Van A',
+            'city'           => 'Hồ Chí Minh',
+        ]);
+    }
+
+    public function test_order_reserves_inventory(): void
+    {
+        $user    = User::factory()->create();
+        $address = Address::factory()->create(['user_id' => $user->id]);
+        $variant = ProductVariant::factory()->create([
+            'stock_quantity'    => 10,
+            'reserved_quantity' => 0,
+            'price'             => 200000,
+        ]);
+
+        $cart = Cart::create(['user_id' => $user->id]);
+        CartItem::create([
+            'cart_id'             => $cart->id,
+            'variant_id'          => $variant->id,
+            'quantity'            => 3,
+            'unit_price_snapshot' => $variant->price,
+        ]);
+
+        $this->actingAs($user)
+            ->postJson('/api/orders', ['address_id' => $address->id, 'source' => 'cart'])
+            ->assertCreated();
+
+        // Reserved quantity should be incremented
+        $this->assertDatabaseHas('product_variants', [
+            'id'                => $variant->id,
+            'reserved_quantity' => 3,
+        ]);
+    }
+
+    // ─── Business Rules ──────────────────────────────────────────────────────
+
+    public function test_order_fails_with_empty_cart(): void
+    {
+        $user    = User::factory()->create();
+        $address = Address::factory()->create(['user_id' => $user->id]);
+
+        $this->actingAs($user)
+            ->postJson('/api/orders', ['address_id' => $address->id, 'source' => 'cart'])
+            ->assertStatus(422);
+    }
+
+    public function test_order_fails_with_insufficient_stock(): void
+    {
+        $user    = User::factory()->create();
+        $address = Address::factory()->create(['user_id' => $user->id]);
+        $variant = ProductVariant::factory()->outOfStock()->create(['price' => 100000]);
+
+        $cart = Cart::create(['user_id' => $user->id]);
+        CartItem::create([
+            'cart_id'             => $cart->id,
+            'variant_id'          => $variant->id,
+            'quantity'            => 1,
+            'unit_price_snapshot' => $variant->price,
+        ]);
+
+        $this->actingAs($user)
+            ->postJson('/api/orders', ['address_id' => $address->id, 'source' => 'cart'])
+            ->assertStatus(409)
+            ->assertJsonPath('error.code', 'INSUFFICIENT_STOCK');
+    }
+
+    public function test_order_fails_with_address_of_another_user(): void
+    {
+        $user      = User::factory()->create();
+        $otherUser = User::factory()->create();
+        $address   = Address::factory()->create(['user_id' => $otherUser->id]);
+        $variant   = ProductVariant::factory()->create(['stock_quantity' => 10, 'price' => 100000]);
+
+        $cart = Cart::create(['user_id' => $user->id]);
+        CartItem::create([
+            'cart_id'             => $cart->id,
+            'variant_id'          => $variant->id,
+            'quantity'            => 1,
+            'unit_price_snapshot' => $variant->price,
+        ]);
+
+        $this->actingAs($user)
+            ->postJson('/api/orders', ['address_id' => $address->id, 'source' => 'cart'])
+            ->assertNotFound();
+    }
+
+    // ─── Validation ──────────────────────────────────────────────────────────
+
+    public function test_validation_fails_without_address_id(): void
+    {
+        $user = User::factory()->create();
+
+        $this->actingAs($user)
+            ->postJson('/api/orders', ['source' => 'cart'])
+            ->assertUnprocessable();
+    }
+
+    public function test_validation_fails_without_source(): void
+    {
+        $user    = User::factory()->create();
+        $address = Address::factory()->create(['user_id' => $user->id]);
+
+        $this->actingAs($user)
+            ->postJson('/api/orders', ['address_id' => $address->id])
+            ->assertUnprocessable();
+    }
+
+    public function test_validation_fails_with_invalid_source(): void
+    {
+        $user    = User::factory()->create();
+        $address = Address::factory()->create(['user_id' => $user->id]);
+
+        $this->actingAs($user)
+            ->postJson('/api/orders', ['address_id' => $address->id, 'source' => 'invalid'])
+            ->assertUnprocessable();
+    }
+
+    // ─── Response Shape ──────────────────────────────────────────────────────
+
+    public function test_create_order_does_not_leak_internal_fields(): void
+    {
+        $user    = User::factory()->create();
+        $address = Address::factory()->create(['user_id' => $user->id]);
+        $variant = ProductVariant::factory()->create(['stock_quantity' => 5, 'price' => 100000]);
+
+        $cart = Cart::create(['user_id' => $user->id]);
+        CartItem::create([
+            'cart_id'             => $cart->id,
+            'variant_id'          => $variant->id,
+            'quantity'            => 1,
+            'unit_price_snapshot' => $variant->price,
+        ]);
+
+        $this->actingAs($user)
+            ->postJson('/api/orders', ['address_id' => $address->id, 'source' => 'cart'])
+            ->assertCreated()
+            ->assertJsonMissingPath('data.user_id')
+            ->assertJsonMissingPath('data.voucher_id');
+    }
+}
