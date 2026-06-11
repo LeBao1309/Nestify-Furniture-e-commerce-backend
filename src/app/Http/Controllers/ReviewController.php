@@ -7,6 +7,7 @@ use App\Http\Resources\ReviewResource;
 use App\Models\Product;
 use App\Services\ReviewService;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 
 class ReviewController extends Controller
 {
@@ -15,14 +16,22 @@ class ReviewController extends Controller
     /**
      * GET /api/products/{slug}/reviews — public approved reviews for a product.
      */
-    public function index(string $slug): JsonResponse
+    public function index(Request $request, string $slug): JsonResponse
     {
         try {
             $product = Product::where('slug', $slug)->firstOrFail();
-            $reviews = $this->service->listForProduct($product->id);
+            $limit   = min((int) $request->input('limit', 20), 100);
+            $page    = $this->service->listForProduct($product->id, $limit);
 
             return response()->json([
-                'data' => ReviewResource::collection($reviews),
+                'data' => ReviewResource::collection($page->items()),
+                'meta' => [
+                    'pagination' => [
+                        'next_cursor' => $page->nextCursor()?->encode(),
+                        'has_more'    => $page->hasMorePages(),
+                        'limit'       => $limit,
+                    ],
+                ],
             ]);
         } catch (\Illuminate\Database\Eloquent\ModelNotFoundException) {
             return response()->json([
@@ -46,10 +55,6 @@ class ReviewController extends Controller
             return response()->json([
                 'data' => new ReviewResource($review),
             ], 201);
-        } catch (\InvalidArgumentException $e) {
-            return response()->json([
-                'error' => ['code' => 'DUPLICATE_REVIEW', 'message' => $e->getMessage()],
-            ], 409);
         } catch (\Illuminate\Database\Eloquent\ModelNotFoundException) {
             return response()->json([
                 'error' => ['code' => 'NOT_FOUND', 'message' => 'Sản phẩm không tồn tại.'],

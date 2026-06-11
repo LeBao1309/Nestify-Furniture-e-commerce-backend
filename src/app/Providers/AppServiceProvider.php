@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Providers;
 
+use App\Events\ReviewSubmitted;
+use App\Listeners\NotifyAdminNewReview;
 use App\Models\Order;
 use App\Models\Product;
 use App\Models\ProductVariant;
@@ -18,6 +20,7 @@ use App\Services\Payment\StripeGateway;
 use Cloudinary\Cloudinary;
 use Illuminate\Contracts\Routing\ResponseFactory;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -45,5 +48,10 @@ class AppServiceProvider extends ServiceProvider
                 ],
             ]);
         });
+    }
+
+    public function boot(): void
+    {
+        Event::listen(ReviewSubmitted::class, NotifyAdminNewReview::class);
     }
 }

@@ -2,19 +2,24 @@
 
 namespace App\Services;
 
+use App\Enums\OrderStatus;
 use App\Enums\ReviewStatus;
 use App\Events\ReviewSubmitted;
+use App\Exceptions\DuplicateReviewException;
+use App\Exceptions\NotVerifiedPurchaseException;
+use App\Models\Order;
 use App\Models\Product;
 use App\Models\Review;
-use Illuminate\Database\Eloquent\Collection;
+use App\Notifications\ReviewApprovedNotification;
+use Illuminate\Contracts\Pagination\CursorPaginator;
 use Illuminate\Support\Facades\Log;
 
 class ReviewService
 {
     /**
-     * List approved reviews for a product (public).
+     * List approved reviews for a product (public), cursor-paginated.
      */
-    public function listForProduct(int $productId): Collection
+    public function listForProduct(int $productId, int $limit = 20): CursorPaginator
     {
         Log::info('ReviewService: listing reviews for product', ['product_id' => $productId]);
 
@@ -22,7 +27,7 @@ class ReviewService
             ->approved()
             ->with(['user', 'comments.user'])
             ->orderByDesc('created_at')
-            ->get();
+            ->cursorPaginate($limit);
     }
 
     /**
@@ -30,10 +35,11 @@ class ReviewService
      *
      * Enforces:
      * - One review per user per product (DB unique constraint)
-     * - User must have an order containing this product
+     * - User must have a delivered order containing this product
      *
-     * @throws \InvalidArgumentException
-     * @throws \Illuminate\Database\QueryException  on duplicate review
+     * @throws \Illuminate\Database\Eloquent\ModelNotFoundException
+     * @throws DuplicateReviewException
+     * @throws NotVerifiedPurchaseException
      */
     public function create(int $productId, int $userId, array $data): Review
     {
@@ -55,7 +61,23 @@ class ReviewService
                 'product_id' => $productId,
                 'user_id'    => $userId,
             ]);
-            throw new \InvalidArgumentException('Bạn đã đánh giá sản phẩm này rồi.');
+            throw new DuplicateReviewException();
+        }
+
+        // Verify the order belongs to this user, was delivered, and contains this product
+        $hasVerifiedPurchase = Order::where('id', $data['order_id'])
+            ->where('user_id', $userId)
+            ->where('status', OrderStatus::Delivered)
+            ->whereHas('items', fn ($q) => $q->whereHas('variant', fn ($q2) => $q2->where('product_id', $productId)))
+            ->exists();
+
+        if (! $hasVerifiedPurchase) {
+            Log::warning('ReviewService: review attempt without verified purchase', [
+                'product_id' => $productId,
+                'user_id'    => $userId,
+                'order_id'   => $data['order_id'],
+            ]);
+            throw new NotVerifiedPurchaseException();
         }
 
         $review = Review::create([
@@ -76,16 +98,16 @@ class ReviewService
     }
 
     /**
-     * List all pending reviews (admin moderation queue).
+     * List all pending reviews (admin moderation queue), cursor-paginated.
      */
-    public function listPending(): Collection
+    public function listPending(int $limit = 20): CursorPaginator
     {
         Log::info('ReviewService: fetching pending reviews for moderation');
 
         return Review::where('status', ReviewStatus::Pending)
             ->with(['user', 'product'])
             ->orderBy('created_at')
-            ->get();
+            ->cursorPaginate($limit);
     }
 
     /**
@@ -105,7 +127,10 @@ class ReviewService
         $review->update(['status' => ReviewStatus::Approved]);
         Log::info('ReviewService: review approved', ['id' => $id]);
 
-        return $review->fresh()->load('user');
+        $review = $review->fresh()->load(['user', 'product']);
+        $review->user->notify(new ReviewApprovedNotification($review));
+
+        return $review;
     }
 
     /**
