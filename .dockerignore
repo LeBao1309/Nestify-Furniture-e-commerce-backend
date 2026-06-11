@@ -5,12 +5,19 @@ node_modules/
 .env
 .env.*
 !.env.example
-storage/logs/
-storage/framework/cache/
-storage/framework/sessions/
-storage/framework/views/
-storage/app/
-bootstrap/cache/
+# CRITICAL: build context root is "." (repo root), but Dockerfile.prod does
+# `COPY src/ .`. Patterns with an inner "/" (e.g. "storage/logs/") are
+# anchored to the context root and do NOT match "src/storage/logs/". Use
+# "**/" so these are excluded wherever they appear, including under src/.
+# Without this, src/bootstrap/cache/*.php (which can contain a dev
+# `config:cache` with real secrets baked in) gets COPYed into the image and
+# pushed to ghcr.io.
+**/storage/logs/
+**/storage/framework/cache/
+**/storage/framework/sessions/
+**/storage/framework/views/
+**/storage/app/
+**/bootstrap/cache/
 *.log
 *.md
 docker-compose*.yml

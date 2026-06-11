@@ -66,20 +66,27 @@ COPY --chown=www-data:www-data docker/entrypoint.sh /entrypoint.sh
 # [Decision Log] --no-dev bỏ dev tools; --prefer-dist dùng zip archive, không cần git clone.
 # Composer binary xóa sau install — không cần trong production container.
 # chown vendor/ vì composer install tạo vendor/ dưới root user.
-RUN composer install \
+#
+# bootstrap/cache + storage dirs phải được tạo TRƯỚC composer install:
+# .dockerignore loại trừ src/bootstrap/cache/ và src/storage/* (tránh leak
+# dev cache/secrets vào image), nên các dir này KHÔNG tồn tại sau COPY.
+# composer install chạy post-autoload-dump -> `artisan package:discover`,
+# lệnh này ghi vào bootstrap/cache/packages.php và sẽ lỗi nếu dir chưa có.
+RUN mkdir -p bootstrap/cache \
+        storage/logs \
+        storage/framework/cache \
+        storage/framework/sessions \
+        storage/framework/views \
+        storage/app/public \
+        storage/app/private \
+    && composer install \
         --no-dev \
         --prefer-dist \
         --optimize-autoloader \
         --no-interaction \
         --no-progress \
     && rm /usr/bin/composer \
-    && chown -R www-data:www-data vendor \
-    && mkdir -p bootstrap/cache \
-        storage/logs \
-        storage/framework/cache \
-        storage/framework/sessions \
-        storage/framework/views \
-        storage/app/public \
+    && chown -R www-data:www-data vendor bootstrap/cache storage \
     && chmod -R 775 storage bootstrap/cache \
     && chmod +x /entrypoint.sh
 

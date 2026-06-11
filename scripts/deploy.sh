@@ -12,8 +12,15 @@
 set -euo pipefail
 
 IMAGE_TAG=${1:?Error: IMAGE_TAG required. Usage: deploy.sh <IMAGE_TAG>}
-IMAGE="ghcr.io/lequanggiabao/nestify-app"
 WORKDIR=/opt/nestify
+
+# CRITICAL: derive IMAGE from GHCR_OWNER in .env instead of hardcoding an
+# owner here. This was previously hardcoded to "lequanggiabao", which does
+# not match GHCR_OWNER (default "lebao1309") used by docker-compose.prod.yml
+# to pull the image — so this never matched any image actually pulled, and
+# step [6/6] (cleanup of old images) was always a silent no-op.
+GHCR_OWNER=$(grep -E '^GHCR_OWNER=' "$WORKDIR/.env" | tail -n1 | cut -d= -f2-)
+IMAGE="ghcr.io/${GHCR_OWNER:?GHCR_OWNER must be set in $WORKDIR/.env}/nestify-app"
 COMPOSE_CMD="docker compose -f $WORKDIR/docker-compose.yml -f $WORKDIR/docker-compose.prod.yml"
 
 echo "→ Starting deploy: $IMAGE_TAG"
