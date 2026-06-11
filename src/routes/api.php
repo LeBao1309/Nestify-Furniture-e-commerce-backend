@@ -16,6 +16,7 @@ use App\Http\Controllers\ReviewCommentController;
 use App\Http\Controllers\RoomSceneController;
 use App\Http\Controllers\ChatbotController;
 use App\Http\Controllers\PaymentWebhookController;
+use App\Http\Controllers\PaymentSessionController;
 use App\Http\Controllers\Admin\CategoryController as AdminCategoryController;
 use App\Http\Controllers\Admin\ProductController as AdminProductController;
 use App\Http\Controllers\Admin\ProductVariantController as AdminProductVariantController;
@@ -65,7 +66,7 @@ Route::middleware(['auth:sanctum', 'verified'])->group(function () {
     Route::get('orders',                         [OrderController::class, 'index']);
     Route::post('orders',                        [OrderController::class, 'store']);
     Route::get('orders/{id}',                    [OrderController::class, 'show']);
-    Route::post('orders/{id}/payment-session',   [OrderController::class, 'createPaymentSession']);
+    Route::post('orders/{id}/payment-session',   [PaymentSessionController::class, 'store'])->middleware('throttle:10,1');
     Route::post('orders/{id}/cancel',            [OrderController::class, 'cancel']);
 
     Route::get('wishlist',                       [WishlistController::class, 'show']);
