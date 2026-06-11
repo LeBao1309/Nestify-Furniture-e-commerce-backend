@@ -1,6 +1,8 @@
 #!/bin/sh
 set -e
 
+cd /var/www
+
 echo "[entrypoint] Waiting for database..."
 # Chờ PostgreSQL sẵn sàng trước khi chạy migration
 # Tối đa 30 giây, thử mỗi 2 giây
