@@ -17,10 +17,18 @@ class ReviewModerationController extends Controller
      */
     public function index(Request $request): JsonResponse
     {
-        $reviews = $this->service->listPending();
+        $limit = min((int) $request->input('limit', 20), 100);
+        $page  = $this->service->listPending($limit);
 
         return response()->json([
-            'data' => ReviewResource::collection($reviews),
+            'data' => ReviewResource::collection($page->items()),
+            'meta' => [
+                'pagination' => [
+                    'next_cursor' => $page->nextCursor()?->encode(),
+                    'has_more'    => $page->hasMorePages(),
+                    'limit'       => $limit,
+                ],
+            ],
         ]);
     }
 

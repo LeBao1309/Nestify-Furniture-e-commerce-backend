@@ -6,6 +6,7 @@ use App\Http\Middleware\ForceJsonResponse;
 use App\Exceptions\DuplicateReviewException;
 use App\Exceptions\GatewayUnavailableException;
 use App\Exceptions\InsufficientStockException;
+use App\Exceptions\NotVerifiedPurchaseException;
 use App\Exceptions\OrderAlreadyPaidException;
 use App\Exceptions\PaymentSignatureInvalidException;
 use App\Exceptions\VoucherExhaustedException;
@@ -51,6 +52,9 @@ return Application::configure(basePath: dirname(__DIR__))
         });
         $exceptions->render(function (DuplicateReviewException $e): JsonResponse {
             return response()->json(['error' => ['code' => 'DUPLICATE_REVIEW', 'message' => $e->getMessage()]], 409);
+        });
+        $exceptions->render(function (NotVerifiedPurchaseException $e): JsonResponse {
+            return response()->json(['error' => ['code' => 'FORBIDDEN', 'message' => $e->getMessage()]], 403);
         });
         $exceptions->render(function (AuthenticationException $e): JsonResponse {
             return response()->json(['error' => ['code' => 'UNAUTHENTICATED', 'message' => 'Vui lòng đăng nhập.']], 401);

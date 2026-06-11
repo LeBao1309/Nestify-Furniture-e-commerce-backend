@@ -8,7 +8,7 @@ services:
 
   # ----- PHP-FPM (production image từ ghcr.io) -----
   app:
-    image: ghcr.io/${GHCR_OWNER:-lequanggiabao}/nestify-app:${IMAGE_TAG:-latest}
+    image: ghcr.io/${GHCR_OWNER:-lebao1309}/nestify-app:${IMAGE_TAG:-latest}
     restart: unless-stopped
     # Không dùng build: . — KHÔNG build trên production server
     volumes:
@@ -70,7 +70,7 @@ services:
 
   # ----- Queue Worker -----
   queue:
-    image: ghcr.io/${GHCR_OWNER:-lequanggiabao}/nestify-app:${IMAGE_TAG:-latest}
+    image: ghcr.io/${GHCR_OWNER:-lebao1309}/nestify-app:${IMAGE_TAG:-latest}
     restart: unless-stopped
     command: ["php", "artisan", "queue:work", "--sleep=3", "--tries=3", "--max-time=3600"]
     depends_on:
@@ -88,7 +88,7 @@ services:
 
   # ----- Scheduler -----
   scheduler:
-    image: ghcr.io/${GHCR_OWNER:-lequanggiabao}/nestify-app:${IMAGE_TAG:-latest}
+    image: ghcr.io/${GHCR_OWNER:-lebao1309}/nestify-app:${IMAGE_TAG:-latest}
     restart: unless-stopped
     command: ["sh", "-c", "while true; do php artisan schedule:run --no-interaction; sleep 60; done"]
     depends_on:
