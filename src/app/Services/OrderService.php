@@ -12,8 +12,10 @@ use App\DTOs\OrderCreateDTO;
 use App\Enums\OrderStatus;
 use App\Events\OrderPlaced;
 use App\Exceptions\InsufficientStockException;
+use App\Exceptions\InvalidOrderTransitionException;
 use App\Exceptions\VoucherExhaustedException;
 use App\Exceptions\VoucherNotApplicableException;
+use App\Models\AuditLog;
 use App\Models\Order;
 use App\Models\User;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
@@ -147,5 +149,44 @@ class OrderService
         abort_unless($user->id === $order->user_id, 403, 'Không có quyền xem đơn hàng này.');
 
         return $order;
+    }
+
+    /**
+     * Transition an order to a new status (admin action).
+     *
+     * @throws InvalidOrderTransitionException
+     */
+    public function transition(Order $order, string $newStatus): Order
+    {
+        $allowedTransitions = [
+            OrderStatus::PendingPayment->value => [OrderStatus::Cancelled->value],
+            OrderStatus::Paid->value           => [OrderStatus::Processing->value, OrderStatus::Cancelled->value],
+            OrderStatus::Processing->value     => [OrderStatus::Shipped->value],
+            OrderStatus::Shipped->value        => [OrderStatus::Delivered->value],
+        ];
+
+        $currentStatus = $order->status->value;
+
+        if (! in_array($newStatus, $allowedTransitions[$currentStatus] ?? [], true)) {
+            throw new InvalidOrderTransitionException($currentStatus, $newStatus);
+        }
+
+        Log::info('[Order] transition', ['order_id' => $order->id, 'from' => $currentStatus, 'to' => $newStatus]);
+
+        return DB::transaction(function () use ($order, $currentStatus, $newStatus) {
+            $order->update(['status' => $newStatus]);
+
+            AuditLog::create([
+                'user_id'     => auth()->id(),
+                'action'      => 'order.status_transition',
+                'entity_type' => 'order',
+                'entity_id'   => $order->id,
+                'old_values'  => ['status' => $currentStatus],
+                'new_values'  => ['status' => $newStatus],
+                'ip_address'  => request()->ip(),
+            ]);
+
+            return $order->fresh(['items', 'shippingAddress']);
+        });
     }
 }

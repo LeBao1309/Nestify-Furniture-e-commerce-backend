@@ -6,8 +6,13 @@ namespace App\Services;
 
 use App\DTOs\PaymentSessionDTO;
 use App\Enums\OrderStatus;
+use App\Enums\PaymentStatus;
+use App\Exceptions\GatewayUnavailableException;
 use App\Exceptions\OrderAlreadyPaidException;
+use App\Exceptions\PaymentNotFoundException;
 use App\Exceptions\PaymentSignatureInvalidException;
+use App\Exceptions\RefundExceedsPaymentException;
+use App\Models\AuditLog;
 use App\Models\Order;
 use App\Models\Payment;
 use App\Services\Payment\PaymentGatewayRegistry;
@@ -85,5 +90,69 @@ class PaymentService
             'status'         => $data['status'],
             'transaction_id' => $data['transaction_id'],
         ]);
+    }
+
+    /**
+     * Refund a payment for the given order (admin action).
+     *
+     * @throws PaymentNotFoundException
+     * @throws RefundExceedsPaymentException
+     * @throws GatewayUnavailableException
+     */
+    public function refund(Order $order, float $amount, ?string $reason): Payment
+    {
+        $payment = Payment::where('order_id', $order->id)
+            ->whereIn('status', [PaymentStatus::Success, PaymentStatus::PartiallyRefunded])
+            ->latest()
+            ->first();
+
+        if (! $payment) {
+            throw new PaymentNotFoundException();
+        }
+
+        $remaining = (float) $payment->amount - (float) $payment->refunded_amount;
+
+        if ($amount > $remaining) {
+            throw new RefundExceedsPaymentException($amount, $remaining);
+        }
+
+        $gateway = $this->registry->get($payment->gateway);
+
+        if (! $gateway->refund($payment, $reason ?? '')) {
+            throw new GatewayUnavailableException($payment->gateway);
+        }
+
+        Log::info('[Payment] refund', [
+            'order_id'   => $order->id,
+            'payment_id' => $payment->id,
+            'amount'     => $amount,
+        ]);
+
+        return DB::transaction(function () use ($payment, $amount, $remaining, $reason) {
+            $oldRefundedAmount = (float) $payment->refunded_amount;
+            $oldStatus         = $payment->status;
+
+            $newRefundedAmount = $oldRefundedAmount + $amount;
+            $newStatus         = abs($newRefundedAmount - ((float) $payment->amount)) < 0.005
+                ? PaymentStatus::Refunded
+                : PaymentStatus::PartiallyRefunded;
+
+            $payment->update([
+                'refunded_amount' => $newRefundedAmount,
+                'status'          => $newStatus,
+            ]);
+
+            AuditLog::create([
+                'user_id'     => auth()->id(),
+                'action'      => 'payment.refund',
+                'entity_type' => 'payment',
+                'entity_id'   => $payment->id,
+                'old_values'  => ['refunded_amount' => $oldRefundedAmount, 'status' => $oldStatus->value],
+                'new_values'  => ['refunded_amount' => $newRefundedAmount, 'status' => $newStatus->value, 'reason' => $reason],
+                'ip_address'  => request()->ip(),
+            ]);
+
+            return $payment->fresh();
+        });
     }
 }

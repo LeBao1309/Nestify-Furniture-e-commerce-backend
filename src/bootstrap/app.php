@@ -3,12 +3,18 @@
 use App\Http\Middleware\CheckPermission;
 use App\Http\Middleware\EnsureEmailVerified;
 use App\Http\Middleware\ForceJsonResponse;
+use App\Exceptions\AiServiceUnavailableException;
+use App\Exceptions\AiTokenBudgetExceededException;
 use App\Exceptions\DuplicateReviewException;
+use App\Exceptions\ForbiddenException;
 use App\Exceptions\GatewayUnavailableException;
 use App\Exceptions\InsufficientStockException;
+use App\Exceptions\InvalidOrderTransitionException;
 use App\Exceptions\NotVerifiedPurchaseException;
 use App\Exceptions\OrderAlreadyPaidException;
+use App\Exceptions\PaymentNotFoundException;
 use App\Exceptions\PaymentSignatureInvalidException;
+use App\Exceptions\RefundExceedsPaymentException;
 use App\Exceptions\VoucherExhaustedException;
 use App\Exceptions\VoucherNotApplicableException;
 use Illuminate\Foundation\Application;
@@ -55,6 +61,24 @@ return Application::configure(basePath: dirname(__DIR__))
         });
         $exceptions->render(function (NotVerifiedPurchaseException $e): JsonResponse {
             return response()->json(['error' => ['code' => 'FORBIDDEN', 'message' => $e->getMessage()]], 403);
+        });
+        $exceptions->render(function (ForbiddenException $e): JsonResponse {
+            return response()->json(['error' => ['code' => 'FORBIDDEN', 'message' => $e->getMessage()]], 403);
+        });
+        $exceptions->render(function (InvalidOrderTransitionException $e): JsonResponse {
+            return response()->json(['error' => ['code' => 'VALIDATION_FAILED', 'message' => $e->getMessage()]], 422);
+        });
+        $exceptions->render(function (PaymentNotFoundException $e): JsonResponse {
+            return response()->json(['error' => ['code' => 'NOT_FOUND', 'message' => $e->getMessage()]], 404);
+        });
+        $exceptions->render(function (RefundExceedsPaymentException $e): JsonResponse {
+            return response()->json(['error' => ['code' => 'REFUND_EXCEEDS_PAYMENT', 'message' => $e->getMessage()]], 409);
+        });
+        $exceptions->render(function (AiTokenBudgetExceededException $e): JsonResponse {
+            return response()->json(['error' => ['code' => 'AI_TOKEN_BUDGET_EXCEEDED', 'message' => $e->getMessage()]], 429);
+        });
+        $exceptions->render(function (AiServiceUnavailableException $e): JsonResponse {
+            return response()->json(['error' => ['code' => 'AI_SERVICE_UNAVAILABLE', 'message' => $e->getMessage()]], 503);
         });
         $exceptions->render(function (AuthenticationException $e): JsonResponse {
             return response()->json(['error' => ['code' => 'UNAUTHENTICATED', 'message' => 'Vui lòng đăng nhập.']], 401);

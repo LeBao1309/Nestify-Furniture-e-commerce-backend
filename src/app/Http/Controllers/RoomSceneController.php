@@ -1,44 +1,132 @@
 <?php
 
+declare(strict_types=1);
+
 namespace App\Http\Controllers;
 
+use App\DTOs\CreateRoomSceneDTO;
+use App\DTOs\UpdateRoomSceneDTO;
+use App\Http\Requests\RoomScene\ConvertToOrderRequest;
+use App\Http\Requests\RoomScene\StoreRoomSceneRequest;
+use App\Http\Requests\RoomScene\UpdateRoomSceneRequest;
+use App\Http\Resources\OrderResource;
+use App\Http\Resources\RoomSceneResource;
+use App\Services\RoomSceneService;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 class RoomSceneController extends Controller
 {
+    public function __construct(private readonly RoomSceneService $service) {}
+
     public function index(Request $request): JsonResponse
     {
-        return response()->json(['data' => []]);
+        $scenes = $this->service->listForUser($request->user());
+
+        return response()->json([
+            'data' => RoomSceneResource::collection($scenes->items()),
+            'meta' => [
+                'pagination' => [
+                    'total'     => $scenes->total(),
+                    'page'      => $scenes->currentPage(),
+                    'last_page' => $scenes->lastPage(),
+                    'per_page'  => $scenes->perPage(),
+                ],
+            ],
+        ]);
     }
 
-    public function store(Request $request): JsonResponse
+    public function store(StoreRoomSceneRequest $request): JsonResponse
     {
-        return response()->json(['data' => []]);
+        $scene = $this->service->create(CreateRoomSceneDTO::fromRequest($request), $request->user());
+
+        return response()->json(['data' => new RoomSceneResource($scene)], 201);
     }
 
-    public function show(int $id): JsonResponse
+    public function show(int $id, Request $request): JsonResponse
     {
-        return response()->json(['data' => []]);
+        try {
+            $scene = $this->service->findForUser($id, $request->user());
+
+            return response()->json(['data' => new RoomSceneResource($scene)]);
+        } catch (ModelNotFoundException) {
+            return response()->json([
+                'error' => ['code' => 'NOT_FOUND', 'message' => 'Phòng thiết kế không tồn tại.'],
+            ], 404);
+        }
     }
 
-    public function update(Request $request, int $id): JsonResponse
+    public function update(UpdateRoomSceneRequest $request, int $id): JsonResponse
     {
-        return response()->json(['data' => []]);
+        $scene = $request->user()->roomScenes()->find($id);
+
+        if (! $scene) {
+            return response()->json([
+                'error' => ['code' => 'NOT_FOUND', 'message' => 'Phòng thiết kế không tồn tại.'],
+            ], 404);
+        }
+
+        $scene = $this->service->update($scene, UpdateRoomSceneDTO::fromRequest($request));
+
+        return response()->json(['data' => new RoomSceneResource($scene)]);
     }
 
-    public function destroy(int $id): JsonResponse
+    public function destroy(Request $request, int $id): JsonResponse
     {
-        return response()->json(['data' => []]);
+        $scene = $request->user()->roomScenes()->find($id);
+
+        if (! $scene) {
+            return response()->json([
+                'error' => ['code' => 'NOT_FOUND', 'message' => 'Phòng thiết kế không tồn tại.'],
+            ], 404);
+        }
+
+        $this->service->delete($scene);
+
+        return response()->json(null, 204);
     }
 
-    public function share(string $token): JsonResponse
+    public function showByToken(string $token): JsonResponse
     {
-        return response()->json(['data' => []]);
+        try {
+            $scene = $this->service->findByToken($token);
+
+            return response()->json(['data' => new RoomSceneResource($scene)]);
+        } catch (ModelNotFoundException) {
+            return response()->json([
+                'error' => ['code' => 'NOT_FOUND', 'message' => 'Phòng thiết kế không tồn tại.'],
+            ], 404);
+        }
     }
 
-    public function convertToOrder(Request $request, int $id): JsonResponse
+    public function share(Request $request, int $id): JsonResponse
     {
-        return response()->json(['data' => []]);
+        $scene = $request->user()->roomScenes()->find($id);
+
+        if (! $scene) {
+            return response()->json([
+                'error' => ['code' => 'NOT_FOUND', 'message' => 'Phòng thiết kế không tồn tại.'],
+            ], 404);
+        }
+
+        $scene = $this->service->share($scene);
+
+        return response()->json(['data' => new RoomSceneResource($scene->load('items.variant'))]);
+    }
+
+    public function convertToOrder(ConvertToOrderRequest $request, int $id): JsonResponse
+    {
+        $scene = $request->user()->roomScenes()->with('items')->find($id);
+
+        if (! $scene) {
+            return response()->json([
+                'error' => ['code' => 'NOT_FOUND', 'message' => 'Phòng thiết kế không tồn tại.'],
+            ], 404);
+        }
+
+        $order = $this->service->convertToOrder($scene, $request->user(), (int) $request->validated('address_id'));
+
+        return response()->json(['data' => new OrderResource($order)], 201);
     }
 }

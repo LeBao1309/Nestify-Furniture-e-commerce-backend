@@ -1,0 +1,174 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Feature\Ai;
+
+use App\Actions\RetrieveContext;
+use App\Models\Product;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Http;
+use Tests\TestCase;
+
+class ChatTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private function fakeEmbedding(): void
+    {
+        Http::fake([
+            '*embedContent*' => Http::response([
+                'embedding' => ['values' => array_fill(0, 8, 0.01)],
+            ], 200),
+        ]);
+    }
+
+    // ─── Authentication ──────────────────────────────────────────────────────
+
+    public function test_guest_cannot_chat(): void
+    {
+        $this->postJson('/api/ai/chat', ['message' => 'Sản phẩm nào bán chạy nhất?'])
+            ->assertUnauthorized();
+    }
+
+    // ─── Authorization ───────────────────────────────────────────────────────
+
+    public function test_unverified_user_cannot_chat(): void
+    {
+        $user = User::factory()->unverified()->create();
+
+        $this->actingAs($user)
+            ->postJson('/api/ai/chat', ['message' => 'Sản phẩm nào bán chạy nhất?'])
+            ->assertForbidden();
+    }
+
+    // ─── Validation ──────────────────────────────────────────────────────────
+
+    public function test_chat_fails_without_message(): void
+    {
+        $user = User::factory()->create();
+
+        $this->actingAs($user)
+            ->postJson('/api/ai/chat', [])
+            ->assertUnprocessable()
+            ->assertJsonPath('error.code', 'VALIDATION_FAILED')
+            ->assertJsonStructure(['error' => ['details' => ['fields' => ['message']]]]);
+    }
+
+    public function test_chat_fails_when_message_too_long(): void
+    {
+        $user = User::factory()->create();
+
+        $this->actingAs($user)
+            ->postJson('/api/ai/chat', ['message' => str_repeat('a', 1001)])
+            ->assertUnprocessable()
+            ->assertJsonPath('error.code', 'VALIDATION_FAILED');
+    }
+
+    // ─── Happy path ──────────────────────────────────────────────────────────
+
+    public function test_user_receives_fallback_reply_when_no_context_found(): void
+    {
+        $user = User::factory()->create();
+        $this->fakeEmbedding();
+
+        $this->actingAs($user)
+            ->postJson('/api/ai/chat', ['message' => 'Sản phẩm nào bán chạy nhất?'])
+            ->assertOk()
+            ->assertJsonPath('data.reply', 'Tôi không có thông tin này.')
+            ->assertJsonPath('data.sources', []);
+    }
+
+    public function test_chat_returns_reply_and_sources_when_context_found(): void
+    {
+        $user    = User::factory()->create();
+        $product = Product::factory()->create(['name' => 'IKEA Kallax']);
+
+        Http::fake([
+            '*embedContent*'    => Http::response(['embedding' => ['values' => array_fill(0, 8, 0.01)]], 200),
+            '*generateContent*' => Http::response([
+                'candidates' => [
+                    ['content' => ['parts' => [['text' => 'IKEA Kallax có giá 2.500.000đ.']]]],
+                ],
+            ], 200),
+        ]);
+
+        $this->mock(RetrieveContext::class, function ($mock) use ($product) {
+            $mock->shouldReceive('execute')->andReturn(collect([
+                (object) [
+                    'entity_type' => 'product',
+                    'entity_id'   => $product->id,
+                    'content'     => "{$product->name}. {$product->description}",
+                    'similarity'  => 0.9,
+                ],
+            ]));
+        });
+
+        $this->actingAs($user)
+            ->postJson('/api/ai/chat', ['message' => 'IKEA Kallax giá bao nhiêu?'])
+            ->assertOk()
+            ->assertJsonPath('data.reply', 'IKEA Kallax có giá 2.500.000đ.')
+            ->assertJsonPath('data.sources.0.entity_type', 'product')
+            ->assertJsonPath('data.sources.0.entity_id', $product->id)
+            ->assertJsonPath('data.sources.0.product_name', 'IKEA Kallax');
+    }
+
+    // ─── Failure cases ───────────────────────────────────────────────────────
+
+    public function test_chat_fails_when_gemini_embedding_service_unavailable(): void
+    {
+        $user = User::factory()->create();
+
+        Http::fake([
+            '*embedContent*' => Http::response(['error' => ['message' => 'invalid api key']], 500),
+        ]);
+
+        $this->actingAs($user)
+            ->postJson('/api/ai/chat', ['message' => 'Sản phẩm nào bán chạy nhất?'])
+            ->assertStatus(503)
+            ->assertJsonPath('error.code', 'AI_SERVICE_UNAVAILABLE');
+    }
+
+    public function test_chat_fails_when_per_minute_budget_exceeded(): void
+    {
+        $user = User::factory()->create();
+        $this->fakeEmbedding();
+
+        $minuteKey = "ai_chat:{$user->id}:m:".now()->format('YmdHi');
+        Cache::put($minuteKey, 10, now()->addMinute());
+
+        $this->actingAs($user)
+            ->postJson('/api/ai/chat', ['message' => 'Sản phẩm nào bán chạy nhất?'])
+            ->assertStatus(429)
+            ->assertJsonPath('error.code', 'AI_TOKEN_BUDGET_EXCEEDED');
+    }
+
+    public function test_chat_fails_when_daily_budget_exceeded(): void
+    {
+        $user = User::factory()->create();
+        $this->fakeEmbedding();
+
+        $dailyKey = "ai_chat:{$user->id}:d:".now()->format('Ymd');
+        Cache::put($dailyKey, 50, now()->endOfDay());
+
+        $this->actingAs($user)
+            ->postJson('/api/ai/chat', ['message' => 'Sản phẩm nào bán chạy nhất?'])
+            ->assertStatus(429)
+            ->assertJsonPath('error.code', 'AI_TOKEN_BUDGET_EXCEEDED');
+    }
+
+    // ─── Response shape ──────────────────────────────────────────────────────
+
+    public function test_chat_returns_correct_response_structure(): void
+    {
+        $user = User::factory()->create();
+        $this->fakeEmbedding();
+
+        $this->actingAs($user)
+            ->postJson('/api/ai/chat', ['message' => 'Sản phẩm nào bán chạy nhất?'])
+            ->assertOk()
+            ->assertJsonStructure(['data' => ['reply', 'sources']]);
+    }
+}

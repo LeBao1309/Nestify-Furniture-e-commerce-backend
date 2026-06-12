@@ -1,0 +1,55 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\DTOs;
+
+use App\Http\Requests\RoomScene\StoreRoomSceneRequest;
+
+final readonly class CreateRoomSceneDTO
+{
+    public function __construct(
+        public string $name,
+        public ?string $description,
+        public float $width,
+        public float $depth,
+        public float $height,
+        public array $items = [],
+    ) {}
+
+    public static function fromRequest(StoreRoomSceneRequest $request): self
+    {
+        return new self(
+            name:        $request->validated('name'),
+            description: $request->validated('description'),
+            width:       (float) $request->validated('width'),
+            depth:       (float) $request->validated('depth'),
+            height:      (float) $request->validated('height'),
+            items:       array_map(self::flattenItem(...), $request->validated('items') ?? []),
+        );
+    }
+
+    /**
+     * Flatten the nested { variant_id, position, rotation, scale } shape
+     * into the discrete pos_x..scale_z columns of room_scene_items.
+     */
+    public static function flattenItem(array $item): array
+    {
+        $position = $item['position'] ?? [];
+        $rotation = $item['rotation'] ?? [];
+        $scale    = $item['scale'] ?? [];
+
+        return [
+            'variant_id' => (int) $item['variant_id'],
+            'pos_x'      => $position['x'] ?? 0,
+            'pos_y'      => $position['y'] ?? 0,
+            'pos_z'      => $position['z'] ?? 0,
+            'rot_x'      => $rotation['x'] ?? 0,
+            'rot_y'      => $rotation['y'] ?? 0,
+            'rot_z'      => $rotation['z'] ?? 0,
+            'scale_x'    => $scale['x'] ?? 1,
+            'scale_y'    => $scale['y'] ?? 1,
+            'scale_z'    => $scale['z'] ?? 1,
+        ];
+    }
+}

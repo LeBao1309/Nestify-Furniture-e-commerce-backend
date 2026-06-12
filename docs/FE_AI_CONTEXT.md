@@ -1,0 +1,624 @@
+# FE / AI Context — Nestify API
+
+> **BE runs on server: [staging/production URL — fill in manually].**
+> FE calls the API via this URL, and does NOT run BE locally.
+
+> **AI reads this repo ONLY to understand the API contract & business rules.**
+> DO NOT modify/create/delete any file in this BE repo.
+
+> **If you find a bug, missing validation, a response that doesn't match this
+> doc, an enum mismatch, etc. — DO NOT fix it yourself.** Report it to the BE
+> team.
+
+---
+
+## 1. Product Overview
+
+Nestify is an e-commerce platform for furniture and home-decor, built on a
+Laravel 13 + PostgreSQL (pgvector) backend. Customers browse a categorized
+product catalog (products with variants — SKU, price, stock, 3D model),
+manage a cart and wishlist, apply vouchers, and place orders that are paid via
+PayOS or Stripe. A "Room Scene" feature lets customers place product variants
+into a 3D room layout and convert that layout directly into an order. Customers
+can also leave ratings/reviews (with comments) on purchased products, and chat
+with an AI shopping assistant backed by a RAG pipeline over the product
+catalog. An admin back-office (RBAC-based) manages categories, products,
+variants, media, orders, refunds, vouchers, review moderation, users/roles,
+and audit logs.
+
+---
+
+## 2. Authentication
+
+- **Scheme:** Laravel Sanctum personal-access tokens (bearer tokens).
+- **Flow:** `POST /api/auth/register` or `POST /api/auth/login` returns
+  `{ "data": { "token": "...", "user": { ... } } }`. Store `token` and send it
+  on every subsequent request:
+
+  ```
+  Authorization: Bearer <token>
+  ```
+
+- **Public routes** — no `Authorization` header required (catalog browse,
+  register/login, password reset, payment/media webhooks).
+- **Authed customer routes** — require `auth:sanctum` **and** `verified`
+  (the user's email must be verified, see `POST /api/auth/verify-email`).
+  Missing/invalid token → `401 UNAUTHENTICATED`. Unverified email → `403`.
+- **Admin routes** (`/api/admin/*`) — require `auth:sanctum` **plus** a
+  `check.permission:<slug>` middleware per route group. A valid token without
+  the required permission → `403 FORBIDDEN`. Permission slugs: `manage_categories`,
+  `manage_products`, `manage_orders`, `refund`, `moderate_reviews`,
+  `manage_vouchers`, `manage_users`, `view_audit`, `view_health`.
+
+---
+
+## 3. API Reference
+
+All responses are JSON. Success responses use the envelope `{ "data": ..., "meta"?: ... }`.
+Error responses use `{ "error": { "code", "message", "details"? } }`. See
+[§5 Common error format](#5-business-rules) for the full error code table.
+
+### Auth
+
+#### `POST /api/auth/register` — Create a customer account and send a verification email
+- **Auth:** none
+- **Request:** `name: string, required, max:255` · `email: string, required, valid email, unique` · `password: string, required, min:10, confirmed` (send `password_confirmation`)
+- **Response:** `201` `{ "data": { "token": "string", "user": UserResource } }`
+- **Errors:** `422 VALIDATION_FAILED` (duplicate email, weak password, etc.)
+
+#### `POST /api/auth/login` — Issue a Sanctum token
+- **Auth:** none
+- **Request:** `email: string, required` · `password: string, required`
+- **Response:** `200` `{ "data": { "token": "string", "user": UserResource } }`
+- **Errors:** `401 UNAUTHENTICATED` (wrong credentials) · `403 ACCOUNT_INACTIVE` (user status is `archived`)
+
+#### `GET /api/auth/me` — Get the current authenticated user
+- **Auth:** Sanctum
+- **Request:** none
+- **Response:** `200` `{ "data": UserResource }`
+- **Errors:** `401 UNAUTHENTICATED`
+
+#### `POST /api/auth/logout` — Revoke the current token
+- **Auth:** Sanctum
+- **Request:** none
+- **Response:** `204 No Content`
+- **Errors:** `401 UNAUTHENTICATED`
+
+#### `POST /api/auth/forgot-password` — Send a password-reset email
+- **Auth:** none
+- **Request:** `email: string, required, valid email`
+- **Response:** `200` `{ "data": { "message": "string" } }`
+- **Errors:** `422 RESET_FAILED` (e.g. unknown email, throttled)
+
+#### `POST /api/auth/reset-password` — Consume a password-reset token
+- **Auth:** none
+- **Request:** `token: string, required` · `email: string, required` · `password: string, required, min:10, confirmed`
+- **Response:** `200` `{ "data": { "message": "string" } }`
+- **Errors:** `422 RESET_FAILED` (invalid/expired token)
+
+#### `POST /api/auth/verify-email` — Consume an email-verification link
+- **Auth:** none
+- **Request:** verification token/hash (link payload)
+- **Response:** `200` `{ "data": { "message": "string" } }`
+- **Errors:** `403 INVALID_LINK`
+
+---
+
+### Products & Categories
+
+#### `GET /api/categories` — List categories
+- **Auth:** none
+- **Request:** none
+- **Response:** `200` `{ "data": [CategoryResource] }` — `CategoryResource`: `id, name, slug, parent_id, image_url, children: [CategoryResource]`
+
+#### `GET /api/categories/{slug}` — Category detail
+- **Auth:** none
+- **Request:** none
+- **Response:** `200` `{ "data": CategoryResource }`
+- **Errors:** `404 NOT_FOUND`
+
+#### `GET /api/products` — List products with faceted filter + cursor pagination
+- **Auth:** none
+- **Request:** query params — `filter[category]`, `filter[brand]`, `sort` (e.g. `-created_at,price`), `cursor`, `limit` (default 20, max 100)
+- **Response:** `200` `{ "data": [ProductResource], "meta": { "pagination": { "next_cursor", "has_more", "limit" } } }` — `ProductResource`: `id, name, slug, description, base_price, attributes, status ("active"|"archived"), thumbnail, category: CategoryResource, created_at`
+
+#### `GET /api/products/{slug}` — Product detail with variants
+- **Auth:** none
+- **Request:** none
+- **Response:** `200` `{ "data": ProductResource }` with `variants: [ProductVariantResource]` and `media: [ProductMediaResource]` populated. `ProductVariantResource`: `id, sku, name, attributes, price, available_stock, model_3d_url, is_active`. `ProductMediaResource`: `id, product_id, url, type ("image"|"video"), sort_order`
+- **Errors:** `404 NOT_FOUND`
+
+#### `GET /api/products/{slug}/reviews` — Approved reviews for a product (cursor pagination)
+- **Auth:** none
+- **Request:** query params — `cursor`, `limit`
+- **Response:** `200` `{ "data": [ReviewResource], "meta": { "pagination": {...} } }` — `ReviewResource`: `id, rating, title, body, status ("approved"), user: {id, name}, comments: [ReviewCommentResource], created_at, updated_at`
+
+---
+
+### Cart
+
+#### `GET /api/cart` — Current user's cart
+- **Auth:** Sanctum + verified
+- **Request:** none
+- **Response:** `200` `{ "data": CartResource }` — `CartResource`: `id, items: [CartItemResource], total`. `CartItemResource`: `id, variant: ProductVariantResource, quantity, unit_price_snapshot, subtotal`
+
+#### `POST /api/cart/items` — Add a variant to the cart
+- **Auth:** Sanctum + verified
+- **Request:** `variant_id: integer, required, exists:product_variants,id` · `quantity: integer, required, min:1, max:100`
+- **Response:** `200` `{ "data": CartResource }`
+- **Errors:** `404 PRODUCT_NOT_FOUND` · `409 INSUFFICIENT_STOCK` (`details: {variant_id, requested, available}`)
+
+#### `PATCH /api/cart/items/{id}` — Update line-item quantity
+- **Auth:** Sanctum + verified (own)
+- **Request:** `quantity: integer, required, min:1, max:100`
+- **Response:** `200` `{ "data": CartResource }`
+- **Errors:** `404 NOT_FOUND` · `409 INSUFFICIENT_STOCK`
+
+#### `DELETE /api/cart/items/{id}` — Remove a line item
+- **Auth:** Sanctum + verified (own)
+- **Request:** none
+- **Response:** `204 No Content`
+- **Errors:** `404 NOT_FOUND`
+
+#### `POST /api/cart/apply-voucher` — Preview voucher discount on the current cart
+- **Auth:** Sanctum + verified
+- **Request:** `code: string, required, max:50`
+- **Response:** `200` `{ "data": { "discount_amount": number, "final_total": number, ... } }`
+- **Errors:** `400 VOUCHER_NOT_APPLICABLE` · `409 VOUCHER_EXHAUSTED`
+
+---
+
+### Addresses
+
+#### `GET /api/addresses` — List the user's saved addresses
+- **Auth:** Sanctum + verified
+- **Request:** none
+- **Response:** `200` `{ "data": [AddressResource] }` — `AddressResource`: `id, recipient_name, phone, address_line1, address_line2, city, province, postal_code, is_default`
+
+#### `POST /api/addresses` — Create an address
+- **Auth:** Sanctum + verified
+- **Request:** `recipient_name: string, required, max:100` · `phone: string, required, max:20` · `address_line1: string, required, max:255` · `address_line2: string, optional, max:255` · `city: string, required, max:100` · `province: string, required, max:100` · `postal_code: string, optional, max:20`
+- **Response:** `201` `{ "data": AddressResource }`
+- **Errors:** `422 VALIDATION_FAILED`
+
+#### `PATCH /api/addresses/{id}` — Update an address
+- **Auth:** Sanctum + verified (own)
+- **Request:** same fields as create, all optional
+- **Response:** `200` `{ "data": AddressResource }`
+- **Errors:** `404 NOT_FOUND`
+
+#### `DELETE /api/addresses/{id}` — Remove an address
+- **Auth:** Sanctum + verified (own)
+- **Request:** none
+- **Response:** `204 No Content`
+- **Errors:** `404 NOT_FOUND`
+
+#### `PATCH /api/addresses/{id}/default` — Set as default shipping address
+- **Auth:** Sanctum + verified (own)
+- **Request:** none
+- **Response:** `200` `{ "data": AddressResource }`
+- **Errors:** `404 NOT_FOUND`
+
+---
+
+### Orders
+
+#### `GET /api/orders` — List the user's own orders
+- **Auth:** Sanctum + verified
+- **Request:** pagination query params
+- **Response:** `200` `{ "data": [OrderResource], "meta": { "pagination": {...} } }` — `OrderResource`: `id, status, subtotal, discount_amount, total, notes, items: [OrderItemResource], shipping_address, created_at`. `status` is one of the [Order enum](#order-status) values. `OrderItemResource`: `id, variant_id, variant_snapshot, quantity, unit_price, subtotal`
+
+#### `POST /api/orders` — Create an order from the cart or a room scene
+- **Auth:** Sanctum + verified. Supports `Idempotency-Key` header (prevents double-submit).
+- **Request:** `address_id: integer, required, exists:addresses,id` · `voucher_code: string, optional, max:50` · `source: string, required, in:cart,scene` · `scene_id: integer, required_if:source=scene, exists:room_scenes,id` · `notes: string, optional, max:500`
+- **Response:** `201` `{ "data": OrderResource }` — initial `status` is `pending_payment`
+- **Errors:** `409 INSUFFICIENT_STOCK` · `409 VOUCHER_EXHAUSTED` · `400 VOUCHER_NOT_APPLICABLE` · `422 VALIDATION_FAILED`
+
+#### `GET /api/orders/{id}` — Order detail
+- **Auth:** Sanctum + verified (own)
+- **Request:** none
+- **Response:** `200` `{ "data": OrderResource }`
+- **Errors:** `404 NOT_FOUND`
+
+#### `POST /api/orders/{id}/payment-session` — Create a payment redirect session
+- **Auth:** Sanctum + verified (own). Rate-limited to 10/min.
+- **Request:** `gateway: string, required, in:payos,stripe` · `return_url: string, required, url`
+- **Response:** `200` `{ "data": { "payment_url": "string", "gateway": "payos"|"stripe", "expires_at": "ISO8601" } }`
+- **Errors:** `409 ORDER_ALREADY_PAID` (order is not `pending_payment`) · `422 VALIDATION_FAILED` · `429 RATE_LIMITED`
+
+#### `POST /api/orders/{id}/cancel` — Cancel an order while `pending_payment`
+- **Auth:** Sanctum + verified (own)
+- **Request:** none
+- **Response:** `200` `{ "data": OrderResource }` — `status` becomes `cancelled`
+- **Errors:** `404 NOT_FOUND` · `409` (order no longer `pending_payment`)
+
+> Payment gateway callbacks (`POST /api/webhooks/payment/payos`, `POST /api/webhooks/payment/stripe`) and `POST /api/webhooks/cloudinary` are server-to-server only — FE never calls these.
+
+---
+
+### Vouchers
+
+Vouchers are previewed/applied via `POST /api/cart/apply-voucher` (see Cart)
+and consumed at `POST /api/orders` via `voucher_code`. There is no public
+voucher-listing endpoint; voucher CRUD is admin-only (see Admin/Vouchers).
+`VoucherResource`: `id, code, type ("percentage"|"fixed"), value, max_discount, min_order_value, max_usage_total, current_usage, max_usage_per_user, starts_at, expires_at, status, created_at`
+
+---
+
+### Wishlist
+
+#### `GET /api/wishlist` — Current user's wishlist
+- **Auth:** Sanctum + verified
+- **Request:** none
+- **Response:** `200` `{ "data": WishlistResource }` — `WishlistResource`: `id, items: [WishlistItemResource]`. `WishlistItemResource`: `id, variant: ProductVariantResource, notify_on_restock, added_at`
+
+#### `POST /api/wishlist/items` — Add a variant to the wishlist
+- **Auth:** Sanctum + verified
+- **Request:** `variant_id: integer, required, exists:product_variants,id` · `notify_on_restock: boolean, optional`
+- **Response:** `201` `{ "data": WishlistItemResource }`
+
+#### `DELETE /api/wishlist/items/{id}` — Remove a wishlist item
+- **Auth:** Sanctum + verified (own)
+- **Request:** none
+- **Response:** `204 No Content`
+- **Errors:** `404 NOT_FOUND`
+
+#### `PATCH /api/wishlist/items/{id}` — Toggle restock notification
+- **Auth:** Sanctum + verified (own)
+- **Request:** `notify_on_restock: boolean, required`
+- **Response:** `200` `{ "data": WishlistItemResource }`
+- **Errors:** `404 NOT_FOUND`
+
+#### `POST /api/wishlist/items/{id}/move-to-cart` — Move a wishlist item into the cart
+- **Auth:** Sanctum + verified (own)
+- **Request:** none
+- **Response:** `200` `{ "data": { "message": "string" } }`
+- **Errors:** `404 NOT_FOUND` · `409 INSUFFICIENT_STOCK`
+
+---
+
+### Reviews
+
+#### `POST /api/products/{id}/reviews` — Submit a review for a purchased product
+- **Auth:** Sanctum + verified (must have a `delivered` order containing this product — "verified_purchase")
+- **Request:** `order_id: integer, required, exists:orders,id` · `rating: integer, required, min:1, max:5` · `title: string, optional, max:200` · `body: string, required, max:5000`
+- **Response:** `201` `{ "data": ReviewResource }` — initial `status` is `pending`
+- **Errors:** `403 FORBIDDEN` (not a verified purchase) · `422 VALIDATION_FAILED`
+
+#### `POST /api/reviews/{id}/comments` — Add a comment to a review
+- **Auth:** Sanctum + verified
+- **Request:** `body: string, required, max:2000`
+- **Response:** `201` `{ "data": ReviewCommentResource }` — `ReviewCommentResource`: `id, body, user: {id, name}, created_at`
+- **Errors:** `404 NOT_FOUND` · `422 VALIDATION_FAILED`
+
+---
+
+### Room Scenes (3D design)
+
+#### `GET /api/room-scenes` — List the user's own scenes (offset pagination)
+- **Auth:** Sanctum + verified
+- **Request:** pagination query params
+- **Response:** `200` `{ "data": [RoomSceneResource], "meta": { "pagination": { "total", "page", "last_page", "per_page" } } }` — `RoomSceneResource`: `id, name, description, width, depth, height, is_public, share_token, items: [RoomSceneItemResource], created_at`. `RoomSceneItemResource`: `id, variant: {id, sku, model_3d_url}, position: {x,y,z}, rotation: {x,y,z}, scale: {x,y,z}`
+
+#### `POST /api/room-scenes` — Create a scene
+- **Auth:** Sanctum + verified
+- **Request:** `name: string, required, max:255` · `description: string, optional, max:1000` · `width, depth, height: numeric, required, min:0.01, max:999999.99` · `items: array, optional` with `items.*.variant_id: integer, required, exists:product_variants,id` and optional `position/rotation/scale` `{x,y,z}` per item
+- **Response:** `201` `{ "data": RoomSceneResource }`
+
+#### `GET /api/room-scenes/{id}` — Scene detail (owner only)
+- **Auth:** Sanctum + verified (own)
+- **Request:** none
+- **Response:** `200` `{ "data": RoomSceneResource }`
+- **Errors:** `404 NOT_FOUND`
+
+#### `PATCH /api/room-scenes/{id}` — Update scene attributes and/or replace placed items
+- **Auth:** Sanctum + verified (own)
+- **Request:** same fields as create, all optional. If `items` is provided, it fully replaces the scene's placed items.
+- **Response:** `200` `{ "data": RoomSceneResource }`
+- **Errors:** `404 NOT_FOUND`
+
+#### `DELETE /api/room-scenes/{id}` — Delete a scene
+- **Auth:** Sanctum + verified (own)
+- **Request:** none
+- **Response:** `204 No Content`
+- **Errors:** `404 NOT_FOUND`
+
+#### `GET /api/room-scenes/share/{token}` — View a publicly-shared scene
+- **Auth:** none
+- **Request:** none
+- **Response:** `200` `{ "data": RoomSceneResource }`
+- **Errors:** `404 NOT_FOUND` (token invalid or scene not public)
+
+#### `POST /api/room-scenes/{id}/share` — Make a scene publicly viewable
+- **Auth:** Sanctum + verified (own)
+- **Request:** none
+- **Response:** `200` `{ "data": RoomSceneResource }` — `is_public: true`, `share_token` generated if not already set (idempotent)
+- **Errors:** `404 NOT_FOUND`
+
+#### `POST /api/room-scenes/{id}/convert-to-order` — Convert a scene's placed items into a new order
+- **Auth:** Sanctum + verified (own)
+- **Request:** `address_id: integer, required, exists:addresses,id`
+- **Response:** `201` `{ "data": OrderResource }` — replaces the user's cart with the scene's items before creating the order (`source: "scene"`)
+- **Errors:** `404 NOT_FOUND` · `409 INSUFFICIENT_STOCK` · `422 VALIDATION_FAILED`
+
+---
+
+### AI Chat
+
+#### `POST /api/ai/chat` — Send a chatbot message (RAG over the product catalog)
+- **Auth:** Sanctum + verified. Rate-limited to 10/min + 50/day per user.
+- **Request:** `message: string, required, min:1, max:1000`
+- **Response:** `200` `{ "data": { "reply": "string", "sources": [{ "entity_type": "string", "entity_id": "number", "product_name"?: "string" }] } }`
+- **Errors:** `429 AI_TOKEN_BUDGET_EXCEEDED` (daily/per-minute budget exceeded) · `5xx` (AI provider unavailable)
+
+---
+
+### Media
+
+#### `POST /api/media/sign` — Get a signed Cloudinary upload URL
+- **Auth:** Sanctum + verified
+- **Request:** upload parameters (resource type, etc.)
+- **Response:** `200` `{ "data": { ... signed Cloudinary params ... } }`
+
+---
+
+### Admin / Categories
+
+Requires `auth:sanctum` + permission `manage_categories`.
+
+#### `GET /api/admin/categories` — List categories
+- **Response:** `200` `{ "data": [CategoryResource] }`
+
+#### `POST /api/admin/categories` — Create a category
+- **Request:** `name: string, required, max:255` · `slug: string, required, max:255, alpha_dash, unique` · `parent_id: integer, optional, exists:categories,id` · `image_url: string, optional, url, max:500`
+- **Response:** `201` `{ "data": CategoryResource }`
+- **Errors:** `422 VALIDATION_FAILED`
+
+#### `PATCH /api/admin/categories/{id}` — Update a category
+- **Request:** same fields, all optional
+- **Response:** `200` `{ "data": CategoryResource }`
+- **Errors:** `404 NOT_FOUND` · `422 VALIDATION_FAILED`
+
+#### `DELETE /api/admin/categories/{id}` — Delete a category
+- **Response:** `204 No Content`
+- **Errors:** `409 HAS_ACTIVE_PRODUCTS` · `404 NOT_FOUND`
+
+---
+
+### Admin / Products
+
+Requires `auth:sanctum` + permission `manage_products`.
+
+#### `GET /api/admin/products` — List products (offset pagination)
+- **Response:** `200` `{ "data": [ProductResource], "meta": { "pagination": { "total", "page", "last_page", "per_page" } } }` (includes `category` and `variants`)
+
+#### `POST /api/admin/products` — Create a product
+- **Request:** `category_id: integer, required, exists:categories,id` · `name: string, required, max:255` · `slug: string, required, max:255, alpha_dash, unique` · `description: string, optional` · `attributes: array, optional` · `status: string, optional, in:active,archived`
+- **Response:** `201` `{ "data": ProductResource }`
+- **Errors:** `422 VALIDATION_FAILED`
+
+#### `PATCH /api/admin/products/{id}` — Update a product
+- **Request:** same fields, all optional
+- **Response:** `200` `{ "data": ProductResource }`
+- **Errors:** `404 NOT_FOUND` · `422 VALIDATION_FAILED`
+
+#### `DELETE /api/admin/products/{id}` — Archive a product
+- **Response:** `204 No Content`
+- **Errors:** `404 NOT_FOUND`
+
+#### `POST /api/admin/products/{id}/variants` — Add a variant
+- **Request:** `sku: string, required, max:100, unique` · `name: string, required, max:255` · `price: numeric, required, min:0` · `stock_quantity: integer, required, min:0` · `attributes: array, optional` · `model_3d_url: string, optional, url, max:500`
+- **Response:** `201` `{ "data": ProductVariantResource }`
+- **Errors:** `404 NOT_FOUND` (product) · `422 VALIDATION_FAILED`
+
+#### `PATCH /api/admin/variants/{id}` — Update a variant
+- **Request:** `name, price, stock_quantity, attributes, model_3d_url, is_active` — all optional
+- **Response:** `200` `{ "data": ProductVariantResource }`
+- **Errors:** `404 NOT_FOUND` (variant) · `422 VALIDATION_FAILED`
+
+#### `POST /api/admin/products/{product}/media` — Upload product media
+- **Request:** multipart — `type: string, required, in:image,video` · `file: file, required` (images: `jpg,jpeg,png,webp` max 5MB; video: `mp4,mov,webm` max 100MB)
+- **Response:** `201` `{ "data": ProductMediaResource }`
+- **Errors:** `404 NOT_FOUND` (product) · `422 VALIDATION_FAILED`
+
+#### `PATCH /api/admin/products/{product}/media/reorder` — Reorder product media
+- **Request:** `media_order: array` of `{ id, sort_order }`
+- **Response:** `200` `{ "data": [ProductMediaResource] }`
+- **Errors:** `404 NOT_FOUND` · `422 VALIDATION_FAILED`
+
+#### `DELETE /api/admin/products/{product}/media/{media}` — Remove product media
+- **Response:** `204 No Content`
+- **Errors:** `404 NOT_FOUND`
+
+> Note: `Route::apiResource` also registers `GET /api/admin/categories/{id}` and `GET /api/admin/products/{id}`, but neither controller implements `show()` — do not rely on these two routes (see `BE_REVIEW_NOTES.md`).
+
+---
+
+### Admin / Orders
+
+Requires `auth:sanctum` + permission `manage_orders` (refund requires `refund`).
+
+#### `GET /api/admin/orders` — List all orders (offset pagination, optional `?status=` filter)
+- **Response:** `200` `{ "data": [Admin OrderResource], "meta": { "pagination": { "total", "page", "last_page", "per_page" } } }` — adds `user: {id, name, email}` to the standard `OrderResource` fields
+
+#### `PATCH /api/admin/orders/{id}/status` — Transition order status
+- **Request:** `status: string, required, in:processing,shipped,delivered,cancelled`
+- **Response:** `200` `{ "data": Admin OrderResource }`
+- **Errors:** `404 NOT_FOUND` · `409` (invalid transition) · `422 VALIDATION_FAILED`
+
+#### `POST /api/admin/orders/{id}/refund` — Refund (full or partial)
+- **Auth:** permission `refund`
+- **Request:** `amount: numeric, required, min:1000` · `reason: string, optional, max:500`
+- **Response:** `200` `{ "data": { "order_id": number, "payment_id": number, "status": "refunded"|"partially_refunded", "refunded_amount": number } }`
+- **Errors:** `404 NOT_FOUND` (no refundable payment) · `409 REFUND_EXCEEDS_PAYMENT` · `5xx GATEWAY_UNAVAILABLE`
+
+---
+
+### Admin / Reviews
+
+Requires `auth:sanctum` + permission `moderate_reviews`.
+
+#### `GET /api/admin/reviews` — Pending reviews (cursor pagination)
+- **Response:** `200` `{ "data": [ReviewResource], "meta": { "pagination": { "next_cursor", "has_more", "limit" } } }`
+
+#### `PATCH /api/admin/reviews/{id}/approve` — Approve a review
+- **Response:** `200` `{ "data": ReviewResource }` — `status: "approved"`
+- **Errors:** `404 NOT_FOUND`
+
+#### `PATCH /api/admin/reviews/{id}/reject` — Reject a review
+- **Response:** `200` `{ "data": ReviewResource }` — `status: "rejected"`
+- **Errors:** `404 NOT_FOUND`
+
+---
+
+### Admin / Vouchers
+
+Requires `auth:sanctum` + permission `manage_vouchers`.
+
+#### `GET /api/admin/vouchers` — List vouchers (offset pagination)
+- **Response:** `200` `{ "data": [VoucherResource], "meta": { "pagination": { "total", "page", "last_page", "per_page" } } }`
+
+#### `POST /api/admin/vouchers` — Create a voucher
+- **Request:** `code: string, required, max:50, unique` · `type: string, required, in:fixed,percentage` · `value: numeric, required, min:0` · `max_discount, min_order_value: numeric, optional, min:0` · `max_usage_total: integer, required, min:1` · `max_usage_per_user: integer, required, min:1` · `starts_at: date, optional` · `expires_at: date, optional, after_or_equal:starts_at` · `status: string, optional, in:active,inactive`
+- **Response:** `201` `{ "data": VoucherResource }`
+- **Errors:** `422 VALIDATION_FAILED`
+
+#### `GET /api/admin/vouchers/{id}` — Voucher detail
+- **Response:** `200` `{ "data": VoucherResource }`
+- **Errors:** `404 NOT_FOUND`
+
+#### `PATCH /api/admin/vouchers/{id}` — Update / archive a voucher
+- **Request:** same fields as create, all optional
+- **Response:** `200` `{ "data": VoucherResource }`
+- **Errors:** `404 NOT_FOUND` · `422 VALIDATION_FAILED`
+
+#### `DELETE /api/admin/vouchers/{id}` — Delete a voucher
+- **Response:** `204 No Content`
+- **Errors:** `404 NOT_FOUND`
+
+---
+
+### Admin / Users
+
+Requires `auth:sanctum` + permission `manage_users`.
+
+#### `GET /api/admin/users` — List users (offset pagination)
+- **Response:** `200` `{ "data": [UserResource], "meta": { "pagination": { "total", "page", "last_page", "per_page" } } }` — `UserResource`: `id, name, email, status ("active"|"archived"), roles: [string], email_verified_at`
+
+#### `PATCH /api/admin/users/{id}/roles` — Assign roles to a user
+- **Request:** `role_ids: array, required` · `role_ids.*: integer, exists:roles,id`
+- **Response:** `200` `{ "data": UserResource }`
+- **Errors:** `404 NOT_FOUND` · `422 VALIDATION_FAILED`
+
+---
+
+### Admin / Audit & Health
+
+#### `GET /api/admin/audit-logs` — Paginated audit log (offset pagination)
+- **Auth:** permission `view_audit`
+- **Response:** `200` `{ "data": [AuditLogResource], "meta": { "pagination": { "total", "page", "last_page", "per_page" } } }` — `AuditLogResource`: `id, user: UserResource, action, entity_type, entity_id, old_values, new_values, ip_address, created_at`
+
+#### `GET /api/admin/health/deep` — DB/Redis dependency health check
+- **Auth:** permission `view_health`
+- **Response:** `200` `{ "data": { ... per-dependency check results ... } }`
+
+> Also: `GET /api/health` (no `/admin` prefix, no auth) — shallow liveness check, framework-provided.
+
+---
+
+## 4. Business Rules
+
+### Order
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending_payment: create
+    pending_payment --> paid: payment success
+    pending_payment --> cancelled: timeout 30min / user cancel
+    paid --> processing: admin confirm
+    processing --> shipped
+    shipped --> delivered
+    paid --> cancelled: admin cancel (refund)
+    cancelled --> [*]
+    delivered --> [*]
+```
+
+### Payment
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending: session created
+    pending --> success: gateway callback
+    pending --> failed: gateway callback / timeout
+    failed --> pending: user retry (new session)
+    success --> refunded: admin refund (full)
+    success --> partially_refunded: admin refund (partial)
+    success --> [*]
+    refunded --> [*]
+    partially_refunded --> [*]
+```
+
+### Review
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending: user submit
+    pending --> approved: moderator approve
+    pending --> rejected: moderator reject
+    approved --> [*]
+    rejected --> [*]
+```
+
+### Outbox event
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending: Observer writes
+    pending --> processing: worker picks (FOR UPDATE SKIP LOCKED)
+    processing --> processed: embedding success
+    processing --> failed: error
+    failed --> processing: retry (attempts < N)
+    processed --> [*]
+```
+
+### Enums
+
+| Enum | Values |
+|---|---|
+| `OrderStatus` | `pending_payment`, `paid`, `processing`, `shipped`, `delivered`, `cancelled` |
+| `PaymentStatus` | `pending`, `success`, `failed`, `refunded`, `partially_refunded` |
+| `ReviewStatus` | `pending`, `approved`, `rejected` |
+| `OutboxEventStatus` | `pending`, `processing`, `processed`, `failed` |
+| `UserStatus` | `active`, `archived` |
+| `ProductStatus` | `active`, `archived` |
+| `MediaType` | `image`, `video` |
+| `EventType` | `created`, `updated`, `deleted` |
+| `VoucherType` | `percentage`, `fixed` |
+
+### Common error response format
+
+```json
+{
+  "error": {
+    "code": "INSUFFICIENT_STOCK",
+    "message": "Sản phẩm không đủ hàng.",
+    "details": {
+      "variant_id": 123,
+      "requested": 5,
+      "available": 2
+    }
+  }
+}
+```
+
+`code` = machine-readable slug (UPPER_SNAKE). `message` = user-facing
+Vietnamese. `details` = optional context for the frontend. Canonical codes:
+`VALIDATION_FAILED` (422), `UNAUTHENTICATED` (401), `FORBIDDEN` (403),
+`NOT_FOUND` (404), `INSUFFICIENT_STOCK` (409), `VOUCHER_EXHAUSTED` (409),
+`VOUCHER_NOT_APPLICABLE` (400), `ORDER_ALREADY_PAID` (409),
+`PAYMENT_SIGNATURE_INVALID` (400, webhook only), `RATE_LIMITED` (429),
+`AI_TOKEN_BUDGET_EXCEEDED` (429).
+
+---
+
+Doc generated from commit `58b5418` on 2026-06-12.

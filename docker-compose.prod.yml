@@ -14,13 +14,23 @@ services:
     volumes:
       - nestify_storage:/var/www/storage
       - /opt/nestify/.env:/var/www/.env:ro
-    # Override environment từ base file — dùng env_file thay vì hardcode
-    environment: []
+    # CRITICAL: `environment: []` is a no-op — Compose merges the
+    # `environment` mapping by key, so base's `APP_ENV=${APP_ENV:-local}`
+    # is NOT cleared by an empty override list. It only "worked" because
+    # /opt/nestify/.env (loaded by Compose for ${...} interpolation when run
+    # from /opt/nestify) defines APP_ENV=production, so ${APP_ENV:-local}
+    # happens to resolve to "production" too. Make it explicit instead of
+    # relying on that coincidence.
+    environment:
+      - APP_ENV=production
     env_file:
       - /opt/nestify/.env
     healthcheck:
-      # Kiểm tra PHP-FPM đang lắng nghe — phù hợp hơn HTTP check vì không có web server trong app container
-      test: ["CMD-SHELL", "php-fpm -t 2>/dev/null && kill -0 1 2>/dev/null || exit 1"]
+      # `php-fpm -t` only validates config syntax and succeeds even before
+      # php-fpm is started (during the entrypoint's migrate/cache phase,
+      # PID 1 is the entrypoint shell, so `kill -0 1` is also always true).
+      # Check that FPM is actually listening on its socket instead.
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 9000 || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 6
