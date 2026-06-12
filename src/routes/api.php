@@ -42,7 +42,7 @@ Route::get('products',              [ProductController::class, 'index']);
 Route::get('products/{slug}',       [ProductController::class, 'show']);
 Route::get('products/{slug}/reviews', [ReviewController::class, 'index']);
 
-Route::get('room-scenes/share/{token}', [RoomSceneController::class, 'share']);
+Route::get('room-scenes/share/{token}', [RoomSceneController::class, 'showByToken']);
 
 Route::post('webhooks/payment/payos',  [PaymentWebhookController::class, 'payos']);
 Route::post('webhooks/payment/stripe', [PaymentWebhookController::class, 'stripe']);
@@ -81,6 +81,7 @@ Route::middleware(['auth:sanctum', 'verified'])->group(function () {
     Route::apiResource('room-scenes', RoomSceneController::class)->except(['index', 'show']);
     Route::get('room-scenes',                    [RoomSceneController::class, 'index']);
     Route::get('room-scenes/{id}',               [RoomSceneController::class, 'show']);
+    Route::post('room-scenes/{id}/share',        [RoomSceneController::class, 'share']);
     Route::post('room-scenes/{id}/convert-to-order', [RoomSceneController::class, 'convertToOrder']);
 
     Route::post('ai/chat',                       [ChatbotController::class, 'chat']);

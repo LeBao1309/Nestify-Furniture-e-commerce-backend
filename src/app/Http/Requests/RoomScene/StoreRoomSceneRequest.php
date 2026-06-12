@@ -1,13 +1,49 @@
 <?php
+
+declare(strict_types=1);
+
 namespace App\Http\Requests\RoomScene;
+
 use Illuminate\Foundation\Http\FormRequest;
 
 class StoreRoomSceneRequest extends FormRequest
 {
-    public function authorize(): bool { return true; }
+    public function authorize(): bool
+    {
+        return true;
+    }
 
     public function rules(): array
     {
-        return [];
+        return [
+            'name'        => ['required', 'string', 'max:255'],
+            'description' => ['nullable', 'string', 'max:1000'],
+            'width'       => ['required', 'numeric', 'min:0.01', 'max:999999.99'],
+            'depth'       => ['required', 'numeric', 'min:0.01', 'max:999999.99'],
+            'height'      => ['required', 'numeric', 'min:0.01', 'max:999999.99'],
+
+            'items'                    => ['nullable', 'array'],
+            'items.*.variant_id'       => ['required', 'integer', 'exists:product_variants,id'],
+            'items.*.position.x'       => ['nullable', 'numeric'],
+            'items.*.position.y'       => ['nullable', 'numeric'],
+            'items.*.position.z'       => ['nullable', 'numeric'],
+            'items.*.rotation.x'       => ['nullable', 'numeric'],
+            'items.*.rotation.y'       => ['nullable', 'numeric'],
+            'items.*.rotation.z'       => ['nullable', 'numeric'],
+            'items.*.scale.x'          => ['nullable', 'numeric'],
+            'items.*.scale.y'          => ['nullable', 'numeric'],
+            'items.*.scale.z'          => ['nullable', 'numeric'],
+        ];
+    }
+
+    public function messages(): array
+    {
+        return [
+            'name.required'             => 'Vui lòng nhập tên phòng.',
+            'width.required'            => 'Vui lòng nhập chiều rộng phòng.',
+            'depth.required'            => 'Vui lòng nhập chiều sâu phòng.',
+            'height.required'           => 'Vui lòng nhập chiều cao phòng.',
+            'items.*.variant_id.exists' => 'Sản phẩm không tồn tại.',
+        ];
     }
 }

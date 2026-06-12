@@ -1,13 +1,45 @@
 <?php
+
+declare(strict_types=1);
+
 namespace App\Http\Requests\RoomScene;
+
 use Illuminate\Foundation\Http\FormRequest;
 
 class UpdateRoomSceneRequest extends FormRequest
 {
-    public function authorize(): bool { return true; }
+    public function authorize(): bool
+    {
+        return true;
+    }
 
     public function rules(): array
     {
-        return [];
+        return [
+            'name'        => ['sometimes', 'string', 'max:255'],
+            'description' => ['sometimes', 'nullable', 'string', 'max:1000'],
+            'width'       => ['sometimes', 'numeric', 'min:0.01', 'max:999999.99'],
+            'depth'       => ['sometimes', 'numeric', 'min:0.01', 'max:999999.99'],
+            'height'      => ['sometimes', 'numeric', 'min:0.01', 'max:999999.99'],
+
+            'items'                    => ['sometimes', 'array'],
+            'items.*.variant_id'       => ['required', 'integer', 'exists:product_variants,id'],
+            'items.*.position.x'       => ['nullable', 'numeric'],
+            'items.*.position.y'       => ['nullable', 'numeric'],
+            'items.*.position.z'       => ['nullable', 'numeric'],
+            'items.*.rotation.x'       => ['nullable', 'numeric'],
+            'items.*.rotation.y'       => ['nullable', 'numeric'],
+            'items.*.rotation.z'       => ['nullable', 'numeric'],
+            'items.*.scale.x'          => ['nullable', 'numeric'],
+            'items.*.scale.y'          => ['nullable', 'numeric'],
+            'items.*.scale.z'          => ['nullable', 'numeric'],
+        ];
+    }
+
+    public function messages(): array
+    {
+        return [
+            'items.*.variant_id.exists' => 'Sản phẩm không tồn tại.',
+        ];
     }
 }
