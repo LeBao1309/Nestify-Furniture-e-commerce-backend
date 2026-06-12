@@ -212,11 +212,13 @@ Server stores `(key, user_id, response)` in Redis for 24h. Duplicate key with sa
 | `POST` | `/api/orders/{id}/payment-session` | own | Create payment redirect |
 | `POST` | `/api/orders/{id}/cancel` | own | Cancel while `pending_payment` |
 | `POST` | `/api/products/{id}/reviews` | verified_purchase | Submit review |
+| `POST` | `/api/reviews/{id}/comments` | — | Add a comment to a review |
 | `GET` | `/api/room-scenes` | — | My scenes |
 | `POST` | `/api/room-scenes` | — | Create |
 | `GET` | `/api/room-scenes/{id}` | own | Detail |
 | `PATCH` | `/api/room-scenes/{id}` | own | Update transform/share |
 | `DELETE` | `/api/room-scenes/{id}` | own | Delete |
+| `POST` | `/api/room-scenes/{id}/share` | own | Make scene publicly viewable (generates share token) |
 | `POST` | `/api/room-scenes/{id}/convert-to-order` | own | Convert scene → order |
 | `GET` | `/api/wishlist` | — | My wishlist |
 | `POST` | `/api/wishlist/items` | — | Add variant to wishlist |
@@ -240,6 +242,9 @@ Server stores `(key, user_id, response)` in Redis for 24h. Duplicate key with sa
 | `DELETE` | `/api/admin/products/{id}` | `manage_products` | Archive |
 | `POST` | `/api/admin/products/{id}/variants` | `manage_products` | Add variant |
 | `PATCH` | `/api/admin/variants/{id}` | `manage_products` | Update variant |
+| `POST` | `/api/admin/products/{product}/media` | `manage_products` | Upload product media |
+| `PATCH` | `/api/admin/products/{product}/media/reorder` | `manage_products` | Reorder product media |
+| `DELETE` | `/api/admin/products/{product}/media/{media}` | `manage_products` | Remove product media |
 | `GET` | `/api/admin/orders` | `manage_orders` | List |
 | `PATCH` | `/api/admin/orders/{id}/status` | `manage_orders` | Transition status |
 | `POST` | `/api/admin/orders/{id}/refund` | `refund` | Initiate refund |
@@ -248,13 +253,15 @@ Server stores `(key, user_id, response)` in Redis for 24h. Duplicate key with sa
 | `PATCH` | `/api/admin/reviews/{id}/reject` | `moderate_reviews` | Reject |
 | `GET` | `/api/admin/vouchers` | `manage_vouchers` | List |
 | `POST` | `/api/admin/vouchers` | `manage_vouchers` | Create |
+| `GET` | `/api/admin/vouchers/{id}` | `manage_vouchers` | Detail |
 | `PATCH` | `/api/admin/vouchers/{id}` | `manage_vouchers` | Update / archive |
+| `DELETE` | `/api/admin/vouchers/{id}` | `manage_vouchers` | Delete |
 | `GET` | `/api/admin/audit-logs` | `view_audit` | Paginated audit |
 | `GET` | `/api/admin/users` | `manage_users` | List |
 | `PATCH` | `/api/admin/users/{id}/roles` | `manage_users` | Assign roles |
-| `GET` | `/api/health/deep` | `view_health` | DB/Redis check |
+| `GET` | `/api/admin/health/deep` | `view_health` | DB/Redis check |
 
-**Total: ~65 endpoints.** Extend as features land; keep the matrix in sync with routes in `routes/api.php`.
+**Total: ~76 endpoints.** Extend as features land; keep the matrix in sync with routes in `routes/api.php`.
 
 ---
 

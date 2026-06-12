@@ -311,9 +311,11 @@ stateDiagram-v2
     pending --> success: gateway callback
     pending --> failed: gateway callback / timeout
     failed --> pending: user retry (new session)
-    success --> refunded: admin refund
+    success --> refunded: admin refund (full)
+    success --> partially_refunded: admin refund (partial)
     success --> [*]
     refunded --> [*]
+    partially_refunded --> [*]
 ```
 
 ### Review

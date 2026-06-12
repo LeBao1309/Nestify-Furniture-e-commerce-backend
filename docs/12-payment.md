@@ -15,11 +15,10 @@
 ## Adapter interface
 
 ```php
-namespace App\Services\Payment\Contracts;
+namespace App\Contracts;
 
 use App\Models\Order;
 use App\Models\Payment;
-use App\Values\Money;
 use Illuminate\Http\Request;
 
 interface PaymentGateway
@@ -31,28 +30,36 @@ interface PaymentGateway
 
     /**
      * Create a payment session at the gateway.
-     * Returns redirect URL + tx_id to store in Payment.
+     * Returns `['payment_url' => ..., 'transaction_id' => ...]`.
+     *
+     * @return array{payment_url: string, transaction_id: string}
      */
-    public function createSession(Order $order): PaymentSession;
+    public function createSession(Order $order, string $returnUrl): array;
 
     /**
-     * Verify signature + parse the gateway's webhook callback.
-     * Throws on invalid signature.
+     * Verify signature on the gateway's webhook callback.
+     * Returns false on invalid signature.
      */
-    public function verifyCallback(Request $request): PaymentResult;
+    public function verifyCallback(Request $request): bool;
 
     /**
-     * Initiate a refund. For manual-flow gateways (PayOS), may return
-     * `RefundResult::pendingManual()` — admin confirms after bank reversal.
+     * Parse the verified callback into a normalized shape.
+     *
+     * @return array{transaction_id: string, order_id: int, status: string, amount: string}
      */
-    public function refund(Payment $payment, Money $amount): RefundResult;
+    public function extractTransactionData(Request $request): array;
+
+    /**
+     * Initiate a refund. Returns true on success, false if unsupported/failed.
+     */
+    public function refund(Payment $payment, string $reason): bool;
 }
 ```
 
 Implementations:
 
-- `App\Services\Payment\Gateways\PayosGateway`
-- `App\Services\Payment\Gateways\StripeGateway`
+- `App\Services\Payment\PayOsGateway`
+- `App\Services\Payment\StripeGateway`
 
 Resolved via `PaymentGatewayRegistry` keyed by `slug()`.
 
@@ -121,11 +128,10 @@ sequenceDiagram
     App->>DB: COMMIT TX
     App-->>FE: 201 {order_id}
 
-    FE->>App: POST /api/orders/{id}/payment-session {gateway}
-    App->>GW: createSession(order)
-    GW-->>App: {redirect_url, tx_id}
-    App->>DB: INSERT payments (pending, gateway_transaction_id=tx_id)
-    App-->>FE: {redirect_url}
+    FE->>App: POST /api/orders/{id}/payment-session {gateway, return_url}
+    App->>GW: createSession(order, returnUrl)
+    GW-->>App: {payment_url, transaction_id}
+    App-->>FE: {payment_url, gateway, expires_at}
 
     FE->>Customer: Redirect to gateway
     Customer->>GW: Pays
@@ -164,22 +170,21 @@ stateDiagram-v2
 ```
 POST /api/orders/{id}/payment-session
 Authorization: Bearer <token>
-Body: { "gateway": "payos" | "stripe" }
+Body: { "gateway": "payos" | "stripe", "return_url": "https://..." }
 
 200 OK:
 {
   "data": {
+    "payment_url": "https://payos.vn/qr/abc123...",
     "gateway": "payos",
-    "redirect_url": "https://payos.vn/qr/abc123...",
-    "tx_id": "payos_tx_789",
     "expires_at": "2026-04-16T10:30:00Z"
   }
 }
 ```
 
 - Caller: authenticated customer who owns the order.
-- Order must be in status `pending_payment` and have reserved inventory.
-- Creates a `payments` row with `status='pending'` and `gateway_transaction_id=tx_id`.
+- Order must be in status `pending_payment` (else `409 ORDER_ALREADY_PAID`).
+- The `payments` row is created later, when the gateway calls back (see Webhooks below) — not at session creation.
 
 ---
 
@@ -266,12 +271,14 @@ Permission: `refund`. Policy: order must be `paid`, amount ≤ `total - already_
 
 ### State update
 
-On successful refund:
+On successful refund (`PaymentService::refund()`):
 
-- If `amount == order.total` → `orders.status = 'refunded'`.
-- Else → `orders.status = 'partially_refunded'`.
+- `payments.refunded_amount` accumulates by `amount`.
+- If `refunded_amount == payment.amount` (within 0.005 tolerance) → `payments.status = 'refunded'`.
+- Else → `payments.status = 'partially_refunded'`.
+- `orders.status` is unchanged by a refund.
 
-Log `payment.refunded` with amount + driver.
+Writes an `audit_logs` row with action `payment.refund` (old/new `refunded_amount` + `status`).
 
 ---
 

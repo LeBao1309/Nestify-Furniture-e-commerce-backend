@@ -37,7 +37,7 @@ src/
 │   ├── factories/        ← Model factories cho testing.
 │   └── seeders/          ← RolePermissionSeeder, CategorySeeder.
 └── routes/
-    ├── api.php           ← ~65 endpoints. 3 groups: public / authed / admin.
+    ├── api.php           ← ~76 endpoints. 3 groups: public / authed / admin.
     └── console.php       ← Scheduler (cron-like).
 ```
 
