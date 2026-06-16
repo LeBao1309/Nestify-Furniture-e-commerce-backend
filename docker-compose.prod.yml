@@ -36,13 +36,18 @@ services:
       retries: 6
       start_period: 30s
 
-  # ----- Nginx (prod config, port 80 only) -----
+  # ----- Nginx (prod config, HTTPS via Let's Encrypt) -----
   nginx:
     restart: unless-stopped
     ports:
       - "80:80"
+      - "443:443"
     volumes:
       - ./docker/nginx/prod.conf:/etc/nginx/conf.d/default.conf:ro
+      # Certs do certbot cấp trên host; nginx chỉ đọc.
+      - /etc/letsencrypt:/etc/letsencrypt:ro
+      # Webroot dùng chung cho ACME renewal (certbot --webroot ghi vào path này trên host).
+      - /opt/nestify/certbot-webroot:/var/www/certbot:ro
 
   # ----- PostgreSQL — override base để thêm restart policy -----
   db:
