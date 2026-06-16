@@ -24,4 +24,27 @@ class User extends Authenticatable
     public function auditLogs()    { return $this->hasMany(AuditLog::class); }
 
     public function scopeActive($query) { return $query->where('status', UserStatus::Active); }
+
+    /**
+     * Whether the user is assigned a role by name (e.g. 'super_admin').
+     */
+    public function hasRole(string $name): bool
+    {
+        $this->loadMissing('roles');
+
+        return $this->roles->contains('name', $name);
+    }
+
+    /**
+     * Whether any of the user's roles grants the given permission slug.
+     * Used by the authorization Gate (see AppServiceProvider).
+     */
+    public function hasPermission(string $slug): bool
+    {
+        $this->loadMissing('roles.permissions');
+
+        return $this->roles->some(
+            fn ($role) => $role->permissions->contains('slug', $slug)
+        );
+    }
 }

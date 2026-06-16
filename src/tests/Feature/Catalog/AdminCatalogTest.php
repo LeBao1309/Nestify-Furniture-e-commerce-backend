@@ -6,13 +6,10 @@ use App\Enums\OrderStatus;
 use App\Enums\ProductStatus;
 use App\Enums\ReviewStatus;
 use App\Models\Category;
-use App\Models\Permission;
 use App\Models\Product;
 use App\Models\Review;
-use App\Models\Role;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Notification;
 use Tests\TestCase;
 
@@ -30,14 +27,8 @@ class AdminCatalogTest extends TestCase
 
     private function createAdminUser(): User
     {
-        $user = User::factory()->create();
-
-        // Define gates for all admin permissions needed by tests
-        Gate::define('manage_products', fn (User $u) => $u->id === $user->id);
-        Gate::define('manage_categories', fn (User $u) => $u->id === $user->id);
-        Gate::define('moderate_reviews', fn (User $u) => $u->id === $user->id);
-
-        return $user;
+        // Real super_admin role → passes every permission via the app's Gate.
+        return $this->makeSuperAdmin();
     }
 
     private function createCustomerUser(): User

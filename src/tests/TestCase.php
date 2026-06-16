@@ -2,9 +2,25 @@
 
 namespace Tests;
 
+use App\Models\Role;
+use App\Models\User;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
 
 abstract class TestCase extends BaseTestCase
 {
-    // Tests will have access to common functionality
+    /**
+     * Create (or promote) a user to the super_admin role so they pass every
+     * permission check via the real authorization Gate (AppServiceProvider).
+     *
+     * Use this in feature tests instead of stubbing Gate::define(...), so tests
+     * exercise the actual role → permission wiring.
+     */
+    protected function makeSuperAdmin(?User $user = null): User
+    {
+        $user ??= User::factory()->create(['email_verified_at' => now()]);
+        $role = Role::firstOrCreate(['name' => 'super_admin'], ['display_name' => 'Super Admin']);
+        $user->roles()->syncWithoutDetaching([$role->id]);
+
+        return $user;
+    }
 }

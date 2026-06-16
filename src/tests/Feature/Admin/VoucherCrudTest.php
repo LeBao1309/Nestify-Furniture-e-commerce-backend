@@ -7,7 +7,6 @@ namespace Tests\Feature\Admin;
 use App\Models\User;
 use App\Models\Voucher;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\Gate;
 use Tests\TestCase;
 
 class VoucherCrudTest extends TestCase
@@ -21,10 +20,8 @@ class VoucherCrudTest extends TestCase
     {
         parent::setUp();
 
-        $this->admin    = User::factory()->create();
+        $this->admin    = $this->makeSuperAdmin();
         $this->customer = User::factory()->create();
-
-        Gate::define('manage_vouchers', fn (User $u) => $u->id === $this->admin->id);
     }
 
     // ── Happy path ────────────────────────────────────────────────────────────

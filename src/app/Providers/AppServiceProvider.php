@@ -10,6 +10,7 @@ use App\Models\Order;
 use App\Models\Product;
 use App\Models\ProductVariant;
 use App\Models\Review;
+use App\Models\User;
 use App\Observers\OrderObserver;
 use App\Observers\ProductObserver;
 use App\Observers\ProductVariantObserver;
@@ -23,6 +24,7 @@ use Illuminate\Contracts\Routing\ResponseFactory;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 
@@ -57,7 +59,30 @@ class AppServiceProvider extends ServiceProvider
     {
         Event::listen(ReviewSubmitted::class, NotifyAdminNewReview::class);
 
+        $this->configureAuthorization();
         $this->configureRateLimiters();
+    }
+
+    /**
+     * Wire the permission system into Laravel's Gate so `$user->can('manage_x')`
+     * (used by CheckPermission middleware and FormRequest::authorize) resolves
+     * against the user's roles → permissions in the database.
+     *
+     * Without this, no ability is ever defined and `can()` returns false for
+     * everyone — including super_admin — making the whole admin area 403.
+     */
+    private function configureAuthorization(): void
+    {
+        Gate::before(function (User $user, string $ability) {
+            // super_admin bypasses every permission check.
+            if ($user->hasRole('super_admin')) {
+                return true;
+            }
+
+            // Grant if any of the user's roles carries this permission slug;
+            // otherwise return null to fall through (→ denied, as no ability is defined).
+            return $user->hasPermission($ability) ? true : null;
+        });
     }
 
     /**
