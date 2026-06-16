@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Actions\CommitInventory;
 use App\DTOs\PaymentSessionDTO;
 use App\Enums\OrderStatus;
 use App\Enums\PaymentStatus;
@@ -24,6 +25,7 @@ class PaymentService
 {
     public function __construct(
         private readonly PaymentGatewayRegistry $registry,
+        private readonly CommitInventory $commitInventory,
     ) {}
 
     public function createSession(Order $order, PaymentSessionDTO $dto): array
@@ -78,9 +80,22 @@ class PaymentService
             ]);
 
             if ($data['status'] === 'success') {
-                Order::where('id', $data['order_id'])
+                $updated = Order::where('id', $data['order_id'])
                     ->where('status', OrderStatus::PendingPayment->value)
                     ->update(['status' => OrderStatus::Paid->value]);
+
+                // Only commit inventory on the transition we actually performed, so a
+                // late/duplicate success callback for an already-paid order can't
+                // double-decrement stock.
+                if ($updated > 0) {
+                    $order = Order::with('items')->find($data['order_id']);
+
+                    foreach ($order->items as $item) {
+                        if ($item->variant_id) {
+                            $this->commitInventory->execute($item->variant_id, $item->quantity);
+                        }
+                    }
+                }
             }
         });
 

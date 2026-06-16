@@ -11,6 +11,7 @@ final readonly class ProductFilterDTO
         public string  $sort        = '-created_at',
         public ?string $cursor      = null,
         public int     $limit       = 20,
+        public ?string $search      = null,
     ) {}
 
     public static function fromRequest(\Illuminate\Http\Request $r): self
@@ -24,6 +25,7 @@ final readonly class ProductFilterDTO
             sort:     $r->input('sort', '-created_at'),
             cursor:   $r->input('cursor'),
             limit:    min((int) $r->input('limit', 20), 100),
+            search:   $r->input('filter.search'),
         );
     }
 }

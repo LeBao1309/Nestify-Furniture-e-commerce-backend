@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace App\Services;
 
 use App\Actions\ApplyVoucher;
+use App\Actions\ConsumeVoucher;
 use App\Actions\ReleaseInventory;
+use App\Actions\ReleaseVoucher;
 use App\Actions\ReserveInventory;
 use App\Actions\SnapshotOrderData;
 use App\DTOs\OrderCreateDTO;
@@ -28,6 +30,8 @@ class OrderService
         private readonly CartService        $cartService,
         private readonly ReserveInventory   $reserveInventory,
         private readonly ApplyVoucher       $applyVoucher,
+        private readonly ConsumeVoucher     $consumeVoucher,
+        private readonly ReleaseVoucher     $releaseVoucher,
         private readonly SnapshotOrderData  $snapshotOrder,
         private readonly ReleaseInventory   $releaseInventory,
     ) {}
@@ -81,6 +85,12 @@ class OrderService
                 'notes'           => $dto->notes,
             ]);
 
+            // Consume the voucher now that we have an order to attach the usage to.
+            // Runs inside this transaction so a cap breach rolls the whole order back.
+            if ($voucherId) {
+                $this->consumeVoucher->execute($voucherId, $user->id, $order->id);
+            }
+
             // Snapshot variant info + shipping address into order
             $this->snapshotOrder->execute($order, $cart, $dto->addressId);
 
@@ -119,6 +129,11 @@ class OrderService
                 if ($item->variant_id) {
                     $this->releaseInventory->execute($item->variant_id, $item->quantity);
                 }
+            }
+
+            // Refund the voucher use so a cancelled order doesn't burn capacity.
+            if ($order->voucher_id) {
+                $this->releaseVoucher->execute($order->voucher_id, $order->id);
             }
 
             $order->update(['status' => OrderStatus::Cancelled]);

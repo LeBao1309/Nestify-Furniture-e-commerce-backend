@@ -8,10 +8,18 @@ use App\Enums\VoucherType;
 use App\Exceptions\VoucherExhaustedException;
 use App\Exceptions\VoucherNotApplicableException;
 use App\Models\Voucher;
-use Illuminate\Support\Facades\DB;
 
 class ApplyVoucher
 {
+    /**
+     * Validate a voucher against a subtotal and compute the discount.
+     *
+     * Side-effect-free (no usage is consumed) so it is safe for both the cart
+     * "apply-voucher" preview and order creation. Actual consumption — incrementing
+     * current_usage and recording a VoucherUsage row — happens in {@see ConsumeVoucher}
+     * inside the order-creation transaction. Previously this method incremented usage,
+     * which meant every cart preview burned a voucher use.
+     */
     public function execute(string $code, float $subtotal, int $userId): array
     {
         $subtotalStr = number_format($subtotal, 2, '.', '');
@@ -34,11 +42,7 @@ class ApplyVoucher
             throw new VoucherNotApplicableException('Bạn đã dùng hết lượt của mã này.');
         }
 
-        $affected = DB::update(
-            'UPDATE vouchers SET current_usage = current_usage + 1 WHERE id = ? AND current_usage < max_usage_total',
-            [$voucher->id]
-        );
-        if ($affected === 0) {
+        if ($voucher->current_usage >= $voucher->max_usage_total) {
             throw new VoucherExhaustedException();
         }
 

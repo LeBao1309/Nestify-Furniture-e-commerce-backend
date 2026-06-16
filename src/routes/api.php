@@ -30,11 +30,14 @@ use App\Http\Controllers\Admin\ProductMediaController;
 use Illuminate\Support\Facades\Route;
 
 // ─── Public ────────────────────────────────────────────────────────────────
-Route::post('auth/register',        [RegisterController::class, 'store']);
-Route::post('auth/login',           [LoginController::class, 'store']);
-Route::post('auth/forgot-password', [PasswordResetController::class, 'sendLink']);
-Route::post('auth/reset-password',  [PasswordResetController::class, 'reset']);
-Route::post('auth/verify-email',    [EmailVerificationController::class, 'verify']);
+// Credential endpoints are strictly throttled (brute-force / credential stuffing).
+Route::middleware('throttle:auth')->group(function () {
+    Route::post('auth/register',        [RegisterController::class, 'store']);
+    Route::post('auth/login',           [LoginController::class, 'store']);
+    Route::post('auth/forgot-password', [PasswordResetController::class, 'sendLink']);
+    Route::post('auth/reset-password',  [PasswordResetController::class, 'reset']);
+    Route::post('auth/verify-email',    [EmailVerificationController::class, 'verify']);
+});
 
 Route::get('categories',            [CategoryController::class, 'index']);
 Route::get('categories/{slug}',     [CategoryController::class, 'show']);
@@ -84,7 +87,7 @@ Route::middleware(['auth:sanctum', 'verified'])->group(function () {
     Route::post('room-scenes/{id}/share',        [RoomSceneController::class, 'share']);
     Route::post('room-scenes/{id}/convert-to-order', [RoomSceneController::class, 'convertToOrder']);
 
-    Route::post('ai/chat',                       [ChatbotController::class, 'chat']);
+    Route::post('ai/chat',                       [ChatbotController::class, 'chat'])->middleware('throttle:ai');
     Route::post('media/sign',                    [PaymentWebhookController::class, 'signMedia']);
 });
 
