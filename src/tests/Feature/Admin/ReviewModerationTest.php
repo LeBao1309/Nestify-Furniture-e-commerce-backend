@@ -9,7 +9,6 @@ use App\Models\Review;
 use App\Models\User;
 use App\Notifications\ReviewApprovedNotification;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Notification;
 use Tests\TestCase;
 
@@ -24,10 +23,8 @@ class ReviewModerationTest extends TestCase
     {
         parent::setUp();
 
-        $this->admin    = User::factory()->create();
+        $this->admin    = $this->makeSuperAdmin();
         $this->customer = User::factory()->create();
-
-        Gate::define('moderate_reviews', fn (User $u) => $u->id === $this->admin->id);
     }
 
     // ── Happy path ────────────────────────────────────────────────────────────

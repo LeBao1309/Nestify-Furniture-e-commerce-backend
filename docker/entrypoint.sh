@@ -20,6 +20,12 @@ if [ "$1" = "php-fpm" ]; then
   echo "[entrypoint] Running migrations..."
   php artisan migrate --force --no-interaction
 
+  # Seed roles & permissions (idempotent: firstOrCreate + sync). Required for the
+  # admin authorization Gate to resolve permissions. Grant a user the super_admin
+  # role with: php artisan user:make-admin <email>
+  echo "[entrypoint] Seeding roles & permissions..."
+  php artisan db:seed --class=RolePermissionSeeder --force --no-interaction
+
   echo "[entrypoint] Caching config/routes/events..."
   php artisan config:cache
   php artisan route:cache

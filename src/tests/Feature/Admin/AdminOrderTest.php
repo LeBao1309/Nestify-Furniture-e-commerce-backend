@@ -12,7 +12,6 @@ use App\Models\User;
 use App\Services\Payment\PaymentGatewayRegistry;
 use App\Services\Payment\PayOsGateway;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\Gate;
 use Tests\TestCase;
 
 class AdminOrderTest extends TestCase
@@ -26,11 +25,8 @@ class AdminOrderTest extends TestCase
     {
         parent::setUp();
 
-        $this->admin    = User::factory()->create();
+        $this->admin    = $this->makeSuperAdmin();
         $this->customer = User::factory()->create();
-
-        Gate::define('manage_orders', fn (User $u) => $u->id === $this->admin->id);
-        Gate::define('refund', fn (User $u) => $u->id === $this->admin->id);
     }
 
     // ── Happy path ────────────────────────────────────────────────────────────

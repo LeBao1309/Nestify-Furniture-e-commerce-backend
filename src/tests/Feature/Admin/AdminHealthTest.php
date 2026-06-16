@@ -6,7 +6,6 @@ namespace Tests\Feature\Admin;
 
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\Gate;
 use Tests\TestCase;
 
 class AdminHealthTest extends TestCase
@@ -20,10 +19,8 @@ class AdminHealthTest extends TestCase
     {
         parent::setUp();
 
-        $this->admin    = User::factory()->create();
+        $this->admin    = $this->makeSuperAdmin();
         $this->customer = User::factory()->create();
-
-        Gate::define('view_health', fn (User $u) => $u->id === $this->admin->id);
     }
 
     // ── Happy path ────────────────────────────────────────────────────────────
