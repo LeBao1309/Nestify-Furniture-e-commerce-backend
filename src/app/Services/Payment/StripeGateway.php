@@ -27,7 +27,7 @@ class StripeGateway implements PaymentGateway
     {
         $payload   = $request->getContent();
         $sigHeader = $request->header('Stripe-Signature', '');
-        $secret    = (string) config('services.stripe.webhook_secret');
+        $secret    = (string) config('payment.stripe.webhook_secret');
 
         $parts = [];
         foreach (explode(',', $sigHeader) as $part) {
@@ -39,6 +39,13 @@ class StripeGateway implements PaymentGateway
         $signatures = $parts['v1'] ?? [];
 
         if ($timestamp === '' || empty($signatures)) {
+            return false;
+        }
+
+        // Replay protection: reject callbacks whose signed timestamp is outside the
+        // tolerance window so a captured-but-valid payload can't be replayed later.
+        $tolerance = (int) config('payment.stripe.webhook_tolerance', 300);
+        if (abs(time() - (int) $timestamp) > $tolerance) {
             return false;
         }
 

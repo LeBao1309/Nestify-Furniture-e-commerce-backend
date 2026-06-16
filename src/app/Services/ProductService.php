@@ -49,15 +49,15 @@ class ProductService
             $query->whereHas('variants', fn ($q) => $q->active()->where('price', '<=', $dto->priceMax));
         }
 
-        // Full-text search via tsvector
-        if (! empty($dto->search)) {
-            $terms = array_filter(explode(' ', trim($dto->search)));
-            if (! empty($terms)) {
-                $query->whereRaw(
-                    "search_vector @@ to_tsquery('simple', ?)",
-                    [implode(' & ', $terms)]
-                );
-            }
+        // Full-text search via tsvector.
+        // Use websearch_to_tsquery (not to_tsquery): it accepts an arbitrary user
+        // string and never throws on special characters (! : & | ( )), so a query
+        // like "ghế!" can't produce a 500. It still ANDs terms by default.
+        if (! empty(trim((string) $dto->search))) {
+            $query->whereRaw(
+                "search_vector @@ websearch_to_tsquery('simple', ?)",
+                [trim((string) $dto->search)]
+            );
         }
 
         // Sorting: "-created_at" → desc, "created_at" → asc

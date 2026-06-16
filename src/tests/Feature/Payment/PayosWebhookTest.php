@@ -7,7 +7,9 @@ namespace Tests\Feature\Payment;
 use App\Enums\OrderStatus;
 use App\Enums\PaymentStatus;
 use App\Models\Order;
+use App\Models\OrderItem;
 use App\Models\Payment;
+use App\Models\ProductVariant;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -24,7 +26,7 @@ class PayosWebhookTest extends TestCase
     {
         parent::setUp();
 
-        config(['services.payos.checksum_key' => self::CHECKSUM_KEY]);
+        config(['payment.payos.checksum_key' => self::CHECKSUM_KEY]);
 
         $user        = User::factory()->create();
         $this->order = Order::factory()->create([
@@ -72,6 +74,47 @@ class PayosWebhookTest extends TestCase
             'id'     => $this->order->id,
             'status' => OrderStatus::Paid->value,
         ]);
+    }
+
+    public function test_successful_payment_commits_reserved_inventory(): void
+    {
+        // 3 units were reserved at checkout; on payment they should leave stock for good.
+        $variant = ProductVariant::factory()->create([
+            'stock_quantity'    => 10,
+            'reserved_quantity' => 3,
+        ]);
+        OrderItem::factory()->create([
+            'order_id'   => $this->order->id,
+            'variant_id' => $variant->id,
+            'quantity'   => 3,
+        ]);
+
+        $this->postJson('/api/webhooks/payment/payos', $this->buildPayload())->assertOk();
+
+        $variant->refresh();
+        $this->assertSame(7, $variant->stock_quantity, 'stock_quantity should be decremented by the sold qty');
+        $this->assertSame(0, $variant->reserved_quantity, 'reservation should be released on commit');
+    }
+
+    public function test_duplicate_success_callback_does_not_double_commit_inventory(): void
+    {
+        $variant = ProductVariant::factory()->create([
+            'stock_quantity'    => 10,
+            'reserved_quantity' => 3,
+        ]);
+        OrderItem::factory()->create([
+            'order_id'   => $this->order->id,
+            'variant_id' => $variant->id,
+            'quantity'   => 3,
+        ]);
+
+        $payload = $this->buildPayload();
+        $this->postJson('/api/webhooks/payment/payos', $payload)->assertOk();
+        $this->postJson('/api/webhooks/payment/payos', $payload)->assertOk();
+
+        $variant->refresh();
+        $this->assertSame(7, $variant->stock_quantity);
+        $this->assertSame(0, $variant->reserved_quantity);
     }
 
     public function test_valid_failed_callback_creates_payment_but_does_not_change_order_status(): void

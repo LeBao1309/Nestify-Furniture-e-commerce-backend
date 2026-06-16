@@ -16,5 +16,7 @@ return [
         'secret_key'     => env('STRIPE_SECRET_KEY'),
         'webhook_secret' => env('STRIPE_WEBHOOK_SECRET'),
         'currency'       => env('STRIPE_CURRENCY', 'vnd'),
+        // Max age (seconds) of a webhook's signed timestamp before it's rejected as a replay.
+        'webhook_tolerance' => (int) env('STRIPE_WEBHOOK_TOLERANCE', 300),
     ],
 ];

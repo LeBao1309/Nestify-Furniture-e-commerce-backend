@@ -13,6 +13,7 @@ class ReleaseExpiredReservations
 {
     public function __construct(
         private readonly ReleaseInventory $releaseInventory,
+        private readonly ReleaseVoucher $releaseVoucher,
     ) {}
 
     /**
@@ -33,6 +34,11 @@ class ReleaseExpiredReservations
                             if ($item->variant_id) {
                                 $this->releaseInventory->execute($item->variant_id, $item->quantity);
                             }
+                        }
+
+                        // Refund the voucher use so an abandoned order doesn't burn capacity.
+                        if ($order->voucher_id) {
+                            $this->releaseVoucher->execute($order->voucher_id, $order->id);
                         }
 
                         $order->update(['status' => OrderStatus::Cancelled]);

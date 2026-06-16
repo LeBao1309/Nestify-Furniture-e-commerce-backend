@@ -40,4 +40,6 @@ return [
         'base_url' => env('GEMINI_BASE_URL', 'https://generativelanguage.googleapis.com/v1beta'),
     ],
 
+    // Payment gateway credentials live in config/payment.php (payos/stripe).
+
 ];

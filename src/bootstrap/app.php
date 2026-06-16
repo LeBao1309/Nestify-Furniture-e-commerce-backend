@@ -20,7 +20,9 @@ use App\Exceptions\VoucherNotApplicableException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Http\Exceptions\ThrottleRequestsException;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Routing\Middleware\ThrottleRequests;
 use Illuminate\Validation\ValidationException;
 use Illuminate\Auth\AuthenticationException;
 
@@ -35,6 +37,13 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([
             'check.permission' => CheckPermission::class,
             'verified'         => EnsureEmailVerified::class,
+        ]);
+
+        // Global API rate limit (anti-DDoS). The `api` limiter is defined in
+        // AppServiceProvider; stricter per-route limiters (`auth`, `ai`) are applied
+        // in routes/api.php.
+        $middleware->api(prepend: [
+            ThrottleRequests::class . ':api',
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions) {
@@ -79,6 +88,13 @@ return Application::configure(basePath: dirname(__DIR__))
         });
         $exceptions->render(function (AiServiceUnavailableException $e): JsonResponse {
             return response()->json(['error' => ['code' => 'AI_SERVICE_UNAVAILABLE', 'message' => $e->getMessage()]], 503);
+        });
+        $exceptions->render(function (ThrottleRequestsException $e): JsonResponse {
+            $retryAfter = $e->getHeaders()['Retry-After'] ?? null;
+
+            return response()->json([
+                'error' => ['code' => 'TOO_MANY_REQUESTS', 'message' => 'Bạn thao tác quá nhanh. Vui lòng thử lại sau.'],
+            ], 429, $retryAfter !== null ? ['Retry-After' => $retryAfter] : []);
         });
         $exceptions->render(function (AuthenticationException $e): JsonResponse {
             return response()->json(['error' => ['code' => 'UNAUTHENTICATED', 'message' => 'Vui lòng đăng nhập.']], 401);

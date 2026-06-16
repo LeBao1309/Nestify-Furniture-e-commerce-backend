@@ -23,8 +23,8 @@ class PayOsGateway implements PaymentGateway
     {
         $response = Http::timeout(10)
             ->withHeaders([
-                'x-client-id' => config('services.payos.client_id'),
-                'x-api-key'   => config('services.payos.api_key'),
+                'x-client-id' => config('payment.payos.client_id'),
+                'x-api-key'   => config('payment.payos.api_key'),
             ])
             ->post('https://api-merchant.payos.vn/v2/payment-requests', [
                 'orderCode'   => $order->id,
@@ -57,7 +57,7 @@ class PayOsGateway implements PaymentGateway
 
         ksort($data);
         $payload  = collect($data)->map(fn ($v, $k) => "{$k}={$v}")->implode('&');
-        $expected = hash_hmac('sha256', $payload, config('services.payos.checksum_key'));
+        $expected = hash_hmac('sha256', $payload, (string) config('payment.payos.checksum_key'));
 
         return hash_equals($expected, $signature);
     }
