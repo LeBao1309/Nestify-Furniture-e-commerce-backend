@@ -15,7 +15,7 @@ final readonly class RegisterDTO
     {
     }
 
-    public static function formRequest(RegisterRequest $request): self
+    public static function fromRequest(RegisterRequest $request): self
     {
         return new self(
             name: $request->validated('name'),

@@ -11,6 +11,7 @@ use App\Exceptions\AccountArchivedException;
 use App\Models\User;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 
 final class AuthService
 {
@@ -35,7 +36,18 @@ final class AuthService
                 return ['user' => $user, 'token' => $token];
         });
 
-        $result['user']->sendEmailVerificationNotification();
+        // Sending the verification email must never block registration: the
+        // account is already created/committed above. If mail delivery fails
+        // (misconfigured SMTP, provider down, ...) log it and return success.
+        try {
+            $result['user']->sendEmailVerificationNotification();
+        } catch (\Throwable $e) {
+            Log::warning('Failed to send verification email after registration', [
+                'user_id' => $result['user']->id,
+                'error'   => $e->getMessage(),
+            ]);
+        }
+
         return $result;
     }
 
