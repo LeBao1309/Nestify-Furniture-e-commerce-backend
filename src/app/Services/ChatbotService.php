@@ -34,24 +34,38 @@ class ChatbotService
     {
         Log::info('[AI] chat', ['user_id' => $user->id]);
 
+        // Increment up front so concurrent requests are gated atomically, but refund
+        // the use if the AI provider itself fails — a failed request shouldn't burn
+        // the user's quota.
         $this->checkBudget($user);
 
-        $embedding = $this->generateEmbedding->execute($message);
-        $contexts  = $this->retrieveContext->execute($embedding);
+        try {
+            $embedding = $this->generateEmbedding->execute($message);
+            $contexts  = $this->retrieveContext->execute($embedding);
 
-        if ($contexts->isEmpty()) {
+            if ($contexts->isEmpty()) {
+                return [
+                    'reply'   => self::NO_CONTEXT_REPLY,
+                    'sources' => [],
+                ];
+            }
+
+            $contextText = $contexts->map(fn ($c) => $c->content)->implode("\n---\n");
+
             return [
-                'reply'   => self::NO_CONTEXT_REPLY,
-                'sources' => [],
+                'reply'   => $this->generateReply($message, $contextText),
+                'sources' => $this->buildSources($contexts),
             ];
+        } catch (AiServiceUnavailableException $e) {
+            $this->refundBudget($user);
+            throw $e;
         }
+    }
 
-        $contextText = $contexts->map(fn ($c) => $c->content)->implode("\n---\n");
-
-        return [
-            'reply'   => $this->generateReply($message, $contextText),
-            'sources' => $this->buildSources($contexts),
-        ];
+    private function refundBudget(User $user): void
+    {
+        Cache::decrement("ai_chat:{$user->id}:m:".now()->format('YmdHi'));
+        Cache::decrement("ai_chat:{$user->id}:d:".now()->format('Ymd'));
     }
 
     private function generateReply(string $message, string $contextText): string

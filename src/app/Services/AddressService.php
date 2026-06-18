@@ -21,6 +21,13 @@ class AddressService
     {
         Log::info('[Address] store', ['user_id' => $user->id]);
 
+        // The user's first address is their default (otherwise they'd have no
+        // default until they explicitly set one). `is_default` isn't accepted from
+        // the request, so this is the only way the first address gets defaulted.
+        if (! $user->addresses()->exists()) {
+            $data['is_default'] = true;
+        }
+
         return $user->addresses()->create($data)->fresh();
     }
 

@@ -36,7 +36,14 @@ Route::middleware('throttle:auth')->group(function () {
     Route::post('auth/login',           [LoginController::class, 'store']);
     Route::post('auth/forgot-password', [PasswordResetController::class, 'sendLink']);
     Route::post('auth/reset-password',  [PasswordResetController::class, 'reset']);
-    Route::post('auth/verify-email',    [EmailVerificationController::class, 'verify']);
+    Route::post('auth/verify-email', [EmailVerificationController::class, 'verify']);
+});
+
+// Resend verification email: authenticated but NOT behind `verified` (the whole
+// point is to help users who haven't verified yet). Throttled to curb abuse.
+Route::middleware('auth:sanctum')->group(function () {
+    Route::post('auth/email/verification-notification', [EmailVerificationController::class, 'resend'])
+        ->middleware('throttle:6,1');
 });
 
 Route::get('categories',            [CategoryController::class, 'index']);

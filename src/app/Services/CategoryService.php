@@ -62,11 +62,22 @@ class CategoryService
     {
         $category = Category::findOrFail($id);
 
-        // Enforce max 2 levels if parent changes
-        if (! empty($data['parent_id']) && $data['parent_id'] !== $category->parent_id) {
+        if (! empty($data['parent_id']) && (int) $data['parent_id'] !== $category->parent_id) {
+            // A category can't be its own parent (would create a self-referential cycle).
+            if ((int) $data['parent_id'] === $category->id) {
+                throw new \InvalidArgumentException('Danh mục không thể là cha của chính nó.');
+            }
+
+            // Enforce max 2 levels: the new parent must itself be a root.
             $newParent = Category::findOrFail($data['parent_id']);
             if ($newParent->parent_id !== null) {
                 throw new \InvalidArgumentException('Danh mục chỉ hỗ trợ tối đa 2 cấp.');
+            }
+
+            // A category that already has children can't become a child itself,
+            // otherwise its children would end up at level 3.
+            if ($category->children()->exists()) {
+                throw new \InvalidArgumentException('Danh mục đang có danh mục con nên không thể chuyển thành danh mục con.');
             }
         }
 
@@ -85,6 +96,11 @@ class CategoryService
     public function delete(int $id): void
     {
         $category = Category::findOrFail($id);
+
+        // Can't delete a parent that still has child categories (would orphan them).
+        if ($category->children()->exists()) {
+            throw new \LogicException('Không thể xóa danh mục đang có danh mục con.');
+        }
 
         $activeProductCount = $category->products()->where('status', 'active')->count();
         if ($activeProductCount > 0) {

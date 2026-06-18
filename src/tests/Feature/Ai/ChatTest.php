@@ -171,4 +171,30 @@ class ChatTest extends TestCase
             ->assertOk()
             ->assertJsonStructure(['data' => ['reply', 'sources']]);
     }
+
+    // ─── Budget ──────────────────────────────────────────────────────────────
+
+    public function test_a_failed_completion_does_not_consume_the_budget(): void
+    {
+        $user    = User::factory()->create();
+        $product = Product::factory()->create(['name' => 'IKEA Kallax']);
+
+        Http::fake([
+            '*embedContent*'    => Http::response(['embedding' => ['values' => array_fill(0, 8, 0.01)]], 200),
+            '*generateContent*' => Http::response(['error' => ['message' => 'overloaded']], 500),
+        ]);
+        $this->mock(RetrieveContext::class, function ($mock) use ($product) {
+            $mock->shouldReceive('execute')->andReturn(collect([
+                (object) ['entity_type' => 'product', 'entity_id' => $product->id, 'content' => 'x', 'similarity' => 0.9],
+            ]));
+        });
+
+        $this->actingAs($user)
+            ->postJson('/api/ai/chat', ['message' => 'giá bao nhiêu?'])
+            ->assertStatus(503);
+
+        // The failed completion must be refunded — the per-minute counter is back to 0.
+        $key = "ai_chat:{$user->id}:m:".now()->format('YmdHi');
+        $this->assertSame(0, (int) Cache::get($key));
+    }
 }

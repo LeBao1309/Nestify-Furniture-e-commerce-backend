@@ -20,8 +20,10 @@ class ReviewCommentService
             'user_id'   => $userId,
         ]);
 
-        // Verify review exists and is approved
-        $review = Review::findOrFail($reviewId);
+        // Only approved (publicly visible) reviews accept comments. A non-approved
+        // review is treated as not found (ModelNotFoundException → 404), avoiding
+        // both commenting on hidden reviews and leaking their existence.
+        $review = Review::approved()->findOrFail($reviewId);
 
         $comment = ReviewComment::create([
             'review_id' => $review->id,

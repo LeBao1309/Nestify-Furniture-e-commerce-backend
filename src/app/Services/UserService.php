@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Exceptions\ForbiddenException;
 use App\Models\AuditLog;
+use App\Models\Role;
 use App\Models\User;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
@@ -24,6 +26,8 @@ class UserService
     {
         Log::info('[User] assignRoles', ['user_id' => $user->id, 'role_ids' => $roleIds]);
 
+        $this->guardLastSuperAdmin($user, $roleIds);
+
         return DB::transaction(function () use ($user, $roleIds) {
             $oldRoleIds = $user->roles()->pluck('roles.id')->all();
 
@@ -41,5 +45,30 @@ class UserService
 
             return $user->fresh()->load('roles');
         });
+    }
+
+    /**
+     * Prevent removing the super_admin role from the only remaining super_admin —
+     * otherwise an admin can lock everyone out of the admin panel.
+     *
+     * @throws ForbiddenException
+     */
+    private function guardLastSuperAdmin(User $user, array $roleIds): void
+    {
+        $superAdmin = Role::where('name', 'super_admin')->first();
+        if (! $superAdmin) {
+            return;
+        }
+
+        $targetIsSuperAdmin = $user->roles()->where('roles.id', $superAdmin->id)->exists();
+        $willRemainSuperAdmin = in_array($superAdmin->id, array_map('intval', $roleIds), true);
+
+        if ($targetIsSuperAdmin && ! $willRemainSuperAdmin) {
+            $otherSuperAdmins = $superAdmin->users()->where('users.id', '!=', $user->id)->count();
+
+            if ($otherSuperAdmins === 0) {
+                throw new ForbiddenException('Không thể gỡ quyền super_admin của người dùng cuối cùng.');
+            }
+        }
     }
 }

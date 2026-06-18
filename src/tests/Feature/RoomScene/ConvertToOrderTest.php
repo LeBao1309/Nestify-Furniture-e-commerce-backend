@@ -118,4 +118,33 @@ class ConvertToOrderTest extends TestCase
             ->postJson("/api/room-scenes/{$scene->id}/convert-to-order", ['address_id' => $address->id])
             ->assertStatus(422);
     }
+
+    // ─── Atomicity ───────────────────────────────────────────────────────────
+
+    public function test_a_failed_conversion_does_not_destroy_the_existing_cart(): void
+    {
+        $user    = User::factory()->create();
+        $address = Address::factory()->create(['user_id' => $user->id]);
+
+        // The user already has something in their cart.
+        $kept = ProductVariant::factory()->create(['price' => 100000, 'stock_quantity' => 10, 'reserved_quantity' => 0]);
+        $this->actingAs($user)
+            ->postJson('/api/cart/items', ['variant_id' => $kept->id, 'quantity' => 1])
+            ->assertOk();
+
+        // The scene references an out-of-stock variant, so the conversion will fail
+        // at inventory reservation.
+        $scene = RoomScene::factory()->create(['user_id' => $user->id]);
+        $oos   = ProductVariant::factory()->create(['stock_quantity' => 0, 'reserved_quantity' => 0]);
+        RoomSceneItem::factory()->create(['room_scene_id' => $scene->id, 'variant_id' => $oos->id]);
+
+        $this->actingAs($user)
+            ->postJson("/api/room-scenes/{$scene->id}/convert-to-order", ['address_id' => $address->id])
+            ->assertStatus(409)
+            ->assertJsonPath('error.code', 'INSUFFICIENT_STOCK');
+
+        // The original cart must survive a failed conversion (must be atomic).
+        $this->assertDatabaseHas('cart_items', ['variant_id' => $kept->id]);
+        $this->assertDatabaseMissing('cart_items', ['variant_id' => $oos->id]);
+    }
 }

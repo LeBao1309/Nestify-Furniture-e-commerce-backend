@@ -84,4 +84,19 @@ class ReviewCommentTest extends TestCase
                 'data' => ['id', 'body', 'user' => ['id', 'name'], 'created_at'],
             ]);
     }
+
+    // ── Business rule ──────────────────────────────────────────────────────────
+
+    public function test_cannot_comment_on_a_non_approved_review(): void
+    {
+        $user   = User::factory()->create();
+        $review = Review::factory()->create(['status' => \App\Enums\ReviewStatus::Pending]);
+
+        $this->actingAs($user)
+            ->postJson("/api/reviews/{$review->id}/comments", ['body' => 'Bình luận lên review chưa duyệt'])
+            ->assertNotFound()
+            ->assertJsonPath('error.code', 'NOT_FOUND');
+
+        $this->assertDatabaseCount('review_comments', 0);
+    }
 }

@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Tests\Feature\Auth;
 
 use App\Models\User;
-use Illuminate\Auth\Notifications\VerifyEmail;
+use App\Notifications\VerifyEmailNotification;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Notification;
 use Tests\TestCase;
@@ -33,7 +33,7 @@ class RegisterTest extends TestCase
         // Regression: the verification notification must actually be sendable
         // (User must use the MustVerifyEmail trait — otherwise this 500s).
         $user = User::where('email', 'newuser@gmail.com')->firstOrFail();
-        Notification::assertSentTo($user, VerifyEmail::class);
+        Notification::assertSentTo($user, VerifyEmailNotification::class);
     }
 
     public function test_registration_still_succeeds_when_sending_the_email_fails(): void

@@ -52,7 +52,8 @@ class StoreAddressTest extends TestCase
             ->postJson('/api/addresses', $this->payload())
             ->assertCreated()
             ->assertJsonPath('data.recipient_name', 'Nguyễn Văn A')
-            ->assertJsonPath('data.is_default', false);
+            // The user's first address is auto-defaulted.
+            ->assertJsonPath('data.is_default', true);
 
         $this->assertDatabaseHas('addresses', [
             'user_id' => $user->id,

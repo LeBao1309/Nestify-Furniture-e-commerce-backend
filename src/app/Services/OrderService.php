@@ -9,6 +9,7 @@ use App\Actions\ConsumeVoucher;
 use App\Actions\ReleaseInventory;
 use App\Actions\ReleaseVoucher;
 use App\Actions\ReserveInventory;
+use App\Actions\RestockInventory;
 use App\Actions\SnapshotOrderData;
 use App\DTOs\OrderCreateDTO;
 use App\Enums\OrderStatus;
@@ -34,6 +35,7 @@ class OrderService
         private readonly ReleaseVoucher     $releaseVoucher,
         private readonly SnapshotOrderData  $snapshotOrder,
         private readonly ReleaseInventory   $releaseInventory,
+        private readonly RestockInventory   $restockInventory,
     ) {}
 
     /**
@@ -124,22 +126,40 @@ class OrderService
         );
 
         return DB::transaction(function () use ($order) {
-            // Release reserved inventory
-            foreach ($order->items as $item) {
-                if ($item->variant_id) {
-                    $this->releaseInventory->execute($item->variant_id, $item->quantity);
-                }
-            }
-
-            // Refund the voucher use so a cancelled order doesn't burn capacity.
-            if ($order->voucher_id) {
-                $this->releaseVoucher->execute($order->voucher_id, $order->id);
-            }
+            $this->reverseOrderHolds($order);
 
             $order->update(['status' => OrderStatus::Cancelled]);
 
             return $order->fresh();
         });
+    }
+
+    /**
+     * Undo the inventory + voucher side-effects of an order being cancelled.
+     * Inspects the order's CURRENT (pre-cancel) status: a paid order had its stock
+     * committed so it must be restocked; a still-pending order only held a
+     * reservation so that reservation is released. The voucher use is always
+     * refunded (idempotent). Must run inside the cancelling transaction.
+     */
+    private function reverseOrderHolds(Order $order): void
+    {
+        $order->loadMissing('items');
+
+        foreach ($order->items as $item) {
+            if (! $item->variant_id) {
+                continue;
+            }
+
+            if ($order->status === OrderStatus::Paid) {
+                $this->restockInventory->execute($item->variant_id, $item->quantity);
+            } else {
+                $this->releaseInventory->execute($item->variant_id, $item->quantity);
+            }
+        }
+
+        if ($order->voucher_id) {
+            $this->releaseVoucher->execute($order->voucher_id, $order->id);
+        }
     }
 
     /**
@@ -189,6 +209,13 @@ class OrderService
         Log::info('[Order] transition', ['order_id' => $order->id, 'from' => $currentStatus, 'to' => $newStatus]);
 
         return DB::transaction(function () use ($order, $currentStatus, $newStatus) {
+            // Cancelling must unwind inventory + voucher, just like owner cancel()
+            // and the expiry sweep — otherwise reserved/sold stock leaks and voucher
+            // capacity stays burned.
+            if ($newStatus === OrderStatus::Cancelled->value) {
+                $this->reverseOrderHolds($order);
+            }
+
             $order->update(['status' => $newStatus]);
 
             AuditLog::create([
