@@ -34,8 +34,8 @@ class MoveToCartTest extends TestCase
 
     public function test_user_cannot_move_other_users_wishlist_item_to_cart(): void
     {
-        $user1 = User::factory()->create();
-        $user2 = User::factory()->create();
+        $user1 = User::factory()->verified()->create();
+        $user2 = User::factory()->verified()->create();
         $variant = ProductVariant::factory()->create(['stock_quantity' => 10]);
         $itemId = $this->addItem($user1, $variant);
 
@@ -51,7 +51,7 @@ class MoveToCartTest extends TestCase
 
     public function test_user_can_move_item_to_cart(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
         $variant = ProductVariant::factory()->create(['stock_quantity' => 10]);
         $itemId = $this->addItem($user, $variant);
 
@@ -67,7 +67,7 @@ class MoveToCartTest extends TestCase
 
     public function test_move_to_cart_returns_404_for_non_existent_item(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
 
         $this->actingAs($user)
             ->postJson('/api/wishlist/items/999999/move-to-cart')
@@ -78,7 +78,7 @@ class MoveToCartTest extends TestCase
 
     public function test_move_to_cart_fails_when_variant_out_of_stock(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
         $variant = ProductVariant::factory()->outOfStock()->create();
         $itemId = $this->addItem($user, $variant);
 
@@ -96,7 +96,7 @@ class MoveToCartTest extends TestCase
 
     public function test_move_to_cart_returns_correct_response_structure(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
         $variant = ProductVariant::factory()->create(['stock_quantity' => 10]);
         $itemId = $this->addItem($user, $variant);
 

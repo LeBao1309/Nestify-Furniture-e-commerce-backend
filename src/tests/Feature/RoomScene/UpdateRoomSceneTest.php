@@ -29,7 +29,7 @@ class UpdateRoomSceneTest extends TestCase
 
     public function test_user_can_update_own_scene_attributes(): void
     {
-        $user  = User::factory()->create();
+        $user  = User::factory()->verified()->create();
         $scene = RoomScene::factory()->create(['user_id' => $user->id, 'name' => 'Old name']);
 
         $this->actingAs($user)
@@ -42,7 +42,7 @@ class UpdateRoomSceneTest extends TestCase
 
     public function test_user_can_replace_scene_items(): void
     {
-        $user    = User::factory()->create();
+        $user    = User::factory()->verified()->create();
         $scene   = RoomScene::factory()->create(['user_id' => $user->id]);
         $oldItem = RoomSceneItem::factory()->create(['room_scene_id' => $scene->id]);
         $variant = ProductVariant::factory()->create();
@@ -62,8 +62,8 @@ class UpdateRoomSceneTest extends TestCase
 
     public function test_user_cannot_update_others_scene(): void
     {
-        $owner = User::factory()->create();
-        $user  = User::factory()->create();
+        $owner = User::factory()->verified()->create();
+        $user  = User::factory()->verified()->create();
         $scene = RoomScene::factory()->create(['user_id' => $owner->id]);
 
         $this->actingAs($user)
@@ -76,7 +76,7 @@ class UpdateRoomSceneTest extends TestCase
 
     public function test_update_nonexistent_scene_returns_not_found(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
 
         $this->actingAs($user)
             ->patchJson('/api/room-scenes/999999', ['name' => 'X'])
@@ -87,7 +87,7 @@ class UpdateRoomSceneTest extends TestCase
 
     public function test_update_fails_with_invalid_width(): void
     {
-        $user  = User::factory()->create();
+        $user  = User::factory()->verified()->create();
         $scene = RoomScene::factory()->create(['user_id' => $user->id]);
 
         $this->actingAs($user)
@@ -98,7 +98,7 @@ class UpdateRoomSceneTest extends TestCase
 
     public function test_update_fails_with_nonexistent_variant(): void
     {
-        $user  = User::factory()->create();
+        $user  = User::factory()->verified()->create();
         $scene = RoomScene::factory()->create(['user_id' => $user->id]);
 
         $this->actingAs($user)

@@ -16,7 +16,7 @@ class CreatePaymentSessionRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'gateway'    => ['required', 'string', 'in:payos,stripe'],
+            'gateway'    => ['required', 'string', 'in:payos'],
             'return_url' => ['required', 'url'],
         ];
     }
@@ -24,7 +24,7 @@ class CreatePaymentSessionRequest extends FormRequest
     public function messages(): array
     {
         return [
-            'gateway.in' => 'Gateway không hợp lệ. Giá trị chấp nhận: payos, stripe.',
+            'gateway.in' => 'Gateway không hợp lệ. Giá trị chấp nhận: payos.',
         ];
     }
 }

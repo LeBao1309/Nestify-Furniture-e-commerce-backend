@@ -8,6 +8,7 @@ use App\Http\Requests\Product\UpdateProductRequest;
 use App\Http\Resources\ProductResource;
 use App\Models\Product;
 use App\Services\ProductService;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -27,10 +28,23 @@ class ProductController extends Controller
         return response()->json([
             'data' => ProductResource::collection($products->items()),
             'meta' => [
-                'total'     => $products->total(),
+                'total' => $products->total(),
                 'last_page' => $products->lastPage(),
-                'page'      => $products->currentPage(),
+                'page' => $products->currentPage(),
             ],
+        ]);
+    }
+
+    /**
+     * GET /api/admin/products/{product} — single product with relations.
+     *
+     * Backs the admin edit page on deep-link / refresh (when the list-passed
+     * router state is absent). Implicit binding → 404 if the id doesn't exist.
+     */
+    public function show(Product $product): JsonResponse
+    {
+        return response()->json([
+            'data' => new ProductResource($product->load(['category', 'variants', 'media'])),
         ]);
     }
 
@@ -57,7 +71,7 @@ class ProductController extends Controller
             return response()->json([
                 'data' => new ProductResource($product),
             ]);
-        } catch (\Illuminate\Database\Eloquent\ModelNotFoundException) {
+        } catch (ModelNotFoundException) {
             return response()->json([
                 'error' => ['code' => 'NOT_FOUND', 'message' => 'Sản phẩm không tồn tại.'],
             ], 404);
@@ -73,7 +87,7 @@ class ProductController extends Controller
             $this->service->delete($id);
 
             return response()->json(null, 204);
-        } catch (\Illuminate\Database\Eloquent\ModelNotFoundException) {
+        } catch (ModelNotFoundException) {
             return response()->json([
                 'error' => ['code' => 'NOT_FOUND', 'message' => 'Sản phẩm không tồn tại.'],
             ], 404);

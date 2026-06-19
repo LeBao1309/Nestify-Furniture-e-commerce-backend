@@ -17,8 +17,8 @@
 | Email (local) | Mailpit | Fake SMTP, UI web để đọc mail |
 | Email (prod) | Resend / MailerSend | Chưa chốt cuối cùng |
 | Media storage | Cloudinary | CDN + image optimization + video + `.glb` |
-| AI embedding | OpenAI `text-embedding-3-small` | 1536 dimensions, ~5× cheaper than legacy ada-002 |
-| AI chat | OpenAI `gpt-4o-mini` | Cost/quality tốt cho RAG |
+| AI embedding | Google Gemini `gemini-embedding-001` | `outputDimensionality=1536` (khớp cột `vector(1536)`) |
+| AI chat | Google Gemini `gemini-2.0-flash` | Cost/quality tốt cho RAG; gọi qua `generativelanguage.googleapis.com` |
 | Infra local | Docker Compose | Reproducible dev environment |
 | Infra prod | Azure VM (Ubuntu 22.04) + Docker | Chưa scope chi tiết |
 | Monitoring (errors) | Sentry (`sentry/sentry-laravel`) | Centralized error tracking, PII scrubber |
@@ -92,7 +92,7 @@ Core Laravel 13 + các package cần thiết. **Không cài trước** — chỉ
 | `laravel/sanctum` | API token authentication | Setup auth |
 | `laravel/pint` | Code style fixer | Dev setup |
 | `pgvector/pgvector-php` | pgvector binding | Khi implement embedding |
-| `openai-php/client` | OpenAI SDK | Khi implement chatbot |
+| (không SDK) | Gemini gọi trực tiếp qua Laravel `Http` client | Chatbot + embedding |
 | `cloudinary/cloudinary_php` | Cloudinary SDK | Khi implement media upload |
 | `spatie/laravel-permission` | RBAC (tùy chọn) | Hỏi trước khi cài — có thể tự implement |
 
@@ -126,4 +126,4 @@ Không có — frontend tách repo riêng. Laravel không cần Vite vì chỉ l
 
 ## Open questions
 
-Đã close: Payment gateway = PayOS + Stripe, Monitoring = Sentry + Pail. Còn open: mail provider (Resend vs MailerSend), cache strategy — xem [`decisions-pending.md`](decisions-pending.md).
+Đã close: Payment gateway = PayOS (Stripe đã gỡ), Monitoring = Sentry + Pail. Còn open: mail provider (Resend vs MailerSend), cache strategy — xem [`decisions-pending.md`](decisions-pending.md).

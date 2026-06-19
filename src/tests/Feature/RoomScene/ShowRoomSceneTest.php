@@ -26,7 +26,7 @@ class ShowRoomSceneTest extends TestCase
 
     public function test_owner_can_view_own_private_scene(): void
     {
-        $user  = User::factory()->create();
+        $user  = User::factory()->verified()->create();
         $scene = RoomScene::factory()->create(['user_id' => $user->id]);
 
         $this->actingAs($user)
@@ -40,8 +40,8 @@ class ShowRoomSceneTest extends TestCase
 
     public function test_user_can_view_public_scene_of_another_user(): void
     {
-        $owner = User::factory()->create();
-        $user  = User::factory()->create();
+        $owner = User::factory()->verified()->create();
+        $user  = User::factory()->verified()->create();
         $scene = RoomScene::factory()->public()->create(['user_id' => $owner->id]);
 
         $this->actingAs($user)
@@ -54,8 +54,8 @@ class ShowRoomSceneTest extends TestCase
 
     public function test_private_scene_of_another_user_returns_forbidden(): void
     {
-        $owner = User::factory()->create();
-        $user  = User::factory()->create();
+        $owner = User::factory()->verified()->create();
+        $user  = User::factory()->verified()->create();
         $scene = RoomScene::factory()->create(['user_id' => $owner->id]);
 
         $this->actingAs($user)
@@ -68,7 +68,7 @@ class ShowRoomSceneTest extends TestCase
 
     public function test_show_nonexistent_scene_returns_not_found(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
 
         $this->actingAs($user)
             ->getJson('/api/room-scenes/999999')

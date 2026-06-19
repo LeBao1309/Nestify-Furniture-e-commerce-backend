@@ -244,7 +244,7 @@
 | **Tên** | Thanh toán đơn hàng |
 | **Tác nhân** | Customer |
 | **Điều kiện trước** | Đơn hàng tồn tại với `status = 'pending_payment'` |
-| **Luồng chính** | 1. Customer chọn cổng thanh toán (PayOS hoặc Stripe), nhấn "Thanh toán".<br>2. Hệ thống gọi API cổng thanh toán để tạo phiên, nhận `redirect_url` và `gateway_transaction_id`.<br>3. Hệ thống tạo bản ghi `payments` với `status = 'pending'`.<br>4. Customer được redirect đến trang thanh toán của cổng.<br>5. Sau khi thanh toán, cổng gọi webhook về hệ thống.<br>6. Hệ thống xác minh chữ ký HMAC, cập nhật `payments.status = 'success'` và `orders.status = 'paid'` trong transaction.<br>7. Gửi email xác nhận đơn hàng. |
+| **Luồng chính** | 1. Customer thanh toán qua PayOS, nhấn "Thanh toán".<br>2. Hệ thống gọi API cổng thanh toán để tạo phiên, nhận `redirect_url` và `gateway_transaction_id`.<br>3. Hệ thống tạo bản ghi `payments` với `status = 'pending'`.<br>4. Customer được redirect đến trang thanh toán của cổng.<br>5. Sau khi thanh toán, cổng gọi webhook về hệ thống.<br>6. Hệ thống xác minh chữ ký HMAC, cập nhật `payments.status = 'success'` và `orders.status = 'paid'` trong transaction.<br>7. Gửi email xác nhận đơn hàng. |
 | **Luồng ngoại lệ** | E1. Thanh toán thất bại (hủy hoặc lỗi) → `payments.status = 'failed'`. Customer có thể thử lại (tạo phiên thanh toán mới).<br>E2. Webhook chữ ký không hợp lệ → 400 PAYMENT_SIGNATURE_INVALID, không xử lý.<br>E3. Đơn hàng đã paid (callback trùng) → 200, bỏ qua (idempotent). |
 | **Điều kiện sau** | `orders.status = 'paid'`. Email xác nhận được gửi. |
 
@@ -398,8 +398,8 @@
 | **Tên** | Tư vấn sản phẩm qua AI Chatbot |
 | **Tác nhân** | Customer |
 | **Điều kiện trước** | Đã đăng nhập |
-| **Luồng chính** | 1. Customer gõ câu hỏi (tối đa 500 ký tự) về sản phẩm.<br>2. Hệ thống kiểm tra rate limit (10 câu/phút, 50 câu/ngày) và ngân sách token ngày.<br>3. Hệ thống chuyển câu hỏi thành vector embedding (OpenAI text-embedding-3-small).<br>4. Tìm kiếm cosine similarity trên `embeddings` table (HNSW index), lấy top 10 chunks phù hợp nhất.<br>5. Nếu không có ít nhất 3 chunks có độ tương đồng > 75% → trả thông báo fallback, không gọi LLM.<br>6. Gọi GPT-4o-mini với context từ top 10 chunks, nhiệt độ 0.3.<br>7. Trả về câu trả lời kèm trích dẫn nguồn (product_id hoặc review_id). |
-| **Luồng ngoại lệ** | E1. Câu hỏi > 500 ký tự → 422.<br>E2. Rate limit phút → 429.<br>E3. Ngân sách token ngày hết → 429 AI_TOKEN_BUDGET_EXCEEDED.<br>E4. OpenAI API timeout → 503, gợi ý thử lại. |
+| **Luồng chính** | 1. Customer gõ câu hỏi (tối đa 500 ký tự) về sản phẩm.<br>2. Hệ thống kiểm tra rate limit (10 câu/phút, 50 câu/ngày).<br>3. Hệ thống chuyển câu hỏi thành vector embedding (Gemini `gemini-embedding-001`, `outputDimensionality=1536`).<br>4. Tìm kiếm cosine similarity trên `embeddings` table (HNSW index), lấy top 10 chunks phù hợp nhất.<br>5. Nếu không có ít nhất 3 chunks có độ tương đồng > 75% → trả thông báo fallback, không gọi LLM.<br>6. Gọi Gemini `gemini-2.0-flash` với context từ top 10 chunks, nhiệt độ 0.3.<br>7. Trả về câu trả lời kèm trích dẫn nguồn (product_id hoặc review_id). |
+| **Luồng ngoại lệ** | E1. Câu hỏi > 500 ký tự → 422.<br>E2. Rate limit phút → 429.<br>E3. Hết hạn mức request ngày → 429 AI_TOKEN_BUDGET_EXCEEDED.<br>E4. Gemini API timeout → 503, gợi ý thử lại (budget được hoàn lại). |
 | **Điều kiện sau** | Câu trả lời được trả về (hoặc fallback message). Token usage được ghi vào Redis counter. |
 
 ---
@@ -474,8 +474,8 @@
 | **Tên** | Hoàn tiền đơn hàng |
 | **Tác nhân** | Admin (permission: `refund`) |
 | **Điều kiện trước** | Đơn hàng có `status = 'paid'` (hoặc processing/shipped/delivered) |
-| **Luồng chính** | 1. Admin nhập số tiền hoàn (toàn phần hoặc một phần) và lý do.<br>2. Hệ thống validate: số tiền ≤ tổng đơn hàng - đã hoàn trước đó.<br>3. **Stripe**: gọi Stripe Refund API tự động.<br>4. **PayOS**: tạo refund record `status = 'pending_manual'`, admin xử lý hoàn tiền ngoài hệ thống, sau đó confirm thủ công.<br>5. Cập nhật `orders.status = 'refunded'` (hoàn toàn) hoặc `'partially_refunded'`. |
-| **Luồng ngoại lệ** | E1. Số tiền hoàn vượt tổng đơn → 422.<br>E2. Stripe API lỗi → refund bị đánh dấu failed, Sentry alert. |
+| **Luồng chính** | 1. Admin nhập số tiền hoàn (toàn phần hoặc một phần) và lý do.<br>2. Hệ thống validate: số tiền ≤ tổng đơn hàng - đã hoàn trước đó.<br>3. **PayOS** (cổng duy nhất): admin xử lý hoàn tiền bằng chuyển khoản ngoài hệ thống; hệ thống cộng dồn `payments.refunded_amount`.<br>4. Cập nhật `payments.status = 'refunded'` (hoàn toàn) hoặc `'partially_refunded'`. |
+| **Luồng ngoại lệ** | E1. Số tiền hoàn vượt tổng đơn → 422. |
 | **Điều kiện sau** | Hoàn tiền được ghi nhận, trạng thái đơn hàng cập nhật. |
 
 ---

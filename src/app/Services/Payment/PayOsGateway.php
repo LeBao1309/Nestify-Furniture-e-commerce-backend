@@ -7,7 +7,6 @@ namespace App\Services\Payment;
 use App\Contracts\PaymentGateway;
 use App\Exceptions\GatewayUnavailableException;
 use App\Models\Order;
-use App\Models\Payment;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -72,9 +71,4 @@ class PayOsGateway implements PaymentGateway
         ];
     }
 
-    public function refund(Payment $payment, string $reason): bool
-    {
-        // PayOS refund API — implementation pending
-        return false;
-    }
 }

@@ -5,10 +5,13 @@ declare(strict_types=1);
 namespace App\Services;
 
 use App\Actions\CommitInventory;
+use App\Actions\ReleaseVoucher;
+use App\Actions\RestockInventory;
 use App\DTOs\PaymentSessionDTO;
 use App\Enums\OrderStatus;
 use App\Enums\PaymentStatus;
-use App\Exceptions\GatewayUnavailableException;
+use App\Events\OrderPaid;
+use App\Events\PaymentFailed;
 use App\Exceptions\OrderAlreadyPaidException;
 use App\Exceptions\PaymentNotFoundException;
 use App\Exceptions\PaymentSignatureInvalidException;
@@ -26,6 +29,8 @@ class PaymentService
     public function __construct(
         private readonly PaymentGatewayRegistry $registry,
         private readonly CommitInventory $commitInventory,
+        private readonly RestockInventory $restockInventory,
+        private readonly ReleaseVoucher $releaseVoucher,
     ) {}
 
     public function createSession(Order $order, PaymentSessionDTO $dto): array
@@ -69,7 +74,9 @@ class PaymentService
             return;
         }
 
-        DB::transaction(function () use ($data, $gatewaySlug, $request) {
+        // Returns the order to fire a domain event for (paid / failed), or null
+        // when no notify-worthy transition happened (e.g. duplicate success).
+        $eventOrder = DB::transaction(function () use ($data, $gatewaySlug, $request) {
             Payment::create([
                 'order_id'               => $data['order_id'],
                 'gateway'                => $gatewaySlug,
@@ -95,8 +102,17 @@ class PaymentService
                             $this->commitInventory->execute($item->variant_id, $item->quantity);
                         }
                     }
+
+                    return $order;
                 }
+
+                return null;
             }
+
+            // Failed callback: notify only while the order is still awaiting payment.
+            return Order::where('id', $data['order_id'])
+                ->where('status', OrderStatus::PendingPayment->value)
+                ->first();
         });
 
         Log::info('[Payment] handleCallback', [
@@ -105,6 +121,13 @@ class PaymentService
             'status'         => $data['status'],
             'transaction_id' => $data['transaction_id'],
         ]);
+
+        // Dispatch AFTER commit so queued listeners/notifications see persisted state.
+        if ($eventOrder) {
+            $data['status'] === 'success'
+                ? OrderPaid::dispatch($eventOrder)
+                : PaymentFailed::dispatch($eventOrder);
+        }
     }
 
     /**
@@ -112,7 +135,6 @@ class PaymentService
      *
      * @throws PaymentNotFoundException
      * @throws RefundExceedsPaymentException
-     * @throws GatewayUnavailableException
      */
     public function refund(Order $order, float $amount, ?string $reason): Payment
     {
@@ -131,24 +153,24 @@ class PaymentService
             throw new RefundExceedsPaymentException($amount, $remaining);
         }
 
-        $gateway = $this->registry->get($payment->gateway);
-
-        if (! $gateway->refund($payment, $reason ?? '')) {
-            throw new GatewayUnavailableException($payment->gateway);
-        }
-
-        Log::info('[Payment] refund', [
+        // Recorded refund: PayOS has no programmatic refund API wired, so admin
+        // refunds are RECORDED here (payment status + audit) and the actual money
+        // is returned manually via the PayOS dashboard. A FULL refund additionally
+        // cancels the order, which restocks inventory + releases the voucher — this
+        // is the single restock point (a partial refund touches money only).
+        Log::info('[Payment] refund (recorded)', [
             'order_id'   => $order->id,
             'payment_id' => $payment->id,
             'amount'     => $amount,
         ]);
 
-        return DB::transaction(function () use ($payment, $amount, $remaining, $reason) {
+        return DB::transaction(function () use ($order, $payment, $amount, $reason) {
             $oldRefundedAmount = (float) $payment->refunded_amount;
             $oldStatus         = $payment->status;
 
             $newRefundedAmount = $oldRefundedAmount + $amount;
-            $newStatus         = abs($newRefundedAmount - ((float) $payment->amount)) < 0.005
+            $isFullRefund      = abs($newRefundedAmount - ((float) $payment->amount)) < 0.005;
+            $newStatus         = $isFullRefund
                 ? PaymentStatus::Refunded
                 : PaymentStatus::PartiallyRefunded;
 
@@ -156,6 +178,23 @@ class PaymentService
                 'refunded_amount' => $newRefundedAmount,
                 'status'          => $newStatus,
             ]);
+
+            // Full refund of a still-paid order ⇒ cancel it once, returning stock + voucher.
+            if ($isFullRefund && $order->status === OrderStatus::Paid) {
+                $order->loadMissing('items');
+
+                foreach ($order->items as $item) {
+                    if ($item->variant_id) {
+                        $this->restockInventory->execute($item->variant_id, $item->quantity);
+                    }
+                }
+
+                if ($order->voucher_id) {
+                    $this->releaseVoucher->execute($order->voucher_id, $order->id);
+                }
+
+                $order->update(['status' => OrderStatus::Cancelled]);
+            }
 
             AuditLog::create([
                 'user_id'     => auth()->id(),

@@ -28,7 +28,7 @@ class ShowCartTest extends TestCase
 
     public function test_authenticated_user_sees_empty_cart(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
 
         $this->actingAs($user)
             ->getJson('/api/cart')
@@ -40,7 +40,7 @@ class ShowCartTest extends TestCase
 
     public function test_authenticated_user_sees_cart_with_items(): void
     {
-        $user    = User::factory()->create();
+        $user    = User::factory()->verified()->create();
         $variant = ProductVariant::factory()->create(['price' => 500000, 'stock_quantity' => 10]);
 
         // Add item to cart
@@ -64,7 +64,7 @@ class ShowCartTest extends TestCase
 
     public function test_cart_returns_correct_total(): void
     {
-        $user    = User::factory()->create();
+        $user    = User::factory()->verified()->create();
         $variant = ProductVariant::factory()->create(['price' => 250000, 'stock_quantity' => 10]);
 
         $this->actingAs($user)->postJson('/api/cart/items', [
@@ -80,7 +80,7 @@ class ShowCartTest extends TestCase
 
     public function test_cart_does_not_expose_user_id(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
 
         $this->actingAs($user)
             ->getJson('/api/cart')

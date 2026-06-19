@@ -49,4 +49,22 @@ class User extends Authenticatable implements MustVerifyEmailContract
             fn ($role) => $role->permissions->contains('slug', $slug)
         );
     }
+
+    /**
+     * Send the SPA-aware verification email (link points at the frontend),
+     * overriding the trait's default which targets a server-side signed route.
+     */
+    public function sendEmailVerificationNotification(): void
+    {
+        $this->notify(new \App\Notifications\VerifyEmailNotification());
+    }
+
+    /**
+     * Send the SPA-aware password-reset email (link points at the frontend),
+     * overriding the trait's default which targets a server-side `password.reset` route.
+     */
+    public function sendPasswordResetNotification($token): void
+    {
+        $this->notify(new \App\Notifications\ResetPasswordNotification($token));
+    }
 }

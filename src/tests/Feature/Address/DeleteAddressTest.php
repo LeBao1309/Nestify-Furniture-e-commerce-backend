@@ -25,7 +25,7 @@ class DeleteAddressTest extends TestCase
 
     public function test_user_cannot_delete_another_users_address(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
         $other = Address::factory()->create();
 
         $this->actingAs($user)
@@ -40,7 +40,7 @@ class DeleteAddressTest extends TestCase
 
     public function test_user_can_delete_own_address(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
         $address = Address::factory()->create(['user_id' => $user->id]);
 
         $this->actingAs($user)
@@ -54,7 +54,7 @@ class DeleteAddressTest extends TestCase
 
     public function test_delete_returns_404_for_non_existent_address(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
 
         $this->actingAs($user)
             ->deleteJson('/api/addresses/999999')
@@ -66,7 +66,7 @@ class DeleteAddressTest extends TestCase
 
     public function test_delete_returns_no_content_on_success(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
         $address = Address::factory()->create(['user_id' => $user->id]);
 
         $response = $this->actingAs($user)

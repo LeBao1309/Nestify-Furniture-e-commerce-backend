@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\Contracts;
 
 use App\Models\Order;
-use App\Models\Payment;
 use Illuminate\Http\Request;
 
 interface PaymentGateway
@@ -19,6 +18,4 @@ interface PaymentGateway
 
     /** @return array{transaction_id: string, order_id: int, status: string, amount: string} */
     public function extractTransactionData(Request $request): array;
-
-    public function refund(Payment $payment, string $reason): bool;
 }

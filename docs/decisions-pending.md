@@ -9,7 +9,7 @@
 
 | Decision | Resolution | Rationale |
 |---|---|---|
-| Embedding model | `text-embedding-3-small` (1536 dims) | `ada-002` deprecated by OpenAI; `3-small` is ~5× cheaper, same dimensions → no schema change |
+| Embedding model | Google Gemini `gemini-embedding-001` với `outputDimensionality=1536` | Khớp cột `vector(1536)` đã có → no schema change; gọi trực tiếp qua Laravel `Http` (không cần SDK). OpenAI đã gỡ 2026-06. |
 | Reserved inventory timeout | 30 minutes | Balance between user completing payment vs. freeing stock for others |
 | Share token expiry | Never by default, revocable by scene owner | Simple; users expect shared links to keep working |
 | Monitoring | Sentry (prod errors) + Laravel Pail (local dev tail) | Telescope too heavy for prod; Sentry handles PII scrubbing |
@@ -20,7 +20,7 @@
 | Seed volume | ~200 products, 500 variants | Enough to smoke-test faceted filter + pagination |
 | DTO library | Self-written `final readonly` classes | No extra dependency; PHP 8.3 features are enough |
 | RBAC implementation | Self-implement (no `spatie/laravel-permission`) | Dependency-light; switch later if teams/guards needed |
-| Payment gateways | PayOS + Stripe | PayOS for VN QR/bank, Stripe for card + future international |
+| Payment gateways | PayOS (chỉ 1 cổng; Stripe đã gỡ 2026-06-18) | PayOS for VN QR/bank. Stripe bỏ vì chưa implement + không có access |
 | Framework | Laravel 13 (PHP 8.3+, 8.4 recommended) | Latest stable; minimal breaking changes from 12 |
 
 ---
@@ -42,18 +42,10 @@ Decisions needed **before** writing the corresponding feature.
 
 **Blocks:** Catalog search implementation.
 
-### 2. Default gateway at checkout
+### 2. ~~Default gateway at checkout~~ — RESOLVED (2026-06-18)
 
-**Context:** Both PayOS and Stripe are active. Who picks which at checkout?
-
-**Options:**
-- **A.** User picks manually at checkout step.
-- **B.** Frontend auto-routes: PayOS for VN locale/currency, Stripe for non-VN.
-- **C.** Show both; user picks; remember last choice on user profile.
-
-**Trade-off:** A is simplest, B is lowest friction but assumes locale = intent, C is best UX but more UI work.
-
-**Blocks:** `POST /orders/{id}/payment-session` endpoint contract with frontend.
+**Resolved:** Chỉ còn 1 cổng PayOS (Stripe đã gỡ) → không còn lựa chọn. FE hiển thị tĩnh
+"PayOS", `payment-session` luôn gửi `gateway=payos`.
 
 ---
 
@@ -87,7 +79,7 @@ Decisions needed **before** writing the corresponding feature.
 
 ### 5. Refund UX for PayOS
 
-**Context:** PayOS refund is typically manual (admin processes bank reversal). Stripe is programmatic.
+**Context:** PayOS refund is typically manual (admin processes bank reversal). (PayOS là cổng duy nhất từ 2026-06-18.)
 
 **Options:**
 - **A.** Admin marks refund `pending_manual` immediately → confirms after bank reversal (2-step UX).

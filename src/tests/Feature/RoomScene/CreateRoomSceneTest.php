@@ -34,7 +34,7 @@ class CreateRoomSceneTest extends TestCase
 
     public function test_user_can_create_room_scene(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
 
         $this->actingAs($user)
             ->postJson('/api/room-scenes', $this->payload())
@@ -52,7 +52,7 @@ class CreateRoomSceneTest extends TestCase
 
     public function test_user_can_create_room_scene_with_items(): void
     {
-        $user    = User::factory()->create();
+        $user    = User::factory()->verified()->create();
         $variant = ProductVariant::factory()->create();
 
         $this->actingAs($user)
@@ -82,7 +82,7 @@ class CreateRoomSceneTest extends TestCase
 
     public function test_create_fails_without_name(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
 
         $this->actingAs($user)
             ->postJson('/api/room-scenes', $this->payload(['name' => null]))
@@ -93,7 +93,7 @@ class CreateRoomSceneTest extends TestCase
 
     public function test_create_fails_without_dimensions(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
 
         $this->actingAs($user)
             ->postJson('/api/room-scenes', $this->payload(['width' => null, 'depth' => null, 'height' => null]))
@@ -104,7 +104,7 @@ class CreateRoomSceneTest extends TestCase
 
     public function test_create_fails_with_nonexistent_variant(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
 
         $this->actingAs($user)
             ->postJson('/api/room-scenes', $this->payload([
@@ -119,7 +119,7 @@ class CreateRoomSceneTest extends TestCase
 
     public function test_create_response_does_not_leak_user_id(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
 
         $this->actingAs($user)
             ->postJson('/api/room-scenes', $this->payload())

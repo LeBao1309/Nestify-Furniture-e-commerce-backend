@@ -9,10 +9,10 @@ use App\Actions\ConsumeVoucher;
 use App\Actions\ReleaseInventory;
 use App\Actions\ReleaseVoucher;
 use App\Actions\ReserveInventory;
+use App\Actions\RestockInventory;
 use App\Actions\SnapshotOrderData;
 use App\DTOs\OrderCreateDTO;
 use App\Enums\OrderStatus;
-use App\Events\OrderPlaced;
 use App\Exceptions\InsufficientStockException;
 use App\Exceptions\InvalidOrderTransitionException;
 use App\Exceptions\VoucherExhaustedException;
@@ -27,13 +27,14 @@ use Illuminate\Support\Facades\Log;
 class OrderService
 {
     public function __construct(
-        private readonly CartService        $cartService,
-        private readonly ReserveInventory   $reserveInventory,
-        private readonly ApplyVoucher       $applyVoucher,
-        private readonly ConsumeVoucher     $consumeVoucher,
-        private readonly ReleaseVoucher     $releaseVoucher,
-        private readonly SnapshotOrderData  $snapshotOrder,
-        private readonly ReleaseInventory   $releaseInventory,
+        private readonly CartService $cartService,
+        private readonly ReserveInventory $reserveInventory,
+        private readonly ApplyVoucher $applyVoucher,
+        private readonly ConsumeVoucher $consumeVoucher,
+        private readonly ReleaseVoucher $releaseVoucher,
+        private readonly SnapshotOrderData $snapshotOrder,
+        private readonly ReleaseInventory $releaseInventory,
+        private readonly RestockInventory $restockInventory,
     ) {}
 
     /**
@@ -65,24 +66,24 @@ class OrderService
             }
 
             // Calculate subtotal from snapshotted prices
-            $subtotal  = $cart->items->sum(fn ($i) => $i->unit_price_snapshot * $i->quantity);
-            $discount  = 0;
+            $subtotal = $cart->items->sum(fn ($i) => $i->unit_price_snapshot * $i->quantity);
+            $discount = 0;
             $voucherId = null;
 
             // Apply voucher if provided — throws VoucherExhaustedException/VoucherNotApplicableException
             if ($dto->voucherCode) {
-                $result    = $this->applyVoucher->execute($dto->voucherCode, (float) $subtotal, $user->id);
-                $discount  = $result['discount_amount'];
+                $result = $this->applyVoucher->execute($dto->voucherCode, (float) $subtotal, $user->id);
+                $discount = $result['discount_amount'];
                 $voucherId = $result['voucher_id'];
             }
 
             $order = $user->orders()->create([
-                'voucher_id'      => $voucherId,
-                'status'          => OrderStatus::PendingPayment,
-                'subtotal'        => $subtotal,
+                'voucher_id' => $voucherId,
+                'status' => OrderStatus::PendingPayment,
+                'subtotal' => $subtotal,
                 'discount_amount' => $discount,
-                'total'           => max(0, $subtotal - $discount),
-                'notes'           => $dto->notes,
+                'total' => max(0, $subtotal - $discount),
+                'notes' => $dto->notes,
             ]);
 
             // Consume the voucher now that we have an order to attach the usage to.
@@ -96,9 +97,6 @@ class OrderService
 
             // Clear cart after successful checkout
             $this->cartService->clearAfterCheckout($cart);
-
-            // Dispatch event AFTER transaction commits (via afterCommit on the event)
-            OrderPlaced::dispatch($order);
 
             return $order->load(['items', 'shippingAddress']);
         });
@@ -124,22 +122,40 @@ class OrderService
         );
 
         return DB::transaction(function () use ($order) {
-            // Release reserved inventory
-            foreach ($order->items as $item) {
-                if ($item->variant_id) {
-                    $this->releaseInventory->execute($item->variant_id, $item->quantity);
-                }
-            }
-
-            // Refund the voucher use so a cancelled order doesn't burn capacity.
-            if ($order->voucher_id) {
-                $this->releaseVoucher->execute($order->voucher_id, $order->id);
-            }
+            $this->reverseOrderHolds($order);
 
             $order->update(['status' => OrderStatus::Cancelled]);
 
             return $order->fresh();
         });
+    }
+
+    /**
+     * Undo the inventory + voucher side-effects of an order being cancelled.
+     * Inspects the order's CURRENT (pre-cancel) status: a paid order had its stock
+     * committed so it must be restocked; a still-pending order only held a
+     * reservation so that reservation is released. The voucher use is always
+     * refunded (idempotent). Must run inside the cancelling transaction.
+     */
+    private function reverseOrderHolds(Order $order): void
+    {
+        $order->loadMissing('items');
+
+        foreach ($order->items as $item) {
+            if (! $item->variant_id) {
+                continue;
+            }
+
+            if ($order->status === OrderStatus::Paid) {
+                $this->restockInventory->execute($item->variant_id, $item->quantity);
+            } else {
+                $this->releaseInventory->execute($item->variant_id, $item->quantity);
+            }
+        }
+
+        if ($order->voucher_id) {
+            $this->releaseVoucher->execute($order->voucher_id, $order->id);
+        }
     }
 
     /**
@@ -175,9 +191,9 @@ class OrderService
     {
         $allowedTransitions = [
             OrderStatus::PendingPayment->value => [OrderStatus::Cancelled->value],
-            OrderStatus::Paid->value           => [OrderStatus::Processing->value, OrderStatus::Cancelled->value],
-            OrderStatus::Processing->value     => [OrderStatus::Shipped->value],
-            OrderStatus::Shipped->value        => [OrderStatus::Delivered->value],
+            OrderStatus::Paid->value => [OrderStatus::Processing->value, OrderStatus::Cancelled->value],
+            OrderStatus::Processing->value => [OrderStatus::Shipped->value],
+            OrderStatus::Shipped->value => [OrderStatus::Delivered->value],
         ];
 
         $currentStatus = $order->status->value;
@@ -189,16 +205,23 @@ class OrderService
         Log::info('[Order] transition', ['order_id' => $order->id, 'from' => $currentStatus, 'to' => $newStatus]);
 
         return DB::transaction(function () use ($order, $currentStatus, $newStatus) {
+            // Cancelling must unwind inventory + voucher, just like owner cancel()
+            // and the expiry sweep — otherwise reserved/sold stock leaks and voucher
+            // capacity stays burned.
+            if ($newStatus === OrderStatus::Cancelled->value) {
+                $this->reverseOrderHolds($order);
+            }
+
             $order->update(['status' => $newStatus]);
 
             AuditLog::create([
-                'user_id'     => auth()->id(),
-                'action'      => 'order.status_transition',
+                'user_id' => auth()->id(),
+                'action' => 'order.status_transition',
                 'entity_type' => 'order',
-                'entity_id'   => $order->id,
-                'old_values'  => ['status' => $currentStatus],
-                'new_values'  => ['status' => $newStatus],
-                'ip_address'  => request()->ip(),
+                'entity_id' => $order->id,
+                'old_values' => ['status' => $currentStatus],
+                'new_values' => ['status' => $newStatus],
+                'ip_address' => request()->ip(),
             ]);
 
             return $order->fresh(['items', 'shippingAddress']);

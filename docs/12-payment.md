@@ -1,14 +1,19 @@
 # 12 — Payment
 
 > **Status:** Reference.
-> **Last updated:** 2026-04-16
+> **Last updated:** 2026-06-18
 > **See also:** [`06-api.md`](06-api.md), [`08-security.md`](08-security.md).
+>
+> **2026-06-18:** Stripe đã được gỡ bỏ — chỉ còn PayOS. (Stripe `createSession` vốn là
+> stub chưa implement, và dự án không có Stripe access.)
 
 ---
 
 ## Gateway strategy
 
-**Two active adapters:** PayOS (primary for Vietnamese users, QR code + bank transfer, VND) and Stripe (card, multi-currency, future international). Both registered at boot; user picks at checkout or frontend auto-routes (default-gateway decision is P0-open — see `decisions-pending.md`).
+**Single adapter:** PayOS (QR code + bank transfer, VND) — cổng thanh toán duy nhất.
+Kiến trúc adapter (`PaymentGateway` interface + `PaymentGatewayRegistry`) vẫn giữ để dễ
+thêm cổng khác sau này, nhưng hiện chỉ đăng ký PayOS ở boot.
 
 ---
 
@@ -59,7 +64,6 @@ interface PaymentGateway
 Implementations:
 
 - `App\Services\Payment\PayOsGateway`
-- `App\Services\Payment\StripeGateway`
 
 Resolved via `PaymentGatewayRegistry` keyed by `slug()`.
 
@@ -70,18 +74,13 @@ Resolved via `PaymentGatewayRegistry` keyed by `slug()`.
 `.env`:
 
 ```
-PAYMENT_GATEWAYS=payos,stripe
+PAYMENT_GATEWAYS=payos
 
 PAYOS_CLIENT_ID=
 PAYOS_API_KEY=
 PAYOS_CHECKSUM_KEY=
 PAYOS_RETURN_URL=${FRONTEND_URL}/checkout/return
 PAYOS_CANCEL_URL=${FRONTEND_URL}/checkout/cancel
-
-STRIPE_PUBLIC_KEY=
-STRIPE_SECRET_KEY=
-STRIPE_WEBHOOK_SECRET=
-STRIPE_CURRENCY=vnd
 ```
 
 `config/payment.php`:
@@ -97,13 +96,6 @@ return [
         'return_url'   => env('PAYOS_RETURN_URL'),
         'cancel_url'   => env('PAYOS_CANCEL_URL'),
     ],
-
-    'stripe' => [
-        'public_key'     => env('STRIPE_PUBLIC_KEY'),
-        'secret_key'     => env('STRIPE_SECRET_KEY'),
-        'webhook_secret' => env('STRIPE_WEBHOOK_SECRET'),
-        'currency'       => env('STRIPE_CURRENCY', 'vnd'),
-    ],
 ];
 ```
 
@@ -116,7 +108,7 @@ sequenceDiagram
     actor Customer
     participant FE as Frontend SPA
     participant App as Laravel App
-    participant GW as Gateway (PayOS/Stripe)
+    participant GW as Gateway (PayOS)
     participant DB as DB
 
     Customer->>FE: Checkout
@@ -170,7 +162,7 @@ stateDiagram-v2
 ```
 POST /api/orders/{id}/payment-session
 Authorization: Bearer <token>
-Body: { "gateway": "payos" | "stripe", "return_url": "https://..." }
+Body: { "gateway": "payos", "return_url": "https://..." }
 
 200 OK:
 {
@@ -212,12 +204,6 @@ Body: { "gateway": "payos" | "stripe", "return_url": "https://..." }
 }
 ```
 
-### Stripe — `POST /api/webhooks/payment/stripe`
-
-- **Signature:** `Stripe-Signature` header.
-- **Verify:** `Stripe\Webhook::constructEvent($payload, $header, STRIPE_WEBHOOK_SECRET)` (throws if invalid).
-- Relevant event types: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `charge.refunded`.
-
 ### Shared logic
 
 - Public routes (no auth middleware).
@@ -257,17 +243,11 @@ Body: { "amount": 500000, "reason": "..." }
 
 Permission: `refund`. Policy: order must be `paid`, amount ≤ `total - already_refunded`.
 
-### PayOS flow (manual)
+### PayOS refund (manual)
 
-1. Create `refund` record with `status='pending_manual'`.
-2. Admin processes bank reversal externally.
-3. Admin confirms: `PATCH /api/admin/refunds/{id}/confirm` → `status='success'`.
-
-### Stripe flow (programmatic)
-
-1. Create `refund` record with `status='pending'`.
-2. Dispatch `ProcessStripeRefund` job → calls Stripe API.
-3. Job success → `status='success'`. Job failure → `status='failed'` with error.
+PayOS không hỗ trợ hoàn tiền tự động qua API → admin xử lý hoàn tiền bằng chuyển khoản
+ngân hàng ngoài hệ thống, sau đó gọi endpoint refund để ghi nhận. `PaymentService::refund()`
+cộng dồn `payments.refunded_amount` + cập nhật trạng thái (xem "State update").
 
 ### State update
 
@@ -286,23 +266,22 @@ Writes an `audit_logs` row with action `payment.refund` (old/new `refunded_amoun
 
 Job `ReconcilePayments` (scheduled 03:00 daily):
 
-1. Fetch gateway transactions for prior day (PayOS + Stripe).
+1. Fetch gateway transactions for prior day (PayOS).
 2. For each gateway tx: find matching `payments` row.
 3. Mismatch (amount, status) → log `payment.reconciliation.mismatch` at `critical` level + Sentry alert.
 4. No-op if all match.
 
-Stripe API supports this natively. PayOS: use their admin API or CSV export (check current PayOS capabilities when implementing).
+PayOS: use their admin API or CSV export (check current PayOS capabilities when implementing).
 
 ---
 
 ## Testing
 
-- Unit: signature verifier (both gateways) with crafted payloads.
-- Feature: happy path with `PayosFakeGateway` / `StripeFakeGateway`.
+- Unit: signature verifier (PayOS) with crafted payloads.
+- Feature: happy path webhook (`PayosWebhookTest`) — paid, commit tồn kho, idempotency.
 - Feature: invalid signature → 400.
 - Feature: duplicate callback idempotent.
 - Feature: reservation release after 30 min (manipulate `created_at`).
-- Integration (gated `PAYMENT_TEST_INTEGRATION=1`): real sandbox round-trip for each gateway.
 
 Fakes:
 
@@ -341,4 +320,5 @@ class PayosFakeGateway implements PaymentGateway
 
 ## Open questions
 
-Đã close: 2 gateways (PayOS + Stripe), adapter interface, webhook idempotency. Còn open: default gateway at checkout (user picks vs. auto-route), PayOS refund UX — xem [`decisions-pending.md`](decisions-pending.md).
+Đã close: 1 gateway duy nhất (PayOS — Stripe đã gỡ), adapter interface, webhook idempotency.
+Còn open: PayOS refund UX — xem [`decisions-pending.md`](decisions-pending.md).

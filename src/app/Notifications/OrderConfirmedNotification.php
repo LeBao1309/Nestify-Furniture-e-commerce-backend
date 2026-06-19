@@ -1,15 +1,43 @@
 <?php
-namespace App\Notifications;
-use App\Models\Order;
-use Illuminate\Notifications\Notification;
-use Illuminate\Notifications\Messages\MailMessage;
 
-class OrderConfirmedNotification extends Notification
+declare(strict_types=1);
+
+namespace App\Notifications;
+
+use App\Models\Order;
+use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Notifications\Messages\MailMessage;
+use Illuminate\Notifications\Notification;
+
+/**
+ * Sent to the customer when their order's payment is confirmed (OrderPaid).
+ * Queued so a slow/broken SMTP provider never blocks the payment callback.
+ */
+class OrderConfirmedNotification extends Notification implements ShouldQueue
 {
+    use Queueable;
+
     public function __construct(public readonly Order $order) {}
-    public function via(object $notifiable): array { return ['mail']; }
+
+    public function via(object $notifiable): array
+    {
+        return ['mail'];
+    }
+
     public function toMail(object $notifiable): MailMessage
     {
-        return (new MailMessage)->subject('Đơn hàng của bạn đã được xác nhận')->line('TODO: implement');
+        $itemCount = (int) $this->order->items->sum('quantity');
+        $total     = number_format((float) $this->order->total, 0, ',', '.');
+        $url       = rtrim((string) config('app.frontend_url'), '/').'/orders/'.$this->order->id;
+
+        return (new MailMessage())
+            ->subject("Đơn hàng #{$this->order->id} đã được xác nhận")
+            ->greeting('Cảm ơn bạn đã mua sắm tại Nestify!')
+            ->line("Đơn hàng #{$this->order->id} của bạn đã được thanh toán thành công và đang được xử lý.")
+            ->line("Số lượng sản phẩm: {$itemCount}")
+            ->line("Tổng thanh toán: {$total}đ")
+            ->action('Xem chi tiết đơn hàng', $url)
+            ->line('Chúng tôi sẽ thông báo cho bạn khi đơn hàng được giao.');
     }
 }

@@ -48,7 +48,7 @@ class ChatTest extends TestCase
 
     public function test_chat_fails_without_message(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
 
         $this->actingAs($user)
             ->postJson('/api/ai/chat', [])
@@ -59,7 +59,7 @@ class ChatTest extends TestCase
 
     public function test_chat_fails_when_message_too_long(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
 
         $this->actingAs($user)
             ->postJson('/api/ai/chat', ['message' => str_repeat('a', 1001)])
@@ -71,7 +71,7 @@ class ChatTest extends TestCase
 
     public function test_user_receives_fallback_reply_when_no_context_found(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
         $this->fakeEmbedding();
 
         $this->actingAs($user)
@@ -83,11 +83,11 @@ class ChatTest extends TestCase
 
     public function test_chat_returns_reply_and_sources_when_context_found(): void
     {
-        $user    = User::factory()->create();
-        $product = Product::factory()->create(['name' => 'IKEA Kallax']);
+        $user = User::factory()->verified()->create();
+        $product = Product::factory()->create(['name' => 'IKEA Kallax', 'slug' => 'ikea-kallax']);
 
         Http::fake([
-            '*embedContent*'    => Http::response(['embedding' => ['values' => array_fill(0, 8, 0.01)]], 200),
+            '*embedContent*' => Http::response(['embedding' => ['values' => array_fill(0, 8, 0.01)]], 200),
             '*generateContent*' => Http::response([
                 'candidates' => [
                     ['content' => ['parts' => [['text' => 'IKEA Kallax có giá 2.500.000đ.']]]],
@@ -99,9 +99,9 @@ class ChatTest extends TestCase
             $mock->shouldReceive('execute')->andReturn(collect([
                 (object) [
                     'entity_type' => 'product',
-                    'entity_id'   => $product->id,
-                    'content'     => "{$product->name}. {$product->description}",
-                    'similarity'  => 0.9,
+                    'entity_id' => $product->id,
+                    'content' => "{$product->name}. {$product->description}",
+                    'similarity' => 0.9,
                 ],
             ]));
         });
@@ -112,14 +112,15 @@ class ChatTest extends TestCase
             ->assertJsonPath('data.reply', 'IKEA Kallax có giá 2.500.000đ.')
             ->assertJsonPath('data.sources.0.entity_type', 'product')
             ->assertJsonPath('data.sources.0.entity_id', $product->id)
-            ->assertJsonPath('data.sources.0.product_name', 'IKEA Kallax');
+            ->assertJsonPath('data.sources.0.product_name', 'IKEA Kallax')
+            ->assertJsonPath('data.sources.0.product_slug', 'ikea-kallax');
     }
 
     // ─── Failure cases ───────────────────────────────────────────────────────
 
     public function test_chat_fails_when_gemini_embedding_service_unavailable(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
 
         Http::fake([
             '*embedContent*' => Http::response(['error' => ['message' => 'invalid api key']], 500),
@@ -133,7 +134,7 @@ class ChatTest extends TestCase
 
     public function test_chat_fails_when_per_minute_budget_exceeded(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
         $this->fakeEmbedding();
 
         $minuteKey = "ai_chat:{$user->id}:m:".now()->format('YmdHi');
@@ -147,7 +148,7 @@ class ChatTest extends TestCase
 
     public function test_chat_fails_when_daily_budget_exceeded(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
         $this->fakeEmbedding();
 
         $dailyKey = "ai_chat:{$user->id}:d:".now()->format('Ymd');
@@ -163,12 +164,38 @@ class ChatTest extends TestCase
 
     public function test_chat_returns_correct_response_structure(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
         $this->fakeEmbedding();
 
         $this->actingAs($user)
             ->postJson('/api/ai/chat', ['message' => 'Sản phẩm nào bán chạy nhất?'])
             ->assertOk()
             ->assertJsonStructure(['data' => ['reply', 'sources']]);
+    }
+
+    // ─── Budget ──────────────────────────────────────────────────────────────
+
+    public function test_a_failed_completion_does_not_consume_the_budget(): void
+    {
+        $user = User::factory()->verified()->create();
+        $product = Product::factory()->create(['name' => 'IKEA Kallax']);
+
+        Http::fake([
+            '*embedContent*' => Http::response(['embedding' => ['values' => array_fill(0, 8, 0.01)]], 200),
+            '*generateContent*' => Http::response(['error' => ['message' => 'overloaded']], 500),
+        ]);
+        $this->mock(RetrieveContext::class, function ($mock) use ($product) {
+            $mock->shouldReceive('execute')->andReturn(collect([
+                (object) ['entity_type' => 'product', 'entity_id' => $product->id, 'content' => 'x', 'similarity' => 0.9],
+            ]));
+        });
+
+        $this->actingAs($user)
+            ->postJson('/api/ai/chat', ['message' => 'giá bao nhiêu?'])
+            ->assertStatus(503);
+
+        // The failed completion must be refunded — the per-minute counter is back to 0.
+        $key = "ai_chat:{$user->id}:m:".now()->format('YmdHi');
+        $this->assertSame(0, (int) Cache::get($key));
     }
 }

@@ -28,7 +28,7 @@ class PayosWebhookTest extends TestCase
 
         config(['payment.payos.checksum_key' => self::CHECKSUM_KEY]);
 
-        $user        = User::factory()->create();
+        $user        = User::factory()->verified()->create();
         $this->order = Order::factory()->create([
             'user_id' => $user->id,
             'status'  => OrderStatus::PendingPayment,

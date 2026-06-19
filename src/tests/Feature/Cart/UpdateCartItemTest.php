@@ -42,7 +42,7 @@ class UpdateCartItemTest extends TestCase
 
     public function test_user_can_update_cart_item_quantity(): void
     {
-        $user    = User::factory()->create();
+        $user    = User::factory()->verified()->create();
         $variant = ProductVariant::factory()->create(['stock_quantity' => 10, 'price' => 300000]);
         $itemId  = $this->addItemToCart($user, $variant, 1);
 
@@ -56,7 +56,7 @@ class UpdateCartItemTest extends TestCase
 
     public function test_update_returns_correct_response_structure(): void
     {
-        $user    = User::factory()->create();
+        $user    = User::factory()->verified()->create();
         $variant = ProductVariant::factory()->create(['stock_quantity' => 10, 'price' => 200000]);
         $itemId  = $this->addItemToCart($user, $variant, 1);
 
@@ -70,7 +70,7 @@ class UpdateCartItemTest extends TestCase
 
     public function test_update_fails_with_insufficient_stock(): void
     {
-        $user    = User::factory()->create();
+        $user    = User::factory()->verified()->create();
         $variant = ProductVariant::factory()->create(['stock_quantity' => 3]);
         $itemId  = $this->addItemToCart($user, $variant, 1);
 
@@ -85,8 +85,8 @@ class UpdateCartItemTest extends TestCase
 
     public function test_user_cannot_update_other_users_cart_item(): void
     {
-        $user1   = User::factory()->create();
-        $user2   = User::factory()->create();
+        $user1   = User::factory()->verified()->create();
+        $user2   = User::factory()->verified()->create();
         $variant = ProductVariant::factory()->create(['stock_quantity' => 10]);
         $itemId  = $this->addItemToCart($user1, $variant, 1);
 
@@ -98,7 +98,7 @@ class UpdateCartItemTest extends TestCase
 
     public function test_update_returns_404_for_non_existent_item(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
 
         $this->actingAs($user)
             ->patchJson('/api/cart/items/99999', ['quantity' => 2])
@@ -109,7 +109,7 @@ class UpdateCartItemTest extends TestCase
 
     public function test_validation_fails_with_zero_quantity(): void
     {
-        $user    = User::factory()->create();
+        $user    = User::factory()->verified()->create();
         $variant = ProductVariant::factory()->create(['stock_quantity' => 10]);
         $itemId  = $this->addItemToCart($user, $variant, 1);
 
@@ -120,7 +120,7 @@ class UpdateCartItemTest extends TestCase
 
     public function test_validation_fails_without_quantity(): void
     {
-        $user    = User::factory()->create();
+        $user    = User::factory()->verified()->create();
         $variant = ProductVariant::factory()->create(['stock_quantity' => 10]);
         $itemId  = $this->addItemToCart($user, $variant, 1);
 

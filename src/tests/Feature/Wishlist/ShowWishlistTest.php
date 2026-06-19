@@ -36,7 +36,7 @@ class ShowWishlistTest extends TestCase
 
     public function test_user_sees_empty_wishlist_when_none_exists(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
 
         $this->actingAs($user)
             ->getJson('/api/wishlist')
@@ -49,7 +49,7 @@ class ShowWishlistTest extends TestCase
 
     public function test_user_sees_wishlist_with_items(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
         $variant = ProductVariant::factory()->create(['price' => 500000]);
 
         $this->actingAs($user)->postJson('/api/wishlist/items', [
@@ -72,7 +72,7 @@ class ShowWishlistTest extends TestCase
 
     public function test_show_returns_correct_response_structure(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
         $variant = ProductVariant::factory()->create();
 
         $this->actingAs($user)->postJson('/api/wishlist/items', [

@@ -18,7 +18,7 @@ Nestify is an e-commerce platform for furniture and home-decor, built on a
 Laravel 13 + PostgreSQL (pgvector) backend. Customers browse a categorized
 product catalog (products with variants — SKU, price, stock, 3D model),
 manage a cart and wishlist, apply vouchers, and place orders that are paid via
-PayOS or Stripe. A "Room Scene" feature lets customers place product variants
+PayOS. A "Room Scene" feature lets customers place product variants
 into a 3D room layout and convert that layout directly into an order. Customers
 can also leave ratings/reviews (with comments) on purchased products, and chat
 with an AI shopping assistant backed by a RAG pipeline over the product
@@ -222,8 +222,8 @@ Error responses use `{ "error": { "code", "message", "details"? } }`. See
 
 #### `POST /api/orders/{id}/payment-session` — Create a payment redirect session
 - **Auth:** Sanctum + verified (own). Rate-limited to 10/min.
-- **Request:** `gateway: string, required, in:payos,stripe` · `return_url: string, required, url`
-- **Response:** `200` `{ "data": { "payment_url": "string", "gateway": "payos"|"stripe", "expires_at": "ISO8601" } }`
+- **Request:** `gateway: string, required, in:payos` · `return_url: string, required, url`
+- **Response:** `200` `{ "data": { "payment_url": "string", "gateway": "payos", "expires_at": "ISO8601" } }`
 - **Errors:** `409 ORDER_ALREADY_PAID` (order is not `pending_payment`) · `422 VALIDATION_FAILED` · `429 RATE_LIMITED`
 
 #### `POST /api/orders/{id}/cancel` — Cancel an order while `pending_payment`
@@ -232,7 +232,7 @@ Error responses use `{ "error": { "code", "message", "details"? } }`. See
 - **Response:** `200` `{ "data": OrderResource }` — `status` becomes `cancelled`
 - **Errors:** `404 NOT_FOUND` · `409` (order no longer `pending_payment`)
 
-> Payment gateway callbacks (`POST /api/webhooks/payment/payos`, `POST /api/webhooks/payment/stripe`) and `POST /api/webhooks/cloudinary` are server-to-server only — FE never calls these.
+> Payment gateway callbacks (`POST /api/webhooks/payment/payos`) and `POST /api/webhooks/cloudinary` are server-to-server only — FE never calls these.
 
 ---
 
@@ -348,7 +348,8 @@ voucher-listing endpoint; voucher CRUD is admin-only (see Admin/Vouchers).
 #### `POST /api/ai/chat` — Send a chatbot message (RAG over the product catalog)
 - **Auth:** Sanctum + verified. Rate-limited to 10/min + 50/day per user.
 - **Request:** `message: string, required, min:1, max:1000`
-- **Response:** `200` `{ "data": { "reply": "string", "sources": [{ "entity_type": "string", "entity_id": "number", "product_name"?: "string" }] } }`
+- **Response:** `200` `{ "data": { "reply": "string", "sources": [{ "entity_type": "string", "entity_id": "number", "product_name"?: "string", "product_slug"?: "string" }] } }`
+  - `product_name` / `product_slug` chỉ có khi `entity_type === "product"`; link tới trang sản phẩm qua `/p/{product_slug}`.
 - **Errors:** `429 AI_TOKEN_BUDGET_EXCEEDED` (daily/per-minute budget exceeded) · `5xx` (AI provider unavailable)
 
 ---
@@ -430,7 +431,7 @@ Requires `auth:sanctum` + permission `manage_products`.
 - **Response:** `204 No Content`
 - **Errors:** `404 NOT_FOUND`
 
-> Note: `Route::apiResource` also registers `GET /api/admin/categories/{id}` and `GET /api/admin/products/{id}`, but neither controller implements `show()` — do not rely on these two routes (see `BE_REVIEW_NOTES.md`).
+> Note: `GET /api/admin/products/{id}` **is** implemented (returns the product with `category`, `variants`, `media`) — used by the admin edit page on deep-link/refresh. `GET /api/admin/categories/{id}` is intentionally **not** registered (`apiResource(...)->except(['show'])`); the FE never needs it.
 
 ---
 

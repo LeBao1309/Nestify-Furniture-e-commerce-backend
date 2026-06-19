@@ -31,7 +31,7 @@ class StoreReviewTest extends TestCase
 
     public function test_user_can_review_a_delivered_product(): void
     {
-        $user    = User::factory()->create();
+        $user    = User::factory()->verified()->create();
         $product = Product::factory()->create();
         $order   = $this->createDeliveredOrder($user, $product);
 
@@ -72,7 +72,7 @@ class StoreReviewTest extends TestCase
 
     public function test_create_review_fails_without_required_fields(): void
     {
-        $user    = User::factory()->create();
+        $user    = User::factory()->verified()->create();
         $product = Product::factory()->create();
 
         $this->actingAs($user)
@@ -85,7 +85,7 @@ class StoreReviewTest extends TestCase
 
     public function test_create_review_fails_without_verified_purchase(): void
     {
-        $user    = User::factory()->create();
+        $user    = User::factory()->verified()->create();
         $product = Product::factory()->create();
         $order   = Order::factory()->create(['user_id' => $user->id]); // pending_payment, no items
 
@@ -106,7 +106,7 @@ class StoreReviewTest extends TestCase
 
     public function test_create_review_fails_with_duplicate(): void
     {
-        $user    = User::factory()->create();
+        $user    = User::factory()->verified()->create();
         $product = Product::factory()->create();
         $order   = $this->createDeliveredOrder($user, $product);
 
@@ -129,7 +129,7 @@ class StoreReviewTest extends TestCase
 
     public function test_create_review_fails_for_nonexistent_product(): void
     {
-        $user  = User::factory()->create();
+        $user  = User::factory()->verified()->create();
         $order = Order::factory()->delivered()->create(['user_id' => $user->id]);
 
         $this->actingAs($user)
@@ -146,7 +146,7 @@ class StoreReviewTest extends TestCase
 
     public function test_create_review_returns_correct_response_structure(): void
     {
-        $user    = User::factory()->create();
+        $user    = User::factory()->verified()->create();
         $product = Product::factory()->create();
         $order   = $this->createDeliveredOrder($user, $product);
 

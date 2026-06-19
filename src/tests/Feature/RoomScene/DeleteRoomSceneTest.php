@@ -26,7 +26,7 @@ class DeleteRoomSceneTest extends TestCase
 
     public function test_user_can_delete_own_scene(): void
     {
-        $user  = User::factory()->create();
+        $user  = User::factory()->verified()->create();
         $scene = RoomScene::factory()->create(['user_id' => $user->id]);
 
         $this->actingAs($user)
@@ -40,8 +40,8 @@ class DeleteRoomSceneTest extends TestCase
 
     public function test_user_cannot_delete_others_scene(): void
     {
-        $owner = User::factory()->create();
-        $user  = User::factory()->create();
+        $owner = User::factory()->verified()->create();
+        $user  = User::factory()->verified()->create();
         $scene = RoomScene::factory()->create(['user_id' => $owner->id]);
 
         $this->actingAs($user)
@@ -54,7 +54,7 @@ class DeleteRoomSceneTest extends TestCase
 
     public function test_delete_nonexistent_scene_returns_not_found(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
 
         $this->actingAs($user)
             ->deleteJson('/api/room-scenes/999999')

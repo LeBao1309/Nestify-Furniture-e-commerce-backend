@@ -47,7 +47,7 @@ Why Pest: more readable spec-style tests, same PHPUnit underneath. Use `it(...)`
 
 ### Integration (`tests/Integration/`)
 
-- External adapters: OpenAI, Cloudinary, PayOS, Stripe.
+- External adapters: Gemini, Cloudinary, PayOS.
 - Uses recorded fixtures (Saloon-style or hand-rolled).
 - Contract tests against sandbox endpoints — **off by default**, enable with `PAYMENT_TEST_INTEGRATION=1` env.
 - Never run in CI.
@@ -165,27 +165,30 @@ Requires `pcntl` ext (already in Docker image per `02-tech-stack.md`).
 
 ## Fixtures for external services
 
-### OpenAI
+### Gemini
 
-`tests/Fixtures/openai/` — recorded JSON responses.
+Gemini được gọi trực tiếp qua Laravel `Http` client (không có SDK) → fake bằng `Http::fake()` khớp theo URL endpoint (`embedContent` / `generateContent`):
 
 ```php
-use OpenAI\Laravel\Facades\OpenAI;
+use Illuminate\Support\Facades\Http;
 
-OpenAI::fake([
-    ChatResponse::fake([
-        'choices' => [
-            ['message' => ['content' => 'Sản phẩm này làm từ gỗ sồi...']]
-        ]
-    ])
+Http::fake([
+    '*embedContent*' => Http::response([
+        'embedding' => ['values' => array_fill(0, 1536, 0.01)],
+    ], 200),
+    '*generateContent*' => Http::response([
+        'candidates' => [[
+            'content' => ['parts' => [['text' => 'Sản phẩm này làm từ gỗ sồi...']]],
+        ]],
+    ], 200),
 ]);
 ```
 
-Record once from real API, commit fixture, use offline thereafter.
+Pattern khớp theo URL nên không lệ thuộc base_url/model cụ thể. Xem `tests/Feature/Ai/ChatTest.php` (helper `fakeEmbedding()`) và `ProcessOutboxEventsTest.php`.
 
-### PayOS / Stripe
+### PayOS
 
-`PayosFakeGateway` and `StripeFakeGateway` in `tests/Fakes/`. Deterministic, returns fixed `tx_id`. Register in test service container:
+`PayosFakeGateway` in `tests/Fakes/`. Deterministic, returns fixed `tx_id`. Register in test service container:
 
 ```php
 $this->app->bind(PaymentGateway::class, fn () => new PayosFakeGateway);
