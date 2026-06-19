@@ -107,8 +107,8 @@ ENV_FILE=/opt/nestify/.env
 
 umask 077
 {
-  for key in APP_KEY DB_PASSWORD OPENAI_API_KEY PAYOS_API_KEY PAYOS_CHECKSUM_KEY \
-             STRIPE_SECRET_KEY STRIPE_WEBHOOK_SECRET CLOUDINARY_API_SECRET SENTRY_LARAVEL_DSN; do
+  for key in APP_KEY DB_PASSWORD GEMINI_API_KEY PAYOS_API_KEY PAYOS_CHECKSUM_KEY \
+             CLOUDINARY_API_SECRET SENTRY_LARAVEL_DSN; do
     value=$(az keyvault secret show --vault-name "$VAULT" --name "$key" --query value -o tsv)
     echo "${key}=${value}"
   done

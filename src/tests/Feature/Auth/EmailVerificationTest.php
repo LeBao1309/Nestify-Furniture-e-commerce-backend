@@ -72,7 +72,7 @@ class EmailVerificationTest extends TestCase
 
     public function test_verifying_an_already_verified_user_is_idempotent(): void
     {
-        $user = User::factory()->create(); // factory verifies by default
+        $user = User::factory()->verified()->create(); // factory verifies by default
 
         $this->postJson('/api/auth/verify-email', $this->verifyPayload($user))->assertOk();
 
@@ -104,7 +104,7 @@ class EmailVerificationTest extends TestCase
     public function test_resend_does_nothing_for_an_already_verified_user(): void
     {
         Notification::fake();
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
         Sanctum::actingAs($user);
 
         $this->postJson('/api/auth/email/verification-notification')

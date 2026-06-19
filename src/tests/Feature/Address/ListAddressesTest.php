@@ -36,7 +36,7 @@ class ListAddressesTest extends TestCase
 
     public function test_user_can_list_only_own_addresses(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
         Address::factory()->count(2)->create(['user_id' => $user->id]);
         Address::factory()->create(); // address của user khác
 
@@ -48,7 +48,7 @@ class ListAddressesTest extends TestCase
 
     public function test_default_address_is_listed_first(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
         $other = Address::factory()->create(['user_id' => $user->id, 'is_default' => false]);
         $default = Address::factory()->create(['user_id' => $user->id, 'is_default' => true]);
 
@@ -64,7 +64,7 @@ class ListAddressesTest extends TestCase
 
     public function test_returns_empty_list_when_user_has_no_addresses(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
 
         $this->actingAs($user)
             ->getJson('/api/addresses')
@@ -76,7 +76,7 @@ class ListAddressesTest extends TestCase
 
     public function test_list_returns_correct_response_structure(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
         Address::factory()->create(['user_id' => $user->id]);
 
         $this->actingAs($user)

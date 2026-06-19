@@ -46,7 +46,7 @@ class ApplyVoucherTest extends TestCase
 
     public function test_user_can_apply_fixed_voucher(): void
     {
-        $user    = User::factory()->create();
+        $user    = User::factory()->verified()->create();
         $voucher = Voucher::factory()->create(['value' => 50000, 'min_order_value' => 0]);
 
         $this->createCartWithItem($user, 500000);
@@ -60,7 +60,7 @@ class ApplyVoucherTest extends TestCase
 
     public function test_user_can_apply_percentage_voucher(): void
     {
-        $user    = User::factory()->create();
+        $user    = User::factory()->verified()->create();
         $voucher = Voucher::factory()->percentage()->create([
             'value'        => 20,
             'max_discount' => 200000,
@@ -78,7 +78,7 @@ class ApplyVoucherTest extends TestCase
 
     public function test_apply_voucher_fails_with_invalid_code(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
         $this->createCartWithItem($user);
 
         $this->actingAs($user)
@@ -89,7 +89,7 @@ class ApplyVoucherTest extends TestCase
 
     public function test_apply_voucher_fails_when_exhausted(): void
     {
-        $user    = User::factory()->create();
+        $user    = User::factory()->verified()->create();
         $voucher = Voucher::factory()->exhausted()->create();
 
         $this->createCartWithItem($user);
@@ -101,7 +101,7 @@ class ApplyVoucherTest extends TestCase
 
     public function test_apply_voucher_fails_below_min_order_value(): void
     {
-        $user    = User::factory()->create();
+        $user    = User::factory()->verified()->create();
         $voucher = Voucher::factory()->create(['min_order_value' => 1000000]);
 
         $this->createCartWithItem($user, 500000); // Below 1,000,000
@@ -114,7 +114,7 @@ class ApplyVoucherTest extends TestCase
 
     public function test_apply_voucher_fails_when_expired(): void
     {
-        $user    = User::factory()->create();
+        $user    = User::factory()->verified()->create();
         $voucher = Voucher::factory()->expired()->create();
 
         $this->createCartWithItem($user);
@@ -128,7 +128,7 @@ class ApplyVoucherTest extends TestCase
 
     public function test_validation_fails_without_code(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
 
         $this->actingAs($user)
             ->postJson('/api/cart/apply-voucher', [])
@@ -137,7 +137,7 @@ class ApplyVoucherTest extends TestCase
 
     public function test_validation_fails_with_code_too_long(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
 
         $this->actingAs($user)
             ->postJson('/api/cart/apply-voucher', ['code' => str_repeat('A', 51)])

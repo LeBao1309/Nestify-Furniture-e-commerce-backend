@@ -35,7 +35,7 @@ class CreateOrderTest extends TestCase
 
     public function test_user_can_create_order_from_cart(): void
     {
-        $user    = User::factory()->create();
+        $user    = User::factory()->verified()->create();
         $address = Address::factory()->create(['user_id' => $user->id]);
         $variant = ProductVariant::factory()->create([
             'price'          => 500000,
@@ -75,7 +75,7 @@ class CreateOrderTest extends TestCase
 
     public function test_order_creates_variant_snapshot(): void
     {
-        $user    = User::factory()->create();
+        $user    = User::factory()->verified()->create();
         $address = Address::factory()->create(['user_id' => $user->id]);
         $variant = ProductVariant::factory()->create([
             'price'          => 300000,
@@ -101,7 +101,7 @@ class CreateOrderTest extends TestCase
 
     public function test_order_creates_shipping_address_snapshot(): void
     {
-        $user    = User::factory()->create();
+        $user    = User::factory()->verified()->create();
         $address = Address::factory()->create([
             'user_id'        => $user->id,
             'recipient_name' => 'Nguyen Van A',
@@ -129,7 +129,7 @@ class CreateOrderTest extends TestCase
 
     public function test_order_reserves_inventory(): void
     {
-        $user    = User::factory()->create();
+        $user    = User::factory()->verified()->create();
         $address = Address::factory()->create(['user_id' => $user->id]);
         $variant = ProductVariant::factory()->create([
             'stock_quantity'    => 10,
@@ -160,7 +160,7 @@ class CreateOrderTest extends TestCase
 
     public function test_order_fails_with_empty_cart(): void
     {
-        $user    = User::factory()->create();
+        $user    = User::factory()->verified()->create();
         $address = Address::factory()->create(['user_id' => $user->id]);
 
         $this->actingAs($user)
@@ -170,7 +170,7 @@ class CreateOrderTest extends TestCase
 
     public function test_order_fails_with_insufficient_stock(): void
     {
-        $user    = User::factory()->create();
+        $user    = User::factory()->verified()->create();
         $address = Address::factory()->create(['user_id' => $user->id]);
         $variant = ProductVariant::factory()->outOfStock()->create(['price' => 100000]);
 
@@ -190,8 +190,8 @@ class CreateOrderTest extends TestCase
 
     public function test_order_fails_with_address_of_another_user(): void
     {
-        $user      = User::factory()->create();
-        $otherUser = User::factory()->create();
+        $user      = User::factory()->verified()->create();
+        $otherUser = User::factory()->verified()->create();
         $address   = Address::factory()->create(['user_id' => $otherUser->id]);
         $variant   = ProductVariant::factory()->create(['stock_quantity' => 10, 'price' => 100000]);
 
@@ -212,7 +212,7 @@ class CreateOrderTest extends TestCase
 
     public function test_validation_fails_without_address_id(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
 
         $this->actingAs($user)
             ->postJson('/api/orders', ['source' => 'cart'])
@@ -221,7 +221,7 @@ class CreateOrderTest extends TestCase
 
     public function test_validation_fails_without_source(): void
     {
-        $user    = User::factory()->create();
+        $user    = User::factory()->verified()->create();
         $address = Address::factory()->create(['user_id' => $user->id]);
 
         $this->actingAs($user)
@@ -231,7 +231,7 @@ class CreateOrderTest extends TestCase
 
     public function test_validation_fails_with_invalid_source(): void
     {
-        $user    = User::factory()->create();
+        $user    = User::factory()->verified()->create();
         $address = Address::factory()->create(['user_id' => $user->id]);
 
         $this->actingAs($user)
@@ -243,7 +243,7 @@ class CreateOrderTest extends TestCase
 
     public function test_create_order_does_not_leak_internal_fields(): void
     {
-        $user    = User::factory()->create();
+        $user    = User::factory()->verified()->create();
         $address = Address::factory()->create(['user_id' => $user->id]);
         $variant = ProductVariant::factory()->create(['stock_quantity' => 5, 'price' => 100000]);
 

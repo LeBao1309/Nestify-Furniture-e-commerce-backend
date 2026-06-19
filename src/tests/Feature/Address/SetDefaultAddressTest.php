@@ -25,7 +25,7 @@ class SetDefaultAddressTest extends TestCase
 
     public function test_user_cannot_set_default_for_another_users_address(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
         $other = Address::factory()->create(['is_default' => false]);
 
         $this->actingAs($user)
@@ -40,7 +40,7 @@ class SetDefaultAddressTest extends TestCase
 
     public function test_user_can_set_default_address_and_old_default_is_unset(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
         $addr1 = Address::factory()->create(['user_id' => $user->id, 'is_default' => true]);
         $addr2 = Address::factory()->create(['user_id' => $user->id, 'is_default' => false]);
 
@@ -57,7 +57,7 @@ class SetDefaultAddressTest extends TestCase
 
     public function test_set_default_returns_404_for_non_existent_address(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
 
         $this->actingAs($user)
             ->patchJson('/api/addresses/999999/default')
@@ -69,7 +69,7 @@ class SetDefaultAddressTest extends TestCase
 
     public function test_set_default_returns_correct_response_structure(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
         $address = Address::factory()->create(['user_id' => $user->id, 'is_default' => false]);
 
         $this->actingAs($user)

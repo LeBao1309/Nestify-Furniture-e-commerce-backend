@@ -34,8 +34,8 @@ class RemoveWishlistItemTest extends TestCase
 
     public function test_user_cannot_remove_other_users_wishlist_item(): void
     {
-        $user1 = User::factory()->create();
-        $user2 = User::factory()->create();
+        $user1 = User::factory()->verified()->create();
+        $user2 = User::factory()->verified()->create();
         $variant = ProductVariant::factory()->create();
         $itemId = $this->addItem($user1, $variant);
 
@@ -51,7 +51,7 @@ class RemoveWishlistItemTest extends TestCase
 
     public function test_user_can_remove_item_from_wishlist(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
         $variant = ProductVariant::factory()->create();
         $itemId = $this->addItem($user, $variant);
 
@@ -66,7 +66,7 @@ class RemoveWishlistItemTest extends TestCase
 
     public function test_remove_returns_404_for_non_existent_item(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
 
         $this->actingAs($user)
             ->deleteJson('/api/wishlist/items/999999')
@@ -78,7 +78,7 @@ class RemoveWishlistItemTest extends TestCase
 
     public function test_remove_returns_no_content_on_success(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
         $variant = ProductVariant::factory()->create();
         $itemId = $this->addItem($user, $variant);
 

@@ -37,7 +37,7 @@ class AddWishlistItemTest extends TestCase
 
     public function test_user_can_add_item_to_wishlist(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
         $variant = ProductVariant::factory()->create();
 
         $this->actingAs($user)
@@ -54,7 +54,7 @@ class AddWishlistItemTest extends TestCase
 
     public function test_user_can_add_item_with_notify_on_restock_disabled(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
         $variant = ProductVariant::factory()->create();
 
         $this->actingAs($user)
@@ -75,7 +75,7 @@ class AddWishlistItemTest extends TestCase
 
     public function test_adding_same_variant_twice_is_idempotent(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
         $variant = ProductVariant::factory()->create();
 
         $this->actingAs($user)
@@ -93,7 +93,7 @@ class AddWishlistItemTest extends TestCase
 
     public function test_add_item_fails_when_variant_id_missing(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
 
         $this->actingAs($user)
             ->postJson('/api/wishlist/items', [])
@@ -102,7 +102,7 @@ class AddWishlistItemTest extends TestCase
 
     public function test_add_item_fails_when_variant_does_not_exist(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
 
         $this->actingAs($user)
             ->postJson('/api/wishlist/items', ['variant_id' => 999999])
@@ -111,7 +111,7 @@ class AddWishlistItemTest extends TestCase
 
     public function test_add_item_fails_when_notify_on_restock_is_not_boolean(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
         $variant = ProductVariant::factory()->create();
 
         $this->actingAs($user)
@@ -126,7 +126,7 @@ class AddWishlistItemTest extends TestCase
 
     public function test_add_item_returns_correct_response_structure(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
         $variant = ProductVariant::factory()->create();
 
         $this->actingAs($user)

@@ -31,7 +31,7 @@ src/
 │   ├── Providers/        ← AppServiceProvider: register Observers.
 │   └── Services/         ← Business logic per domain. Orchestrate Actions + Models.
 ├── bootstrap/app.php     ← Laravel 13 config: routing, middleware aliases, exception handler.
-├── config/               ← payment.php, openai.php, cloudinary.php (custom). Đọc từ .env.
+├── config/               ← payment.php, cloudinary.php (custom) + services.php (Gemini key/base_url). Đọc từ .env.
 ├── database/
 │   ├── migrations/       ← 28 files. Thứ tự quan trọng (FK dependencies).
 │   ├── factories/        ← Model factories cho testing.

@@ -17,6 +17,7 @@ class RolePermissionSeeder extends Seeder
             ['slug' => 'moderate_reviews',   'display_name' => 'Moderate Reviews'],
             ['slug' => 'view_audit',         'display_name' => 'View Audit Logs'],
             ['slug' => 'view_health',        'display_name' => 'View Health Check'],
+            ['slug' => 'view_dashboard',     'display_name' => 'View Admin Dashboard'],
             ['slug' => 'refund',             'display_name' => 'Process Refunds'],
         ];
 

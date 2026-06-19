@@ -23,7 +23,7 @@ class CreatePaymentSessionTest extends TestCase
     {
         parent::setUp();
 
-        $this->customer = User::factory()->create();
+        $this->customer = User::factory()->verified()->create();
         $this->order    = Order::factory()->create([
             'user_id' => $this->customer->id,
             'status'  => OrderStatus::PendingPayment,
@@ -114,7 +114,7 @@ class CreatePaymentSessionTest extends TestCase
 
     public function test_other_user_cannot_create_payment_session_for_another_users_order(): void
     {
-        $otherUser = User::factory()->create();
+        $otherUser = User::factory()->verified()->create();
 
         $this->actingAs($otherUser)
             ->postJson("/api/orders/{$this->order->id}/payment-session", [

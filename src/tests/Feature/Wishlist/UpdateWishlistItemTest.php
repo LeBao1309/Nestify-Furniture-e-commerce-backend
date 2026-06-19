@@ -34,8 +34,8 @@ class UpdateWishlistItemTest extends TestCase
 
     public function test_user_cannot_update_other_users_wishlist_item(): void
     {
-        $user1 = User::factory()->create();
-        $user2 = User::factory()->create();
+        $user1 = User::factory()->verified()->create();
+        $user2 = User::factory()->verified()->create();
         $variant = ProductVariant::factory()->create();
         $itemId = $this->addItem($user1, $variant);
 
@@ -51,7 +51,7 @@ class UpdateWishlistItemTest extends TestCase
 
     public function test_user_can_update_notify_on_restock(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
         $variant = ProductVariant::factory()->create();
         $itemId = $this->addItem($user, $variant);
 
@@ -65,7 +65,7 @@ class UpdateWishlistItemTest extends TestCase
 
     public function test_partial_update_does_not_affect_other_fields(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
         $variant = ProductVariant::factory()->create();
         $itemId = $this->addItem($user, $variant);
 
@@ -84,7 +84,7 @@ class UpdateWishlistItemTest extends TestCase
 
     public function test_update_returns_404_for_non_existent_item(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
 
         $this->actingAs($user)
             ->patchJson('/api/wishlist/items/999999', ['notify_on_restock' => false])
@@ -95,7 +95,7 @@ class UpdateWishlistItemTest extends TestCase
 
     public function test_update_fails_when_notify_on_restock_missing(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
         $variant = ProductVariant::factory()->create();
         $itemId = $this->addItem($user, $variant);
 
@@ -106,7 +106,7 @@ class UpdateWishlistItemTest extends TestCase
 
     public function test_update_fails_when_notify_on_restock_is_not_boolean(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
         $variant = ProductVariant::factory()->create();
         $itemId = $this->addItem($user, $variant);
 
@@ -119,7 +119,7 @@ class UpdateWishlistItemTest extends TestCase
 
     public function test_update_returns_correct_response_structure(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
         $variant = ProductVariant::factory()->create();
         $itemId = $this->addItem($user, $variant);
 

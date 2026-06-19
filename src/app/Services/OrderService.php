@@ -13,7 +13,6 @@ use App\Actions\RestockInventory;
 use App\Actions\SnapshotOrderData;
 use App\DTOs\OrderCreateDTO;
 use App\Enums\OrderStatus;
-use App\Events\OrderPlaced;
 use App\Exceptions\InsufficientStockException;
 use App\Exceptions\InvalidOrderTransitionException;
 use App\Exceptions\VoucherExhaustedException;
@@ -28,14 +27,14 @@ use Illuminate\Support\Facades\Log;
 class OrderService
 {
     public function __construct(
-        private readonly CartService        $cartService,
-        private readonly ReserveInventory   $reserveInventory,
-        private readonly ApplyVoucher       $applyVoucher,
-        private readonly ConsumeVoucher     $consumeVoucher,
-        private readonly ReleaseVoucher     $releaseVoucher,
-        private readonly SnapshotOrderData  $snapshotOrder,
-        private readonly ReleaseInventory   $releaseInventory,
-        private readonly RestockInventory   $restockInventory,
+        private readonly CartService $cartService,
+        private readonly ReserveInventory $reserveInventory,
+        private readonly ApplyVoucher $applyVoucher,
+        private readonly ConsumeVoucher $consumeVoucher,
+        private readonly ReleaseVoucher $releaseVoucher,
+        private readonly SnapshotOrderData $snapshotOrder,
+        private readonly ReleaseInventory $releaseInventory,
+        private readonly RestockInventory $restockInventory,
     ) {}
 
     /**
@@ -67,24 +66,24 @@ class OrderService
             }
 
             // Calculate subtotal from snapshotted prices
-            $subtotal  = $cart->items->sum(fn ($i) => $i->unit_price_snapshot * $i->quantity);
-            $discount  = 0;
+            $subtotal = $cart->items->sum(fn ($i) => $i->unit_price_snapshot * $i->quantity);
+            $discount = 0;
             $voucherId = null;
 
             // Apply voucher if provided — throws VoucherExhaustedException/VoucherNotApplicableException
             if ($dto->voucherCode) {
-                $result    = $this->applyVoucher->execute($dto->voucherCode, (float) $subtotal, $user->id);
-                $discount  = $result['discount_amount'];
+                $result = $this->applyVoucher->execute($dto->voucherCode, (float) $subtotal, $user->id);
+                $discount = $result['discount_amount'];
                 $voucherId = $result['voucher_id'];
             }
 
             $order = $user->orders()->create([
-                'voucher_id'      => $voucherId,
-                'status'          => OrderStatus::PendingPayment,
-                'subtotal'        => $subtotal,
+                'voucher_id' => $voucherId,
+                'status' => OrderStatus::PendingPayment,
+                'subtotal' => $subtotal,
                 'discount_amount' => $discount,
-                'total'           => max(0, $subtotal - $discount),
-                'notes'           => $dto->notes,
+                'total' => max(0, $subtotal - $discount),
+                'notes' => $dto->notes,
             ]);
 
             // Consume the voucher now that we have an order to attach the usage to.
@@ -98,9 +97,6 @@ class OrderService
 
             // Clear cart after successful checkout
             $this->cartService->clearAfterCheckout($cart);
-
-            // Dispatch event AFTER transaction commits (via afterCommit on the event)
-            OrderPlaced::dispatch($order);
 
             return $order->load(['items', 'shippingAddress']);
         });
@@ -195,9 +191,9 @@ class OrderService
     {
         $allowedTransitions = [
             OrderStatus::PendingPayment->value => [OrderStatus::Cancelled->value],
-            OrderStatus::Paid->value           => [OrderStatus::Processing->value, OrderStatus::Cancelled->value],
-            OrderStatus::Processing->value     => [OrderStatus::Shipped->value],
-            OrderStatus::Shipped->value        => [OrderStatus::Delivered->value],
+            OrderStatus::Paid->value => [OrderStatus::Processing->value, OrderStatus::Cancelled->value],
+            OrderStatus::Processing->value => [OrderStatus::Shipped->value],
+            OrderStatus::Shipped->value => [OrderStatus::Delivered->value],
         ];
 
         $currentStatus = $order->status->value;
@@ -219,13 +215,13 @@ class OrderService
             $order->update(['status' => $newStatus]);
 
             AuditLog::create([
-                'user_id'     => auth()->id(),
-                'action'      => 'order.status_transition',
+                'user_id' => auth()->id(),
+                'action' => 'order.status_transition',
                 'entity_type' => 'order',
-                'entity_id'   => $order->id,
-                'old_values'  => ['status' => $currentStatus],
-                'new_values'  => ['status' => $newStatus],
-                'ip_address'  => request()->ip(),
+                'entity_id' => $order->id,
+                'old_values' => ['status' => $currentStatus],
+                'new_values' => ['status' => $newStatus],
+                'ip_address' => request()->ip(),
             ]);
 
             return $order->fresh(['items', 'shippingAddress']);

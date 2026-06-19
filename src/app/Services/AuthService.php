@@ -83,4 +83,26 @@ final class AuthService
     {
         $user->currentAccessToken()->delete();
     }
+
+    /**
+     * Update the authenticated user's profile. Name is always updated; password is
+     * changed only when a new one is supplied (current password already verified by
+     * the FormRequest's `current_password` rule).
+     *
+     * @param  array{name: string, password?: string|null}  $data
+     */
+    public function updateProfile(User $user, array $data): User
+    {
+        $user->name = $data['name'];
+
+        if (! empty($data['password'])) {
+            $user->password = Hash::make($data['password']);
+        }
+
+        $user->save();
+
+        Log::info('[Auth] profile updated', ['user_id' => $user->id, 'password_changed' => ! empty($data['password'])]);
+
+        return $user;
+    }
 }

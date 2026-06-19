@@ -84,14 +84,4 @@ class OrderController extends Controller
 
         return response()->json(['data' => new OrderResource($order)]);
     }
-
-    /**
-     * POST /api/orders/{id}/payment-session — placeholder for 06-payment module.
-     */
-    public function createPaymentSession(Request $request, int $id): JsonResponse
-    {
-        return response()->json([
-            'error' => ['code' => 'NOT_IMPLEMENTED', 'message' => 'Payment session — implement ở 06-payment.md'],
-        ], 501);
-    }
 }

@@ -25,7 +25,7 @@ class ShowOrderTest extends TestCase
 
     public function test_user_can_view_own_order(): void
     {
-        $user  = User::factory()->create();
+        $user  = User::factory()->verified()->create();
         $order = Order::factory()->create(['user_id' => $user->id]);
 
         $this->actingAs($user)
@@ -41,8 +41,8 @@ class ShowOrderTest extends TestCase
 
     public function test_user_cannot_view_another_users_order(): void
     {
-        $user      = User::factory()->create();
-        $otherUser = User::factory()->create();
+        $user      = User::factory()->verified()->create();
+        $otherUser = User::factory()->verified()->create();
         $order     = Order::factory()->create(['user_id' => $otherUser->id]);
 
         $this->actingAs($user)
@@ -54,7 +54,7 @@ class ShowOrderTest extends TestCase
 
     public function test_returns_404_for_non_existent_order(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
 
         $this->actingAs($user)
             ->getJson('/api/orders/99999')
@@ -65,7 +65,7 @@ class ShowOrderTest extends TestCase
 
     public function test_show_returns_correct_response_structure(): void
     {
-        $user  = User::factory()->create();
+        $user  = User::factory()->verified()->create();
         $order = Order::factory()->create([
             'user_id'  => $user->id,
             'subtotal' => 500000,

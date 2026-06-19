@@ -26,7 +26,7 @@ class AddressDefaultOnCreateTest extends TestCase
 
     public function test_the_first_address_becomes_the_default(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
 
         $this->actingAs($user)
             ->postJson('/api/addresses', $this->payload())
@@ -40,7 +40,7 @@ class AddressDefaultOnCreateTest extends TestCase
 
     public function test_a_subsequent_address_does_not_steal_the_default(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
         Address::factory()->create(['user_id' => $user->id, 'is_default' => true]);
 
         $this->actingAs($user)

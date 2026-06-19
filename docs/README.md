@@ -16,10 +16,17 @@ Furniture e-commerce backend (Laravel 13 + PostgreSQL 16 + pgvector) with two di
 
 ---
 
+## 👉 Teammate mới / chuẩn bị phản biện: đọc [`14-workflows.md`](14-workflows.md) trước
+
+`14-workflows.md` mô tả **luồng end-to-end của từng chức năng** (actor → tầng → side-effect → lỗi → **điểm phản biện**) — tài liệu học nhanh nhất để hiểu hệ thống và trả lời hội đồng. Các doc đánh số bên dưới là tham chiếu chi tiết theo chủ đề.
+
+---
+
 ## Reading order for new contributors
 
 Read in this order — each builds on the previous:
 
+0. `14-workflows.md` 🟢 — **luồng end-to-end mọi chức năng** (đọc trước để có bức tranh tổng thể).
 1. `01-overview.md` 🟢 — what we're building, features, actors.
 2. `02-tech-stack.md` 🟢 — Laravel 13, Postgres 16 + pgvector, Redis, Docker.
 3. `03-architecture.md` 🟢 — layers (Controller → Service → Action), state machines.
@@ -32,7 +39,7 @@ Read in this order — each builds on the previous:
 10. `09-observability.md` 🟢 — logs, Sentry, health endpoints.
 11. `10-deployment.md` 🟡 — Azure VM; a couple of items in flux.
 12. `11-ai-rag.md` 🟢 — outbox → embedding → retrieval → LLM.
-13. `12-payment.md` 🟡 — PayOS + Stripe; default-gateway choice pending.
+13. `12-payment.md` 🟢 — PayOS (cổng duy nhất; Stripe đã gỡ).
 14. `decisions-pending.md` 🟡 — tracked unresolved choices.
 
 ---
@@ -56,11 +63,10 @@ Read in this order — each builds on the previous:
 
 ---
 
-## Related repos
+## Related repos & internal
 
-- **Frontend SPA:** *(repo link pending — placeholder)*
-- **Specs / design history:** `docs/superpowers/specs/`
-- **Implementation plans:** `docs/superpowers/plans/`
+- **Frontend SPA:** repo `Nestify-Furniture-e-commerce-frontend` (xem `AGENTS.md` + `docs/superpowers/specs/2026-06-13-fe-nestify-design.md` bên FE).
+- **AI/maintainer context (nội bộ):** [`internal/AI_CONTEXT.md`](internal/AI_CONTEXT.md) — bài học "test xanh ≠ chạy", lệnh chạy test Docker, nợ kiến trúc còn mở, gap đã hoãn. KHÔNG dành cho teammate học hệ thống.
 
 ---
 

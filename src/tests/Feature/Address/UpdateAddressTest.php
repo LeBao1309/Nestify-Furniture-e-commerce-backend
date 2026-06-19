@@ -25,7 +25,7 @@ class UpdateAddressTest extends TestCase
 
     public function test_user_cannot_update_another_users_address(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
         $other = Address::factory()->create();
 
         $this->actingAs($user)
@@ -40,7 +40,7 @@ class UpdateAddressTest extends TestCase
 
     public function test_user_can_update_own_address(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
         $address = Address::factory()->create(['user_id' => $user->id, 'city' => 'Hà Nội']);
 
         $this->actingAs($user)
@@ -53,7 +53,7 @@ class UpdateAddressTest extends TestCase
 
     public function test_user_can_partially_update_address(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
         $address = Address::factory()->create([
             'user_id' => $user->id,
             'recipient_name' => 'Nguyễn Văn A',
@@ -71,7 +71,7 @@ class UpdateAddressTest extends TestCase
 
     public function test_update_returns_404_for_non_existent_address(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
 
         $this->actingAs($user)
             ->patchJson('/api/addresses/999999', ['city' => 'HCM'])
@@ -83,7 +83,7 @@ class UpdateAddressTest extends TestCase
 
     public function test_update_fails_when_city_too_long(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
         $address = Address::factory()->create(['user_id' => $user->id]);
 
         $this->actingAs($user)
@@ -97,7 +97,7 @@ class UpdateAddressTest extends TestCase
 
     public function test_update_returns_correct_response_structure(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
         $address = Address::factory()->create(['user_id' => $user->id]);
 
         $this->actingAs($user)

@@ -25,7 +25,7 @@ class ListOrderTest extends TestCase
 
     public function test_user_can_list_own_orders(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
         Order::factory()->count(3)->create(['user_id' => $user->id]);
 
         $this->actingAs($user)
@@ -40,8 +40,8 @@ class ListOrderTest extends TestCase
 
     public function test_user_cannot_see_other_users_orders(): void
     {
-        $user      = User::factory()->create();
-        $otherUser = User::factory()->create();
+        $user      = User::factory()->verified()->create();
+        $otherUser = User::factory()->verified()->create();
 
         Order::factory()->count(2)->create(['user_id' => $otherUser->id]);
         Order::factory()->count(1)->create(['user_id' => $user->id]);
@@ -54,7 +54,7 @@ class ListOrderTest extends TestCase
 
     public function test_orders_are_paginated(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
         Order::factory()->count(15)->create(['user_id' => $user->id]);
 
         $response = $this->actingAs($user)
@@ -69,7 +69,7 @@ class ListOrderTest extends TestCase
 
     public function test_orders_are_sorted_newest_first(): void
     {
-        $user   = User::factory()->create();
+        $user   = User::factory()->verified()->create();
         $older  = Order::factory()->create(['user_id' => $user->id, 'created_at' => now()->subDay()]);
         $newer  = Order::factory()->create(['user_id' => $user->id, 'created_at' => now()]);
 
@@ -83,7 +83,7 @@ class ListOrderTest extends TestCase
 
     public function test_empty_order_list_returns_empty_data(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
 
         $this->actingAs($user)
             ->getJson('/api/orders')
@@ -96,7 +96,7 @@ class ListOrderTest extends TestCase
 
     public function test_list_does_not_leak_internal_fields(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
         Order::factory()->create(['user_id' => $user->id]);
 
         $this->actingAs($user)

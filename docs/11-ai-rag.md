@@ -1,8 +1,10 @@
 # 11 — AI / RAG Pipeline
 
-> **Status:** Reference.
-> **Last updated:** 2026-04-16
+> **Status:** Reference — synced với code thực tế (Gemini, gọi trực tiếp qua Laravel `Http`).
+> **Last updated:** 2026-06-19
 > **See also:** [`04-database.md`](04-database.md) (`outbox_events`, `embeddings`), [`08-security.md`](08-security.md) (rate limits), [`09-observability.md`](09-observability.md).
+>
+> **Provider:** Google Gemini API (`generativelanguage.googleapis.com/v1beta`), auth bằng header `x-goog-api-key`. **Không dùng SDK** — gọi qua `Illuminate\Support\Facades\Http`. Config ở `config/services.php` (`services.gemini.api_key`, `services.gemini.base_url`).
 
 ---
 
@@ -15,7 +17,7 @@ sequenceDiagram
     participant DB as PostgreSQL
     participant Sched as Scheduler (every 1 min)
     participant Worker as ProcessOutboxEvents
-    participant OAI as OpenAI API
+    participant Gem as Gemini API
 
     Admin->>App: PATCH /admin/products/{id}
     App->>DB: BEGIN TX
@@ -25,236 +27,204 @@ sequenceDiagram
 
     loop every 1 minute
         Sched->>Worker: dispatch
-        Worker->>DB: SELECT FOR UPDATE SKIP LOCKED (LIMIT 100)
-        Worker->>OAI: batch embeddings (text-embedding-3-small)
-        OAI-->>Worker: vectors
-        Worker->>DB: UPSERT embeddings
+        Worker->>DB: SELECT FOR UPDATE SKIP LOCKED (LIMIT 50)
+        loop mỗi chunk của mỗi event
+            Worker->>Gem: embedContent (gemini-embedding-001, dim=1536)
+            Gem-->>Worker: embedding.values
+            Worker->>DB: UPSERT embeddings + UPDATE embedding::vector
+        end
         Worker->>DB: UPDATE outbox_events SET status='processed'
     end
 ```
 
-Trigger entities: `products` (on name/description/attributes change), `reviews` (on status → `approved`).
+Trigger entities: `products` (on name/description/attributes change), `reviews` (on status → `approved`). Observer ghi `outbox_events (pending)`; `ProcessOutboxEvents` (Action, chạy qua `ProcessOutboxCommand` trong scheduler) xử lý.
 
 ---
 
 ## Chunking
 
+Code hiện tại (`ProcessOutboxEvents`):
+
 ### Product
 
-- Input: `{name}\n\n{description}\n\nAttributes: {formatted_kv}`.
-- Token count (using `tiktoken` or rough 1 token ≈ 4 chars):
-  - ≤ 500 tokens → **1 chunk**.
-  - > 500 tokens → split by paragraph, **overlap 50 tokens** between adjacent chunks.
-- `chunk_index` starts at 0.
+- Input: `"{name}. {description}. " . json_encode($attributes)`.
+- Split cố định **3200 ký tự/chunk** (`str_split`, `CHUNK_SIZE=3200` ≈ 800 token). `chunk_index` bắt đầu từ 0.
 
 ### Review
 
-- Input: review body only (product info already embedded separately).
-- Always **1 chunk**. Reviews rarely exceed 500 tokens.
-- If a review is truncated at submit to ≤ 1000 chars, no chunking needed.
+- Input: `"{title}. {body}"`.
+- Cùng quy tắc split 3200 ký tự; review thường chỉ ra 1 chunk.
 
-### Target
-
-- **300–500 tokens per chunk**, max 1000.
+> **Lưu ý:** split theo ký tự đơn giản (không token-aware, không overlap). Nếu sau này cần chunk theo paragraph/overlap để cải thiện recall thì đó là nâng cấp riêng — xem [`decisions-pending.md`](decisions-pending.md).
 
 ### UNIQUE constraint
 
-`embeddings(entity_type, entity_id, chunk_index)` — upsert on each re-generation, never insert duplicate.
+`embeddings(entity_type, entity_id, chunk_index)` — `updateOrCreate` trên mỗi lần re-generate, không bao giờ insert trùng.
 
 ---
 
 ## Embedding
 
-- **Model:** `text-embedding-3-small`.
-- **Dimensions:** 1536 (same as legacy `ada-002` → no schema change on model swap).
-- **Batching:** OpenAI embedding API accepts arrays up to 100 texts. Worker batches events until 100 texts or 5s timeout.
-- **Request:**
+- **Model:** `gemini-embedding-001` (`GenerateEmbedding::MODEL`).
+- **Dimensions:** 1536 (`outputDimensionality=1536`, khớp cột `vector(1536)` sẵn có → không đổi schema).
+- **Batching:** **không batch** — mỗi chunk là một request `embedContent` riêng (timeout 15s). Đủ cho volume hiện tại; batch nhiều text/request là tối ưu tương lai nếu quota/throughput cần.
+- **Request** (`App\Actions\GenerateEmbedding`):
 
 ```php
-$response = OpenAI::embeddings()->create([
-    'model' => 'text-embedding-3-small',
-    'input' => $texts, // array of strings, up to 100
-]);
+$response = Http::withHeaders(['x-goog-api-key' => config('services.gemini.api_key')])
+    ->timeout(15)
+    ->post(config('services.gemini.base_url')."/models/gemini-embedding-001:embedContent", [
+        'content' => ['parts' => [['text' => $text]]],
+        'outputDimensionality' => 1536,
+    ]);
+
+// $response->failed() → throw AiServiceUnavailableException()
+$vector = $response->json('embedding.values'); // float[1536]
 ```
 
-- **Store:** `embeddings` table:
+- **Store:** bảng `embeddings`:
   - `entity_type` — `product` | `review`.
-  - `entity_id` — FK to that table.
+  - `entity_id` — FK tới bảng tương ứng.
   - `chunk_index` — 0-based.
-  - `content` — the exact chunk text (for debugging + re-ranking).
-  - `embedding` — `vector(1536)`.
-  - `model_version` — `text-embedding-3-small` (for future migration).
+  - `content` — đúng nội dung chunk (để debug + re-rank).
+  - `embedding` — `vector(1536)` (ghi bằng `UPDATE ... ?::vector` vì Eloquent không cast vector trực tiếp).
+  - `model_version` — `gemini-embedding-001` (cho migration tương lai).
   - `created_at`, `updated_at`.
 
 ---
 
 ## Retrieval
 
-Triggered from `POST /api/ai/chat`.
+Triggered từ `POST /api/ai/chat` (`ChatbotService` → `RetrieveContext`).
 
 ### Step 1: Embed query
 
-Same model as stored embeddings.
+Cùng model với stored embeddings (`gemini-embedding-001`).
 
-### Step 2: Similarity search
+### Step 2: Similarity search (`App\Actions\RetrieveContext`)
 
 ```sql
-SELECT e.*, (e.embedding <=> $1::vector) AS distance
-FROM embeddings e
-WHERE e.entity_type IN ('product', 'review')
-ORDER BY e.embedding <=> $1::vector
-LIMIT 20;
+SELECT entity_type, entity_id, content,
+       1 - (embedding <=> ?::vector) AS similarity
+FROM embeddings
+WHERE embedding IS NOT NULL
+  AND embedding <=> ?::vector < ?      -- DISTANCE_THRESHOLD = 0.4 (similarity > 0.6)
+ORDER BY embedding <=> ?::vector
+LIMIT ?;                               -- mặc định 5
 ```
 
-HNSW index → sub-ms for <1M rows.
+- HNSW index → sub-ms cho <1M rows.
+- **Threshold:** cosine distance `< 0.4` (tương đương similarity `> 0.6`). Chunk dưới ngưỡng bị loại ngay trong query.
+- **Chỉ chạy trên pgsql.** Nếu driver != pgsql hoặc query embedding rỗng → trả về collection rỗng (test trên sqlite skip phần này).
 
-### Step 3: Filter + re-rank
+### Step 3: Assemble context
 
-- Drop embeddings whose parent is inactive/rejected:
-  - Join to `products` where `status = 'active'`.
-  - Join to `reviews` where `status = 'approved'`.
-- Re-rank top 20 → top 10 by `similarity × recency_decay`:
-  - `recency_decay = exp(-age_days / 90)` — 3-month half-life.
+`ChatbotService` nối nội dung các chunk lấy được bằng separator `\n---\n`, rồi đưa vào `systemInstruction`. Sources trả về client gồm `entity_type` + `entity_id` (+ `product_name` cho product).
 
-### Step 4: Assemble context
-
-Concatenate top 10 chunks with metadata markers:
-
-```
-[product:123] Ghế sofa da cao cấp... Chất liệu: da bò thật, ...
-[review:456] Mình dùng ghế này 6 tháng thấy vẫn bền, ...
-```
-
-Cap total context at **3000 tokens** (≈ 12000 chars). Trim oldest chunks if exceeded.
+> Re-rank theo recency và lọc active/approved ở tầng query **chưa implement** — hiện dựa vào threshold + việc embedding chỉ được tạo cho product active / review approved (Observer trigger). Recency-decay rerank là nâng cấp tương lai.
 
 ---
 
-## Prompt template
+## Prompt + LLM call
 
-```
-System: Bạn là trợ lý tư vấn nội thất. Chỉ trả lời dựa trên context được cung cấp.
-Nếu không có trong context, nói thật "Tôi không có thông tin này" — không bịa.
-Trả lời ngắn gọn, tiếng Việt, có cite [product_id] hoặc [review_id].
-
-Context:
-{top_k_chunks_with_metadata}
-
-User: {query}
-```
-
-### LLM call
+`ChatbotService::generateReply` dùng `gemini-2.0-flash` qua `generateContent`:
 
 ```php
-$response = OpenAI::chat()->create([
-    'model' => 'gpt-4o-mini',
-    'temperature' => 0.3,
-    'max_tokens' => 500,
-    'messages' => [
-        ['role' => 'system', 'content' => $systemPrompt],
-        ['role' => 'user', 'content' => $userQuery],
-    ],
-]);
+$systemInstruction =
+    "Bạn là trợ lý tư vấn nội thất. Chỉ trả lời dựa trên thông tin sản phẩm được cung cấp. "
+  . "Nếu không có thông tin, trả lời: 'Tôi không có thông tin này.'\n\nSản phẩm:\n{$contextText}";
+
+$response = Http::withHeaders(['x-goog-api-key' => config('services.gemini.api_key')])
+    ->timeout(20)
+    ->post(config('services.gemini.base_url')."/models/gemini-2.0-flash:generateContent", [
+        'systemInstruction' => ['parts' => [['text' => $systemInstruction]]],
+        'contents'          => [['role' => 'user', 'parts' => [['text' => $message]]]],
+        'generationConfig'  => ['maxOutputTokens' => 500],
+    ]);
+
+// $response->failed() → throw AiServiceUnavailableException() (sẽ refund budget)
+$reply = $response->json('candidates.0.content.parts.0.text') ?? 'Tôi không có thông tin này.';
 ```
 
 ---
 
 ## Fallback
 
-**NEVER call LLM without context.** If:
-
-- Fewer than 3 chunks with `distance < 0.25` (similarity > 0.75), OR
-- Context token count < 100 tokens
-
-→ respond with canned message:
+**NEVER gọi LLM khi không có context.** Nếu `RetrieveContext` trả về collection rỗng (không chunk nào dưới threshold 0.4) → trả thẳng:
 
 ```
-Tôi không tìm thấy sản phẩm phù hợp với câu hỏi này. Bạn có thể thử:
-- Tìm kiếm sản phẩm theo danh mục
-- Liên hệ hỗ trợ: support@nestify.vn
+Tôi không có thông tin này.
 ```
 
-This prevents the LLM from hallucinating when the catalog is silent on a topic.
+(`ChatbotService::NO_CONTEXT_REPLY`, `sources: []`). Việc này chặn LLM bịa khi catalog không có thông tin liên quan.
 
 ---
 
-## Rate limit + cost budget
+## Rate limit + budget
 
-### Per-user
+**Budget thực tế là giới hạn SỐ REQUEST, không phải token budget.**
 
-From `08-security.md`:
-- 10 calls/min per user.
-- 50 calls/day per user.
+### Per-user (`ChatbotService::checkBudget`)
 
-### Global daily token budget
+- `MINUTE_LIMIT = 10` request/phút, key Cache `ai_chat:{user_id}:m:{YmdHi}`.
+- `DAILY_LIMIT = 50` request/ngày, key Cache `ai_chat:{user_id}:d:{Ymd}`.
+- Increment up-front (gate concurrent atomically). Vượt → `429 AI_TOKEN_BUDGET_EXCEEDED` (`AiTokenBudgetExceededException`).
+- **Refund:** nếu Gemini lỗi (`AiServiceUnavailableException`) → `Cache::decrement` cả 2 counter để không phạt oan user.
 
-- Env: `OPENAI_DAILY_TOKEN_BUDGET=200000`.
-- Redis counter: `ai:tokens:2026-04-16` — INCR by `(prompt_tokens + completion_tokens)` after each call.
-- Check before call: if budget exhausted → `429 AI_TOKEN_BUDGET_EXCEEDED`.
-- Key TTL: 48h (buffer past midnight).
+> Không có `OPENAI_DAILY_TOKEN_BUDGET` / global token counter. Nếu cần kiểm soát chi phí theo token, đó là tính năng mới — track ở [`decisions-pending.md`](decisions-pending.md).
 
 ### Logging
 
-```php
-Log::info('ai.chat.completion', [
-    'user_id' => auth()->id(),
-    'session_id' => $sessionId,
-    'prompt_tokens' => $response->usage->promptTokens,
-    'completion_tokens' => $response->usage->completionTokens,
-    'retrieved_entity_ids' => $contextIds,
-    'fallback' => $fallbackUsed,
-]);
-```
+`ChatbotService` log `[AI] chat` (user_id) + log error khi request fail (status + message, không log PII). Không log token usage (Gemini response không được parse usage hiện tại).
 
 ---
 
 ## Model version migration
 
-When swapping embedding model (e.g. `text-embedding-3-small` → `text-embedding-3-large`):
+Khi đổi embedding model (vd. `gemini-embedding-001` → model mới khác dimension):
 
-1. **Expand:** add `embedding_v2 vector(3072)` column, `model_version_v2` column. Dual-write on new events.
-2. **Backfill:** batch job re-embeds existing rows into `embedding_v2` with new model. Rate-limited to stay within OpenAI quota.
-3. **Verify:** sample 100 queries side-by-side (v1 vs v2 top-10 overlap metric).
-4. **Cutover:** swap reader to use `embedding_v2`.
-5. **Contract:** drop old `embedding` column + backfill fields after 1 release cycle.
+1. **Expand:** thêm cột `embedding_v2 vector(N)` + `model_version_v2`. Dual-write trên event mới.
+2. **Backfill:** batch job re-embed các row hiện có vào `embedding_v2`. Rate-limit để giữ trong quota Gemini.
+3. **Verify:** sample 100 query so song song (v1 vs v2, đo overlap top-K).
+4. **Cutover:** chuyển reader sang `embedding_v2`.
+5. **Contract:** drop cột `embedding` cũ + field backfill sau 1 release cycle.
 
-**Detailed playbook deferred** → `decisions-pending.md` item 12.
+Nếu model mới vẫn 1536-dim (như `gemini-embedding-001` với `outputDimensionality=1536`) thì chỉ cần re-embed vào cột cũ + cập nhật `model_version`, không cần expand-contract.
+
+**Playbook chi tiết deferred** → `decisions-pending.md`.
 
 ---
 
 ## Observability
 
-- Log every chatbot session: query, retrieved chunk IDs, response, token usage, fallback flag.
-- Admin review endpoint: `GET /api/admin/ai/sessions` (per `06-api.md`, add as admin-scope feature when needed).
-- Sentry captures errors (API timeout, rate limit, invalid key).
+- Log mỗi outbox event fail (`[AI] outbox event processing failed`: event_id, entity_type, entity_id, exception, error).
+- Log chat request + lỗi provider.
+- Admin review endpoint cho AI sessions: chưa có (thêm khi cần, theo `06-api.md`).
+- Sentry capture lỗi (API timeout, rate limit, invalid key).
 
 ---
 
 ## Safety
 
-- **Input length:** max 500 chars. Reject longer with `400 VALIDATION_FAILED`.
-- **Strip HTML** before sending to OpenAI (`strip_tags`).
-- **Prompt injection defense** (basic regex guard):
-  - Block queries matching `/\b(ignore|bỏ qua)\s+(previous|instructions|trên)\b/i`.
-  - Block queries containing literal `System:` or `role:\s*system`.
-- **Output defense:** trust but log; if output contains suspicious patterns (markdown image URL, HTML tags), strip before returning to client.
+- **Input length:** max 500 ký tự (FormRequest). Quá dài → `422 VALIDATION_FAILED`.
+- **Strip HTML** với free-text trước khi gửi Gemini (chuẩn input-validation trong [`08-security.md`](08-security.md)).
+- **Prompt injection defense** — `systemInstruction` ràng buộc chỉ trả lời theo context + câu fallback cố định. Guard regex (block `ignore previous instructions`, literal `System:`) là hardening bổ sung nếu cần.
+- **Output:** chỉ lấy `candidates.0.content.parts.0.text`; fallback về `NO_CONTEXT_REPLY` nếu thiếu.
 
 ---
 
 ## Testing
 
-- Unit: prompt template rendering, chunking logic, re-rank scoring.
-- Feature: `POST /api/ai/chat` happy path with mocked OpenAI (`OpenAI::fake`).
-- Feature: fallback path (low similarity).
-- Feature: rate limit (11th request in a minute returns 429).
-- Integration (manual, `PAYMENT_TEST_INTEGRATION=0` equivalent `OPENAI_LIVE_TEST=1`): single live call sanity-check before release.
+- Feature: `POST /api/ai/chat` happy path với `Http::fake(['*embedContent*' => ..., '*generateContent*' => ...])` — xem `tests/Feature/Ai/ChatTest.php` (helper `fakeEmbedding()`).
+- Feature: fallback path (không có context → `NO_CONTEXT_REPLY`).
+- Feature: rate limit (request thứ 11 trong 1 phút → 429); refund budget khi provider lỗi.
+- Outbox: `tests/Feature/Ai/ProcessOutboxEventsTest.php` (`Http::fake` embedContent, assert upsert + status).
+- Retrieval (pgsql-gated): `tests/Feature/Ai/RetrieveContextTest.php` — `markTestSkipped` nếu driver != pgsql; insert vector raw rồi assert cosine ordering + threshold 0.4.
 
-Fixtures in `tests/Fixtures/openai/`:
-- `chat.happy.json`
-- `chat.fallback.json`
-- `embedding.batch10.json`
+Fake bằng `Http::fake()` khớp URL endpoint — **không có SDK fake**, không có fixture folder `tests/Fixtures/openai/`. Xem [`07-testing.md`](07-testing.md#gemini).
 
 ---
 
 ## Open questions
 
-Đã close: chunk sizes, fallback rule, rate limits, prompt template. Còn open: Vietnamese FTS integration, embedding model migration playbook — xem [`decisions-pending.md`](decisions-pending.md).
+Đã close: provider = Gemini, fallback rule, rate limit (request-count), prompt template. Còn open: Vietnamese FTS integration, token-aware chunking + overlap, recency re-rank, global token-cost budget — xem [`decisions-pending.md`](decisions-pending.md).

@@ -17,7 +17,7 @@ class ReviewCommentTest extends TestCase
 
     public function test_user_can_comment_on_review(): void
     {
-        $user   = User::factory()->create();
+        $user   = User::factory()->verified()->create();
         $review = Review::factory()->approved()->create();
 
         $this->actingAs($user)
@@ -49,7 +49,7 @@ class ReviewCommentTest extends TestCase
 
     public function test_comment_fails_without_body(): void
     {
-        $user   = User::factory()->create();
+        $user   = User::factory()->verified()->create();
         $review = Review::factory()->approved()->create();
 
         $this->actingAs($user)
@@ -62,7 +62,7 @@ class ReviewCommentTest extends TestCase
 
     public function test_comment_fails_for_nonexistent_review(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
 
         $this->actingAs($user)
             ->postJson('/api/reviews/999999/comments', ['body' => 'Test comment'])
@@ -74,7 +74,7 @@ class ReviewCommentTest extends TestCase
 
     public function test_comment_returns_correct_response_structure(): void
     {
-        $user   = User::factory()->create();
+        $user   = User::factory()->verified()->create();
         $review = Review::factory()->approved()->create();
 
         $this->actingAs($user)
@@ -89,7 +89,7 @@ class ReviewCommentTest extends TestCase
 
     public function test_cannot_comment_on_a_non_approved_review(): void
     {
-        $user   = User::factory()->create();
+        $user   = User::factory()->verified()->create();
         $review = Review::factory()->create(['status' => \App\Enums\ReviewStatus::Pending]);
 
         $this->actingAs($user)

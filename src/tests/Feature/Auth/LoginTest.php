@@ -16,7 +16,7 @@ class LoginTest extends TestCase
 
     public function test_login_returns_a_token_and_the_user(): void
     {
-        $user = User::factory()->create(['email' => 'jane@gmail.com']);
+        $user = User::factory()->verified()->create(['email' => 'jane@gmail.com']);
 
         $this->postJson('/api/auth/login', [
             'email'    => 'jane@gmail.com',
@@ -28,7 +28,7 @@ class LoginTest extends TestCase
 
     public function test_login_with_wrong_password_returns_401(): void
     {
-        User::factory()->create(['email' => 'jane@gmail.com']);
+        User::factory()->verified()->create(['email' => 'jane@gmail.com']);
 
         $this->postJson('/api/auth/login', [
             'email'    => 'jane@gmail.com',
@@ -40,7 +40,7 @@ class LoginTest extends TestCase
 
     public function test_login_for_archived_account_returns_403(): void
     {
-        User::factory()->create([
+        User::factory()->verified()->create([
             'email'  => 'archived@gmail.com',
             'status' => UserStatus::Archived,
         ]);
@@ -55,7 +55,7 @@ class LoginTest extends TestCase
 
     public function test_me_returns_the_authenticated_user(): void
     {
-        $user = User::factory()->create(['email' => 'jane@gmail.com']);
+        $user = User::factory()->verified()->create(['email' => 'jane@gmail.com']);
         Sanctum::actingAs($user);
 
         $this->getJson('/api/auth/me')
@@ -70,7 +70,7 @@ class LoginTest extends TestCase
 
     public function test_logout_revokes_the_current_token(): void
     {
-        $user  = User::factory()->create();
+        $user  = User::factory()->verified()->create();
         $token = $user->createToken('api')->plainTextToken;
 
         $this->withHeader('Authorization', 'Bearer '.$token)

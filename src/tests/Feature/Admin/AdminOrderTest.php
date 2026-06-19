@@ -9,8 +9,6 @@ use App\Enums\PaymentStatus;
 use App\Models\Order;
 use App\Models\Payment;
 use App\Models\User;
-use App\Services\Payment\PaymentGatewayRegistry;
-use App\Services\Payment\PayOsGateway;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -70,8 +68,9 @@ class AdminOrderTest extends TestCase
         $this->assertDatabaseHas('audit_logs', ['entity_type' => 'order', 'entity_id' => $order->id, 'action' => 'order.status_transition']);
     }
 
-    public function test_admin_can_refund_payment(): void
+    public function test_admin_partial_refund_records_payment_only(): void
     {
+        // Real path: no gateway mock. A PARTIAL refund records money, order stays paid, no restock.
         $order   = Order::factory()->paid()->create(['total' => '500000.00']);
         $payment = Payment::create([
             'order_id'               => $order->id,
@@ -82,14 +81,6 @@ class AdminOrderTest extends TestCase
             'refunded_amount'        => '0.00',
             'raw_response'           => [],
         ]);
-
-        $mockGateway = $this->createMock(PayOsGateway::class);
-        $mockGateway->method('slug')->willReturn('payos');
-        $mockGateway->method('refund')->willReturn(true);
-
-        $registry = new PaymentGatewayRegistry();
-        $registry->register($mockGateway);
-        $this->app->instance(PaymentGatewayRegistry::class, $registry);
 
         $this->actingAs($this->admin)
             ->postJson("/api/admin/orders/{$order->id}/refund", ['amount' => 200000, 'reason' => 'Khách đổi ý'])
@@ -104,7 +95,44 @@ class AdminOrderTest extends TestCase
             'refunded_amount' => 200000,
             'status'          => 'partially_refunded',
         ]);
+        // Partial refund must NOT cancel/restock the order.
+        $this->assertDatabaseHas('orders', ['id' => $order->id, 'status' => OrderStatus::Paid->value]);
         $this->assertDatabaseHas('audit_logs', ['entity_type' => 'payment', 'entity_id' => $payment->id, 'action' => 'payment.refund']);
+    }
+
+    public function test_admin_full_refund_cancels_order_and_restocks(): void
+    {
+        // Real path: a FULL refund cancels the order, restocking inventory + releasing voucher (single restock point).
+        $variant = \App\Models\ProductVariant::factory()->create(['stock_quantity' => 8]);
+        $order   = Order::factory()->paid()->create(['total' => '500000.00']);
+        \App\Models\OrderItem::factory()->create([
+            'order_id'   => $order->id,
+            'variant_id' => $variant->id,
+            'quantity'   => 2,
+        ]);
+        $payment = Payment::create([
+            'order_id'               => $order->id,
+            'gateway'                => 'payos',
+            'gateway_transaction_id' => 'tx-2',
+            'status'                 => PaymentStatus::Success,
+            'amount'                 => '500000.00',
+            'refunded_amount'        => '0.00',
+            'raw_response'           => [],
+        ]);
+
+        $this->actingAs($this->admin)
+            ->postJson("/api/admin/orders/{$order->id}/refund", ['amount' => 500000, 'reason' => 'Hoàn toàn bộ'])
+            ->assertOk()
+            ->assertJsonPath('data.status', 'refunded')
+            ->assertJsonPath('data.refunded_amount', 500000);
+
+        $this->assertDatabaseHas('payments', [
+            'id'     => $payment->id,
+            'status' => 'refunded',
+        ]);
+        // Order cancelled and stock returned (8 + 2 = 10).
+        $this->assertDatabaseHas('orders', ['id' => $order->id, 'status' => OrderStatus::Cancelled->value]);
+        $this->assertDatabaseHas('product_variants', ['id' => $variant->id, 'stock_quantity' => 10]);
     }
 
     // ── Authentication ────────────────────────────────────────────────────────

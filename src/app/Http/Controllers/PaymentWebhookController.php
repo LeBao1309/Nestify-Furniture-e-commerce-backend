@@ -24,21 +24,6 @@ class PaymentWebhookController extends Controller
         return response()->json(['data' => ['received' => true]]);
     }
 
-    /**
-     * POST /api/webhooks/payment/stripe — no auth:sanctum (gateway callback)
-     * PaymentSignatureInvalidException bubbles to global handler → 400
-     */
-    public function stripe(Request $request): JsonResponse
-    {
-        $this->paymentService->handleCallback('stripe', $request);
-        return response()->json(['data' => ['received' => true]]);
-    }
-
-    public function cloudinary(Request $request): JsonResponse
-    {
-        return response()->json(['data' => []]);
-    }
-
     public function signMedia(Request $request): JsonResponse
     {
         $params = $request->validate([

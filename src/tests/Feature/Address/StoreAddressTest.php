@@ -46,7 +46,7 @@ class StoreAddressTest extends TestCase
 
     public function test_user_can_store_a_new_address(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
 
         $this->actingAs($user)
             ->postJson('/api/addresses', $this->payload())
@@ -64,7 +64,7 @@ class StoreAddressTest extends TestCase
 
     public function test_user_can_store_address_with_optional_fields(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
 
         $this->actingAs($user)
             ->postJson('/api/addresses', $this->payload([
@@ -80,7 +80,7 @@ class StoreAddressTest extends TestCase
 
     public function test_store_fails_when_recipient_name_missing(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
 
         $this->actingAs($user)
             ->postJson('/api/addresses', $this->payload(['recipient_name' => null]))
@@ -91,7 +91,7 @@ class StoreAddressTest extends TestCase
 
     public function test_store_fails_when_phone_missing(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
 
         $this->actingAs($user)
             ->postJson('/api/addresses', $this->payload(['phone' => null]))
@@ -102,7 +102,7 @@ class StoreAddressTest extends TestCase
 
     public function test_store_fails_when_address_line1_missing(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
 
         $this->actingAs($user)
             ->postJson('/api/addresses', $this->payload(['address_line1' => null]))
@@ -113,7 +113,7 @@ class StoreAddressTest extends TestCase
 
     public function test_store_fails_when_recipient_name_too_long(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
 
         $this->actingAs($user)
             ->postJson('/api/addresses', $this->payload(['recipient_name' => str_repeat('a', 101)]))
@@ -126,7 +126,7 @@ class StoreAddressTest extends TestCase
 
     public function test_store_returns_correct_response_structure(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
 
         $this->actingAs($user)
             ->postJson('/api/addresses', $this->payload())

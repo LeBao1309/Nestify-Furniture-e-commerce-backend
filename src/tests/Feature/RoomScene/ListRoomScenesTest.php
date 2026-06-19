@@ -24,7 +24,7 @@ class ListRoomScenesTest extends TestCase
 
     public function test_user_can_list_own_room_scenes(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
         RoomScene::factory()->count(3)->create(['user_id' => $user->id]);
 
         $this->actingAs($user)
@@ -40,8 +40,8 @@ class ListRoomScenesTest extends TestCase
 
     public function test_list_does_not_include_other_users_scenes(): void
     {
-        $user      = User::factory()->create();
-        $otherUser = User::factory()->create();
+        $user      = User::factory()->verified()->create();
+        $otherUser = User::factory()->verified()->create();
 
         RoomScene::factory()->create(['user_id' => $user->id]);
         RoomScene::factory()->count(2)->create(['user_id' => $otherUser->id]);

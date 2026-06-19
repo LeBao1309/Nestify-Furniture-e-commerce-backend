@@ -4,20 +4,17 @@ declare(strict_types=1);
 
 namespace App\Providers;
 
+use App\Events\OrderPaid;
+use App\Events\PaymentFailed;
 use App\Events\ReviewSubmitted;
+use App\Events\VariantRestocked;
 use App\Listeners\NotifyAdminNewReview;
-use App\Models\Order;
-use App\Models\Product;
-use App\Models\ProductVariant;
-use App\Models\Review;
+use App\Listeners\SendOrderPaidNotification;
+use App\Listeners\SendPaymentFailedNotification;
+use App\Listeners\SendRestockNotifications;
 use App\Models\User;
-use App\Observers\OrderObserver;
-use App\Observers\ProductObserver;
-use App\Observers\ProductVariantObserver;
-use App\Observers\ReviewObserver;
 use App\Services\Payment\PaymentGatewayRegistry;
 use App\Services\Payment\PayOsGateway;
-use App\Services\Payment\StripeGateway;
 use Cloudinary\Cloudinary;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Contracts\Routing\ResponseFactory;
@@ -40,7 +37,6 @@ class AppServiceProvider extends ServiceProvider
         $this->app->singleton(PaymentGatewayRegistry::class, function () {
             $registry = new PaymentGatewayRegistry();
             $registry->register(new PayOsGateway());
-            $registry->register(new StripeGateway());
             return $registry;
         });
 
@@ -58,6 +54,9 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         Event::listen(ReviewSubmitted::class, NotifyAdminNewReview::class);
+        Event::listen(OrderPaid::class, SendOrderPaidNotification::class);
+        Event::listen(PaymentFailed::class, SendPaymentFailedNotification::class);
+        Event::listen(VariantRestocked::class, SendRestockNotifications::class);
 
         $this->configureAuthorization();
         $this->configureRateLimiters();

@@ -59,7 +59,7 @@ cp .env.example .env
 Mở `.env`, điền các secret:
 
 - `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` — lấy từ Cloudinary dashboard.
-- `OPENAI_API_KEY` — lấy từ OpenAI platform.
+- `GEMINI_API_KEY` — Google Cloud Console → bật "Generative Language API" → Credentials → API key (hoặc aistudio.google.com).
 - `PAYMENT_GATEWAY_*` — skip nếu chưa chốt gateway.
 
 Các giá trị còn lại (DB, Redis, Mail) đã có default phù hợp cho Docker Compose.

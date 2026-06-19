@@ -6,6 +6,7 @@ use App\Enums\OrderStatus;
 use App\Enums\ProductStatus;
 use App\Enums\ReviewStatus;
 use App\Models\Category;
+use App\Models\Order;
 use App\Models\Product;
 use App\Models\Review;
 use App\Models\User;
@@ -40,7 +41,7 @@ class AdminCatalogTest extends TestCase
     {
         return Category::create(array_merge([
             'name' => 'Admin Test Category',
-            'slug' => 'admin-test-cat-' . uniqid(),
+            'slug' => 'admin-test-cat-'.uniqid(),
         ], $attrs));
     }
 
@@ -48,11 +49,11 @@ class AdminCatalogTest extends TestCase
     {
         return Product::create(array_merge([
             'category_id' => $category->id,
-            'name'        => 'Admin Test Product',
-            'slug'        => 'admin-test-prod-' . uniqid(),
+            'name' => 'Admin Test Product',
+            'slug' => 'admin-test-prod-'.uniqid(),
             'description' => 'Admin test product.',
-            'attributes'  => [],
-            'status'      => ProductStatus::Active,
+            'attributes' => [],
+            'status' => ProductStatus::Active,
         ], $attrs));
     }
 
@@ -61,24 +62,24 @@ class AdminCatalogTest extends TestCase
     public function test_admin_creates_product_returns_201(): void
     {
         $admin = $this->createAdminUser();
-        $cat   = $this->createCategory();
+        $cat = $this->createCategory();
 
         $response = $this->actingAs($admin)->postJson('/api/admin/products', [
             'category_id' => $cat->id,
-            'name'        => 'Sofa da thật',
-            'slug'        => 'sofa-da-that-' . uniqid(),
+            'name' => 'Sofa da thật',
+            'slug' => 'sofa-da-that-'.uniqid(),
             'description' => 'Mô tả sản phẩm sofa da thật.',
-            'attributes'  => ['brand' => 'IKEA'],
+            'attributes' => ['brand' => 'IKEA'],
         ]);
 
         $response->assertCreated()
-                 ->assertJsonStructure(['data' => ['id', 'name', 'slug']]);
+            ->assertJsonStructure(['data' => ['id', 'name', 'slug']]);
     }
 
     public function test_admin_updates_product_name(): void
     {
-        $admin   = $this->createAdminUser();
-        $cat     = $this->createCategory();
+        $admin = $this->createAdminUser();
+        $cat = $this->createCategory();
         $product = $this->createProduct($cat);
 
         $response = $this->actingAs($admin)->patchJson("/api/admin/products/{$product->id}", [
@@ -86,19 +87,43 @@ class AdminCatalogTest extends TestCase
         ]);
 
         $response->assertOk()
-                 ->assertJsonPath('data.name', 'Updated Sofa Name');
+            ->assertJsonPath('data.name', 'Updated Sofa Name');
     }
 
     public function test_admin_deletes_product_returns_204(): void
     {
-        $admin   = $this->createAdminUser();
-        $cat     = $this->createCategory();
+        $admin = $this->createAdminUser();
+        $cat = $this->createCategory();
         $product = $this->createProduct($cat);
 
         $response = $this->actingAs($admin)
-                         ->deleteJson("/api/admin/products/{$product->id}");
+            ->deleteJson("/api/admin/products/{$product->id}");
 
         $response->assertNoContent();
+    }
+
+    public function test_admin_shows_single_product_with_relations(): void
+    {
+        $admin = $this->createAdminUser();
+        $cat = $this->createCategory();
+        $product = $this->createProduct($cat);
+
+        $response = $this->actingAs($admin)
+            ->getJson("/api/admin/products/{$product->id}");
+
+        $response->assertOk()
+            ->assertJsonPath('data.id', $product->id)
+            ->assertJsonPath('data.category.id', $cat->id)
+            ->assertJsonStructure(['data' => ['id', 'name', 'slug', 'variants', 'media']]);
+    }
+
+    public function test_admin_show_missing_product_returns_404(): void
+    {
+        $admin = $this->createAdminUser();
+
+        $this->actingAs($admin)
+            ->getJson('/api/admin/products/999999')
+            ->assertNotFound();
     }
 
     public function test_non_admin_cannot_access_admin_products(): void
@@ -107,7 +132,7 @@ class AdminCatalogTest extends TestCase
 
         // Gate not defined for this user → can() returns false → middleware returns 403
         $response = $this->actingAs($customer)
-                         ->getJson('/api/admin/products');
+            ->getJson('/api/admin/products');
 
         $response->assertForbidden();
     }
@@ -117,7 +142,7 @@ class AdminCatalogTest extends TestCase
         $admin = $this->createAdminUser();
 
         $response = $this->actingAs($admin)
-                         ->postJson('/api/admin/products', []);
+            ->postJson('/api/admin/products', []);
 
         $response->assertUnprocessable();
     }
@@ -130,73 +155,73 @@ class AdminCatalogTest extends TestCase
 
         $response = $this->actingAs($admin)->postJson('/api/admin/categories', [
             'name' => 'Phòng khách',
-            'slug' => 'phong-khach-' . uniqid(),
+            'slug' => 'phong-khach-'.uniqid(),
         ]);
 
         $response->assertCreated()
-                 ->assertJsonStructure(['data' => ['id', 'name', 'slug']]);
+            ->assertJsonStructure(['data' => ['id', 'name', 'slug']]);
     }
 
     public function test_admin_cannot_delete_category_with_active_products(): void
     {
         $admin = $this->createAdminUser();
-        $cat   = $this->createCategory();
+        $cat = $this->createCategory();
         $this->createProduct($cat);
 
         $response = $this->actingAs($admin)
-                         ->deleteJson("/api/admin/categories/{$cat->id}");
+            ->deleteJson("/api/admin/categories/{$cat->id}");
 
         $response->assertStatus(409)
-                 ->assertJsonPath('error.code', 'HAS_ACTIVE_PRODUCTS');
+            ->assertJsonPath('error.code', 'HAS_ACTIVE_PRODUCTS');
     }
 
     // ─── Admin Review Moderation ──────────────────────────────────────────────
 
     public function test_admin_approves_pending_review(): void
     {
-        $admin   = $this->createAdminUser();
-        $cat     = $this->createCategory();
+        $admin = $this->createAdminUser();
+        $cat = $this->createCategory();
         $product = $this->createProduct($cat);
-        $user    = $this->createCustomerUser();
+        $user = $this->createCustomerUser();
 
-        $order = \App\Models\Order::create([
-            'user_id'          => $user->id,
-            'status'           => OrderStatus::PendingPayment,
-            'subtotal'         => 100,
-            'discount_amount'  => 0,
-            'total'            => 100,
+        $order = Order::create([
+            'user_id' => $user->id,
+            'status' => OrderStatus::PendingPayment,
+            'subtotal' => 100,
+            'discount_amount' => 0,
+            'total' => 100,
         ]);
 
         $review = Review::create([
             'product_id' => $product->id,
-            'user_id'    => $user->id,
-            'order_id'   => $order->id,
-            'rating'     => 5,
-            'title'      => 'Great!',
-            'body'       => 'Excellent product.',
-            'status'     => ReviewStatus::Pending,
+            'user_id' => $user->id,
+            'order_id' => $order->id,
+            'rating' => 5,
+            'title' => 'Great!',
+            'body' => 'Excellent product.',
+            'status' => ReviewStatus::Pending,
         ]);
 
         $response = $this->actingAs($admin)
-                         ->patchJson("/api/admin/reviews/{$review->id}/approve");
+            ->patchJson("/api/admin/reviews/{$review->id}/approve");
 
         $response->assertOk()
-                 ->assertJsonPath('data.status', ReviewStatus::Approved->value);
+            ->assertJsonPath('data.status', ReviewStatus::Approved->value);
     }
 
     public function test_admin_lists_pending_reviews_only(): void
     {
-        $admin   = $this->createAdminUser();
-        $cat     = $this->createCategory();
+        $admin = $this->createAdminUser();
+        $cat = $this->createCategory();
         $product = $this->createProduct($cat);
-        $user1   = $this->createCustomerUser();
-        $user2   = $this->createCustomerUser();
+        $user1 = $this->createCustomerUser();
+        $user2 = $this->createCustomerUser();
 
-        $order1 = \App\Models\Order::create([
+        $order1 = Order::create([
             'user_id' => $user1->id, 'status' => OrderStatus::PendingPayment,
             'subtotal' => 100, 'discount_amount' => 0, 'total' => 100,
         ]);
-        $order2 = \App\Models\Order::create([
+        $order2 = Order::create([
             'user_id' => $user2->id, 'status' => OrderStatus::PendingPayment,
             'subtotal' => 100, 'discount_amount' => 0, 'total' => 100,
         ]);
@@ -214,7 +239,7 @@ class AdminCatalogTest extends TestCase
         ]);
 
         $response = $this->actingAs($admin)
-                         ->getJson('/api/admin/reviews');
+            ->getJson('/api/admin/reviews');
 
         $response->assertOk();
 

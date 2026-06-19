@@ -32,7 +32,7 @@ class AddCartItemTest extends TestCase
 
     public function test_user_can_add_item_to_cart(): void
     {
-        $user    = User::factory()->create();
+        $user    = User::factory()->verified()->create();
         $variant = ProductVariant::factory()->create(['stock_quantity' => 10, 'price' => 500000]);
 
         $this->actingAs($user)
@@ -52,7 +52,7 @@ class AddCartItemTest extends TestCase
 
     public function test_adding_same_variant_merges_quantity(): void
     {
-        $user    = User::factory()->create();
+        $user    = User::factory()->verified()->create();
         $variant = ProductVariant::factory()->create(['stock_quantity' => 10]);
 
         $this->actingAs($user)->postJson('/api/cart/items', [
@@ -78,7 +78,7 @@ class AddCartItemTest extends TestCase
 
     public function test_add_item_stores_unit_price_snapshot(): void
     {
-        $user    = User::factory()->create();
+        $user    = User::factory()->verified()->create();
         $variant = ProductVariant::factory()->create(['price' => 750000, 'stock_quantity' => 10]);
 
         $this->actingAs($user)
@@ -98,7 +98,7 @@ class AddCartItemTest extends TestCase
 
     public function test_rejects_adding_item_with_insufficient_stock(): void
     {
-        $user    = User::factory()->create();
+        $user    = User::factory()->verified()->create();
         $variant = ProductVariant::factory()->outOfStock()->create();
 
         $this->actingAs($user)
@@ -113,7 +113,7 @@ class AddCartItemTest extends TestCase
 
     public function test_rejects_when_total_quantity_exceeds_stock(): void
     {
-        $user    = User::factory()->create();
+        $user    = User::factory()->verified()->create();
         $variant = ProductVariant::factory()->create(['stock_quantity' => 5, 'reserved_quantity' => 0]);
 
         // Add 3 first
@@ -134,7 +134,7 @@ class AddCartItemTest extends TestCase
 
     public function test_rejects_reserved_stock_exceeding_available(): void
     {
-        $user    = User::factory()->create();
+        $user    = User::factory()->verified()->create();
         $variant = ProductVariant::factory()->create(['stock_quantity' => 5, 'reserved_quantity' => 3]);
 
         // Available = 5 - 3 = 2, requesting 3
@@ -151,7 +151,7 @@ class AddCartItemTest extends TestCase
 
     public function test_validation_fails_without_variant_id(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
 
         $this->actingAs($user)
             ->postJson('/api/cart/items', ['quantity' => 1])
@@ -160,7 +160,7 @@ class AddCartItemTest extends TestCase
 
     public function test_validation_fails_with_zero_quantity(): void
     {
-        $user    = User::factory()->create();
+        $user    = User::factory()->verified()->create();
         $variant = ProductVariant::factory()->create(['stock_quantity' => 10]);
 
         $this->actingAs($user)
@@ -170,7 +170,7 @@ class AddCartItemTest extends TestCase
 
     public function test_validation_fails_with_non_existent_variant(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
 
         $this->actingAs($user)
             ->postJson('/api/cart/items', ['variant_id' => 99999, 'quantity' => 1])
@@ -179,7 +179,7 @@ class AddCartItemTest extends TestCase
 
     public function test_validation_fails_with_quantity_over_max(): void
     {
-        $user    = User::factory()->create();
+        $user    = User::factory()->verified()->create();
         $variant = ProductVariant::factory()->create(['stock_quantity' => 200]);
 
         $this->actingAs($user)
@@ -189,7 +189,7 @@ class AddCartItemTest extends TestCase
 
     public function test_validation_fails_with_empty_payload(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
 
         $this->actingAs($user)
             ->postJson('/api/cart/items', [])

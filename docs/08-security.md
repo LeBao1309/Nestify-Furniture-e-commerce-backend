@@ -65,7 +65,7 @@ Laravel `RateLimiter::for(...)` in `bootstrap/app.php` (Laravel 13 way).
 | `ai-chat-minute` | Chatbot per min | 10/min | `user_id` |
 | `ai-chat-day` | Chatbot per day | 50/day | `user_id` |
 
-Daily token budget additional (see `11-ai-rag.md`): `OPENAI_DAILY_TOKEN_BUDGET` tracked in Redis INCR counter keyed by date. Exceed → `429 AI_TOKEN_BUDGET_EXCEEDED`.
+Chatbot budget thực tế là **giới hạn số request** (không phải token budget): `ChatbotService` đếm bằng Cache counter theo `user_id` + phút/ngày (`MINUTE_LIMIT=10`, `DAILY_LIMIT=50`, hardcoded). Khi gọi Gemini lỗi → hoàn lại budget (decrement) để không phạt oan người dùng.
 
 ---
 
@@ -134,7 +134,7 @@ If later a stateful web route added (e.g., admin panel via Blade): keep the `/sa
 
 - `.env` **never committed**. `.env.example` template (no values) committed.
 - Production secrets in **Azure Key Vault**. Boot-time init script fetches into `.env` on VM.
-- Rotate on suspicion: OpenAI key, PayOS key, Stripe key, Cloudinary secret, DB password.
+- Rotate on suspicion: Gemini API key, PayOS key, Cloudinary secret, DB password.
 
 ---
 
@@ -157,11 +157,6 @@ All external callbacks MUST verify HMAC signature.
 - Signature: `HMAC-SHA256(sorted_payload_json, PAYOS_CHECKSUM_KEY)`.
 - Header: `x-payos-signature`.
 - Reject if missing, wrong, or timestamp skew > 5 min.
-
-### Stripe
-- `POST /api/webhooks/payment/stripe`
-- Signature: `Stripe-Signature` header verified via `Stripe\Webhook::constructEvent()`.
-- Reject if signature invalid or event age > 5 min.
 
 ### Cloudinary
 - `POST /api/webhooks/cloudinary`

@@ -26,7 +26,7 @@ class ShareRoomSceneTest extends TestCase
 
     public function test_user_can_share_own_scene(): void
     {
-        $user  = User::factory()->create();
+        $user  = User::factory()->verified()->create();
         $scene = RoomScene::factory()->create(['user_id' => $user->id, 'is_public' => false, 'share_token' => null]);
 
         $response = $this->actingAs($user)
@@ -46,7 +46,7 @@ class ShareRoomSceneTest extends TestCase
 
     public function test_sharing_is_idempotent(): void
     {
-        $user  = User::factory()->create();
+        $user  = User::factory()->verified()->create();
         $scene = RoomScene::factory()->create(['user_id' => $user->id, 'is_public' => false, 'share_token' => null]);
 
         $first  = $this->actingAs($user)->postJson("/api/room-scenes/{$scene->id}/share")->json('data.share_token');
@@ -59,8 +59,8 @@ class ShareRoomSceneTest extends TestCase
 
     public function test_user_cannot_share_others_scene(): void
     {
-        $owner = User::factory()->create();
-        $user  = User::factory()->create();
+        $owner = User::factory()->verified()->create();
+        $user  = User::factory()->verified()->create();
         $scene = RoomScene::factory()->create(['user_id' => $owner->id]);
 
         $this->actingAs($user)
@@ -71,7 +71,7 @@ class ShareRoomSceneTest extends TestCase
 
     public function test_share_nonexistent_scene_returns_not_found(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
 
         $this->actingAs($user)
             ->postJson('/api/room-scenes/999999/share')

@@ -28,7 +28,7 @@ class CancelOrderTest extends TestCase
 
     public function test_user_can_cancel_pending_payment_order(): void
     {
-        $user    = User::factory()->create();
+        $user    = User::factory()->verified()->create();
         $variant = ProductVariant::factory()->create([
             'stock_quantity'    => 10,
             'reserved_quantity' => 3,
@@ -69,7 +69,7 @@ class CancelOrderTest extends TestCase
 
     public function test_cannot_cancel_paid_order(): void
     {
-        $user  = User::factory()->create();
+        $user  = User::factory()->verified()->create();
         $order = Order::factory()->paid()->create(['user_id' => $user->id]);
 
         $this->actingAs($user)
@@ -79,7 +79,7 @@ class CancelOrderTest extends TestCase
 
     public function test_cannot_cancel_processing_order(): void
     {
-        $user  = User::factory()->create();
+        $user  = User::factory()->verified()->create();
         $order = Order::factory()->processing()->create(['user_id' => $user->id]);
 
         $this->actingAs($user)
@@ -89,7 +89,7 @@ class CancelOrderTest extends TestCase
 
     public function test_cannot_cancel_shipped_order(): void
     {
-        $user  = User::factory()->create();
+        $user  = User::factory()->verified()->create();
         $order = Order::factory()->shipped()->create(['user_id' => $user->id]);
 
         $this->actingAs($user)
@@ -99,7 +99,7 @@ class CancelOrderTest extends TestCase
 
     public function test_cannot_cancel_delivered_order(): void
     {
-        $user  = User::factory()->create();
+        $user  = User::factory()->verified()->create();
         $order = Order::factory()->delivered()->create(['user_id' => $user->id]);
 
         $this->actingAs($user)
@@ -111,8 +111,8 @@ class CancelOrderTest extends TestCase
 
     public function test_user_cannot_cancel_another_users_order(): void
     {
-        $user      = User::factory()->create();
-        $otherUser = User::factory()->create();
+        $user      = User::factory()->verified()->create();
+        $otherUser = User::factory()->verified()->create();
         $order     = Order::factory()->create([
             'user_id' => $otherUser->id,
             'status'  => OrderStatus::PendingPayment,
@@ -127,7 +127,7 @@ class CancelOrderTest extends TestCase
 
     public function test_cancel_non_existent_order_returns_404(): void
     {
-        $user = User::factory()->create();
+        $user = User::factory()->verified()->create();
 
         $this->actingAs($user)
             ->postJson('/api/orders/99999/cancel')
@@ -138,7 +138,7 @@ class CancelOrderTest extends TestCase
 
     public function test_cancel_returns_correct_response_structure(): void
     {
-        $user  = User::factory()->create();
+        $user  = User::factory()->verified()->create();
         $order = Order::factory()->create([
             'user_id' => $user->id,
             'status'  => OrderStatus::PendingPayment,
