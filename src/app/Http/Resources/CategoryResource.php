@@ -15,6 +15,7 @@ class CategoryResource extends JsonResource
             'slug'      => $this->slug,
             'parent_id' => $this->parent_id,
             'image_url' => $this->image_url,
+            'image_public_id' => $this->image_public_id,
             'children'  => CategoryResource::collection($this->whenLoaded('children')),
         ];
     }

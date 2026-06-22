@@ -20,7 +20,7 @@ class GenerateEmbedding
     public function execute(string $text): array
     {
         $response = Http::withHeaders([
-            'Authorization' => 'Bearer '.config('services.gemini.api_key'),
+            'x-goog-api-key' => config('services.gemini.api_key'),
         ])
             ->timeout(15)
             ->post(config('services.gemini.base_url').'/models/'.self::MODEL.':embedContent', [

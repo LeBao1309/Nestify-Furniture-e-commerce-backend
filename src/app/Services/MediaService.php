@@ -25,7 +25,10 @@ use Illuminate\Validation\ValidationException;
  * tests can swap it with a mock. The SDK is auto-bound by the Cloudinary Laravel
  * package's service provider.
  */
-final class MediaService
+// Not `final`: consumers mock this service in tests (e.g. AdminUploadTest). The
+// "only place that calls Cloudinary" rule below is a convention, not enforced by
+// the keyword.
+class MediaService
 {
     public function __construct(private readonly Cloudinary $cloudinary) {}
 
@@ -91,6 +94,96 @@ final class MediaService
                 'sort_order'    => $nextOrder + 1,
             ]);
         });
+    }
+
+    /**
+     * Map an upload "kind" to Cloudinary resource_type + transformation options.
+     *
+     * Decision: a single kind→options map keeps per-asset rules in one place, so
+     * adding a new kind (e.g. 3D models) is a one-line change here plus a matching
+     * validation rule in the upload FormRequest — no branching scattered around.
+     *
+     * @return array{resource_type: string, transformation: array}
+     */
+    private function optionsForKind(string $kind): array
+    {
+        return match ($kind) {
+            'image' => [
+                'resource_type'  => 'image',
+                // quality:auto + fetch_format:auto → Cloudinary serves an optimised
+                // WebP/AVIF to each client regardless of the bytes uploaded.
+                'transformation' => [['quality' => 'auto', 'fetch_format' => 'auto']],
+            ],
+            'video' => [
+                'resource_type'  => 'video',
+                'transformation' => [['quality' => 'auto']],
+            ],
+            // 3D models (.glb/.gltf/.usdz) are stored verbatim — Cloudinary does not
+            // transcode them, so they go up as `raw` with no transformation.
+            'model' => [
+                'resource_type'  => 'raw',
+                'transformation' => [],
+            ],
+            default => throw new \InvalidArgumentException("Unsupported upload kind: {$kind}"),
+        };
+    }
+
+    /**
+     * Upload a file to Cloudinary WITHOUT persisting any DB record, and return the
+     * resulting URL + public_id.
+     *
+     * Used for single-asset fields that live on their owning row (e.g. a category's
+     * image_url/image_public_id) rather than in the `product_media` gallery table.
+     * The caller is responsible for storing the returned public_id and for deleting
+     * the old asset via {@see destroyRaw()} when the field is replaced.
+     *
+     * @return array{url: string, public_id: string}
+     *
+     * @throws MediaUploadException when the Cloudinary API call fails.
+     */
+    public function uploadRaw(\Illuminate\Http\UploadedFile $file, string $kind): array
+    {
+        $opts = $this->optionsForKind($kind);
+
+        try {
+            $result = $this->cloudinary->uploadApi()->upload($file->getRealPath(), [
+                'folder'         => config('cloudinary.folder'),
+                'resource_type'  => $opts['resource_type'],
+                'transformation' => $opts['transformation'],
+            ]);
+        } catch (\Throwable $e) {
+            Log::error('MediaService: Cloudinary raw upload failed', [
+                'kind'  => $kind,
+                'error' => $e->getMessage(),
+            ]);
+
+            throw new MediaUploadException($e->getMessage());
+        }
+
+        return [
+            'url'       => $result['secure_url'],
+            'public_id' => $result['public_id'],
+        ];
+    }
+
+    /**
+     * Delete a single Cloudinary asset by public_id (no DB record involved).
+     *
+     * Decision: mirrors {@see delete()} — failures are logged as warnings, not
+     * thrown, so that replacing/clearing a field is never blocked by an already
+     * orphaned or missing asset. The scheduled cleanup job is the safety net.
+     */
+    public function destroyRaw(string $publicId, string $resourceType = 'image'): void
+    {
+        try {
+            $this->cloudinary->uploadApi()->destroy($publicId, ['resource_type' => $resourceType]);
+            Log::info('MediaService: raw asset deleted', ['public_id' => $publicId]);
+        } catch (\Throwable $e) {
+            Log::warning('MediaService: raw asset delete failed — may be orphaned', [
+                'public_id' => $publicId,
+                'error'     => $e->getMessage(),
+            ]);
+        }
     }
 
     /**

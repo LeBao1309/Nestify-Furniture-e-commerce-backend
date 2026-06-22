@@ -1,0 +1,143 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Feature\Admin;
+
+use App\Models\Category;
+use App\Models\User;
+use App\Services\MediaService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Mockery\MockInterface;
+use Tests\TestCase;
+
+/**
+ * Covers the generic kind-driven upload endpoint and the category image cleanup
+ * wiring. MediaService is mocked so no real Cloudinary call is made.
+ */
+class AdminUploadTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private User $admin;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->admin = $this->makeSuperAdmin();
+    }
+
+    public function test_admin_uploads_image_returns_url_and_public_id(): void
+    {
+        $this->mock(MediaService::class, function (MockInterface $m) {
+            $m->shouldReceive('uploadRaw')
+                ->once()
+                ->andReturn([
+                    'url'       => 'https://res.cloudinary.com/demo/image/upload/sofa.webp',
+                    'public_id' => 'furniture/products/sofa',
+                ]);
+        });
+
+        $this->actingAs($this->admin)
+            ->postJson('/api/admin/uploads', [
+                'kind' => 'image',
+                'file' => UploadedFile::fake()->image('sofa.jpg'),
+            ])
+            ->assertStatus(201)
+            ->assertJsonPath('data.url', 'https://res.cloudinary.com/demo/image/upload/sofa.webp')
+            ->assertJsonPath('data.public_id', 'furniture/products/sofa');
+    }
+
+    public function test_upload_rejects_unknown_kind(): void
+    {
+        // Mock so the controller can be constructed without Cloudinary config;
+        // validation must reject before the service is ever called.
+        $this->mock(MediaService::class, fn (MockInterface $m) => $m->shouldNotReceive('uploadRaw'));
+
+        $this->actingAs($this->admin)
+            ->postJson('/api/admin/uploads', [
+                'kind' => 'bogus',
+                'file' => UploadedFile::fake()->image('x.jpg'),
+            ])
+            ->assertStatus(422);
+    }
+
+    public function test_upload_rejects_wrong_mime_for_image_kind(): void
+    {
+        $this->mock(MediaService::class, fn (MockInterface $m) => $m->shouldNotReceive('uploadRaw'));
+
+        $this->actingAs($this->admin)
+            ->postJson('/api/admin/uploads', [
+                'kind' => 'image',
+                'file' => UploadedFile::fake()->create('notes.pdf', 100, 'application/pdf'),
+            ])
+            ->assertStatus(422);
+    }
+
+    public function test_upload_rejects_oversized_image(): void
+    {
+        $this->mock(MediaService::class, fn (MockInterface $m) => $m->shouldNotReceive('uploadRaw'));
+
+        $this->actingAs($this->admin)
+            ->postJson('/api/admin/uploads', [
+                'kind' => 'image',
+                'file' => UploadedFile::fake()->create('big.jpg', 6000, 'image/jpeg'), // 6 MB > 5 MB
+            ])
+            ->assertStatus(422);
+    }
+
+    public function test_non_admin_cannot_upload(): void
+    {
+        $user = User::factory()->create(['email_verified_at' => now()]);
+
+        $this->actingAs($user)
+            ->postJson('/api/admin/uploads', [
+                'kind' => 'image',
+                'file' => UploadedFile::fake()->image('x.jpg'),
+            ])
+            ->assertStatus(403);
+    }
+
+    public function test_updating_category_image_deletes_old_cloudinary_asset(): void
+    {
+        $category = Category::create([
+            'name'            => 'Sofa',
+            'slug'            => 'sofa',
+            'image_url'       => 'https://res.cloudinary.com/demo/image/upload/old.webp',
+            'image_public_id' => 'furniture/products/old',
+        ]);
+
+        $this->mock(MediaService::class, function (MockInterface $m) {
+            $m->shouldReceive('destroyRaw')->once()->with('furniture/products/old');
+        });
+
+        $this->actingAs($this->admin)
+            ->patchJson("/api/admin/categories/{$category->id}", [
+                'image_url'       => 'https://res.cloudinary.com/demo/image/upload/new.webp',
+                'image_public_id' => 'furniture/products/new',
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.image_public_id', 'furniture/products/new');
+    }
+
+    public function test_partial_category_update_keeps_existing_image(): void
+    {
+        $category = Category::create([
+            'name'            => 'Sofa',
+            'slug'            => 'sofa',
+            'image_url'       => 'https://res.cloudinary.com/demo/image/upload/keep.webp',
+            'image_public_id' => 'furniture/products/keep',
+        ]);
+
+        // destroyRaw must NOT fire when the payload omits image_public_id.
+        $this->mock(MediaService::class, function (MockInterface $m) {
+            $m->shouldNotReceive('destroyRaw');
+        });
+
+        $this->actingAs($this->admin)
+            ->patchJson("/api/admin/categories/{$category->id}", ['name' => 'Sofa Updated'])
+            ->assertOk()
+            ->assertJsonPath('data.image_public_id', 'furniture/products/keep');
+    }
+}

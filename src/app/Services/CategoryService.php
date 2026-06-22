@@ -3,11 +3,26 @@
 namespace App\Services;
 
 use App\Models\Category;
+use App\Services\MediaService;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Log;
 
 class CategoryService
 {
+    /**
+     * Resolve MediaService lazily, only when an asset actually needs deleting.
+     *
+     * Decision: constructor-injecting MediaService would force the Cloudinary
+     * client to be built on EVERY category operation (list, create, update…),
+     * and that client throws "Invalid configuration" when Cloudinary env vars are
+     * absent (e.g. in the test suite). Resolving it here means Cloudinary is only
+     * touched when we genuinely replace/clear/delete a category image.
+     */
+    private function media(): MediaService
+    {
+        return app(MediaService::class);
+    }
+
     /**
      * Get all root categories with their children (2-level tree).
      */
@@ -81,8 +96,21 @@ class CategoryService
             }
         }
 
+        // Capture the previous Cloudinary asset id before the row changes so we can
+        // delete it if the image is being replaced or cleared. Only act when the
+        // caller actually sent image_public_id (a partial update that omits it must
+        // not touch the existing image).
+        $oldPublicId = $category->image_public_id;
+
         $category->update($data);
         Log::info('CategoryService: category updated', ['id' => $id]);
+
+        if (array_key_exists('image_public_id', $data)) {
+            $newPublicId = $category->image_public_id;
+            if ($oldPublicId && $oldPublicId !== $newPublicId) {
+                $this->media()->destroyRaw($oldPublicId);
+            }
+        }
 
         return $category->fresh();
     }
@@ -111,7 +139,14 @@ class CategoryService
             throw new \LogicException("Không thể xóa danh mục có {$activeProductCount} sản phẩm đang hoạt động.");
         }
 
+        $publicId = $category->image_public_id;
+
         $category->delete();
         Log::info('CategoryService: category deleted', ['id' => $id]);
+
+        // Best-effort cleanup of the category's Cloudinary image after the row is gone.
+        if ($publicId) {
+            $this->media()->destroyRaw($publicId);
+        }
     }
 }

@@ -74,7 +74,7 @@ class ChatbotService
             ."Nếu không có thông tin, trả lời: '".self::NO_CONTEXT_REPLY."'\n\nSản phẩm:\n{$contextText}";
 
         $response = Http::withHeaders([
-            'Authorization' => 'Bearer '.config('services.gemini.api_key'),
+            'x-goog-api-key' => config('services.gemini.api_key'),
         ])
             ->timeout(20)
             ->post(config('services.gemini.base_url').'/models/'.self::MODEL.':generateContent', [
