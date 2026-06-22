@@ -10,6 +10,7 @@ use App\Http\Controllers\Admin\ProductController as AdminProductController;
 use App\Http\Controllers\Admin\ProductMediaController;
 use App\Http\Controllers\Admin\ProductVariantController as AdminProductVariantController;
 use App\Http\Controllers\Admin\ReviewModerationController;
+use App\Http\Controllers\Admin\UploadController;
 use App\Http\Controllers\Admin\UserController;
 use App\Http\Controllers\Admin\VoucherController as AdminVoucherController;
 use App\Http\Controllers\Auth\EmailVerificationController;
@@ -105,6 +106,12 @@ Route::prefix('admin')->middleware(['auth:sanctum'])->group(function () {
         // No `show`: AdminCategoryController doesn't implement it and the FE never
         // GETs a single admin category → don't register a route that would 500.
         Route::apiResource('categories', AdminCategoryController::class)->except(['show']);
+
+        // Generic kind-driven uploader (category image today; product video/3D later).
+        // Gated here under manage_categories since categories are its only consumer
+        // this round; UploadAssetRequest also accepts manage_products holders so the
+        // guard can be broadened when product uploads start using it.
+        Route::post('uploads', [UploadController::class, 'store']);
     });
     Route::middleware('check.permission:manage_products')->group(function () {
         Route::apiResource('products', AdminProductController::class);

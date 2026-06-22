@@ -34,6 +34,7 @@ class CategoryController extends Controller
             'slug'      => ['required', 'string', 'max:255', 'alpha_dash', 'unique:categories,slug'],
             'parent_id' => ['nullable', 'integer', 'exists:categories,id'],
             'image_url' => ['nullable', 'string', 'url', 'max:500'],
+            'image_public_id' => ['nullable', 'string', 'max:255'],
         ]);
 
         try {
@@ -59,6 +60,7 @@ class CategoryController extends Controller
             'slug'      => ['sometimes', 'string', 'max:255', 'alpha_dash', Rule::unique('categories', 'slug')->ignore($id)],
             'parent_id' => ['nullable', 'integer', 'exists:categories,id'],
             'image_url' => ['nullable', 'string', 'url', 'max:500'],
+            'image_public_id' => ['nullable', 'string', 'max:255'],
         ]);
 
         try {
