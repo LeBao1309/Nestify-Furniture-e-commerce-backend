@@ -13,6 +13,19 @@ class UpdateVoucherRequest extends FormRequest
         return true; // auth:sanctum + check.permission:manage_vouchers handles authorization
     }
 
+    /**
+     * Coerce an explicit min_order_value: null → 0. The column is default(0) but
+     * NOT nullable, so a blanked-out field would otherwise cause a NOT NULL
+     * violation (500). Only fires when the key is present, so a partial update
+     * that omits the field still preserves the stored value. See StoreVoucherRequest.
+     */
+    protected function prepareForValidation(): void
+    {
+        if ($this->has('min_order_value') && $this->input('min_order_value') === null) {
+            $this->merge(['min_order_value' => 0]);
+        }
+    }
+
     public function rules(): array
     {
         $id = $this->route('voucher');

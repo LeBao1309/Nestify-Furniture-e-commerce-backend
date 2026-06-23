@@ -15,10 +15,13 @@ use Illuminate\Validation\Rule;
  * already guards the route, but having it here provides a safety net and
  * self-documents the permission requirement at the request level.
  *
- * Decision: We use `withValidator()` to add conditional mime/size rules based on
- * the `type` field value rather than Rule::when(), because Rule::when() runs
- * before the initial `type` field passes validation, which may cause confusing
- * 422 responses when `type` itself is invalid.
+ * Decision: the per-type mime/size rules are built directly in rules() from the
+ * `type` input rather than via withValidator()/addRules(). Rules added inside an
+ * after() callback are NOT re-validated by Laravel (the rule loop has already run),
+ * so the mime/size limits silently went unenforced — a 6 MB or wrong-mime file
+ * slipped straight through to Cloudinary. Building them up front keeps the limits
+ * real. An invalid `type` falls back to the base file rules and is surfaced by the
+ * `type` Rule::in error. Mirrors UploadAssetRequest (POST /api/admin/uploads).
  */
 final class UploadMediaRequest extends FormRequest
 {
@@ -31,43 +34,23 @@ final class UploadMediaRequest extends FormRequest
     {
         return [
             'type' => ['required', 'string', Rule::in(['image', 'video'])],
-            'file' => ['required', 'file'],
+            'file' => $this->fileRulesForType($this->input('type')),
         ];
     }
 
     /**
-     * Apply conditional mime/size rules after base validation succeeds.
+     * Per-type mime + size limits. An unknown/missing type gets the base rules; the
+     * `type` Rule::in failure is what surfaces to the client in that case.
      *
-     * Decision: withValidator() is used here instead of `sometimes` because
-     * we need the validated value of `type` to determine which additional rules
-     * to apply. This keeps the logic explicit and easy to unit-test.
+     * @return list<string>
      */
-    public function withValidator(\Illuminate\Contracts\Validation\Validator $validator): void
+    private function fileRulesForType(mixed $type): array
     {
-        $validator->after(function (\Illuminate\Contracts\Validation\Validator $v) {
-            // Only run conditional rules when `type` itself passed validation
-            if ($v->errors()->has('type') || $v->errors()->has('file')) {
-                return;
-            }
-
-            $type = $this->input('type');
-
-            if ($type === 'image') {
-                $v->addRules([
-                    'file' => [
-                        'mimes:jpg,jpeg,png,webp',
-                        'max:5120', // 5 MB in kilobytes
-                    ],
-                ]);
-            } elseif ($type === 'video') {
-                $v->addRules([
-                    'file' => [
-                        'mimes:mp4,mov,webm',
-                        'max:102400', // 100 MB in kilobytes
-                    ],
-                ]);
-            }
-        });
+        return match ($type) {
+            'image' => ['required', 'file', 'mimes:jpg,jpeg,png,webp', 'max:5120'],   // 5 MB
+            'video' => ['required', 'file', 'mimes:mp4,mov,webm', 'max:102400'],      // 100 MB
+            default => ['required', 'file'],
+        };
     }
 
     public function messages(): array

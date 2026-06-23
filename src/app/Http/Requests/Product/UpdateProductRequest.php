@@ -14,7 +14,11 @@ class UpdateProductRequest extends FormRequest
 
     public function rules(): array
     {
-        $productId = $this->route('id');
+        // The admin routes are registered via Route::apiResource('products', ...),
+        // so the route parameter is named {product} — NOT {id}. Reading 'id' here
+        // returned null, so ->ignore(null) left the slug unique check colliding with
+        // the product's own row → every edit that resubmitted the unchanged slug 422'd.
+        $productId = $this->route('product');
 
         return [
             'category_id' => ['sometimes', 'integer', 'exists:categories,id'],
