@@ -13,6 +13,20 @@ class StoreVoucherRequest extends FormRequest
         return true; // auth:sanctum + check.permission:manage_vouchers handles authorization
     }
 
+    /**
+     * The admin form sends min_order_value: null when the field is left blank
+     * (Laravel's ConvertEmptyStringsToNull also turns '' into null). The column
+     * is default(0) but NOT nullable, so an explicit null reaches the INSERT and
+     * blows up with a NOT NULL violation (500). Coerce null → 0 here: 0 is the
+     * column default and the intended "no minimum" semantic.
+     */
+    protected function prepareForValidation(): void
+    {
+        if ($this->has('min_order_value') && $this->input('min_order_value') === null) {
+            $this->merge(['min_order_value' => 0]);
+        }
+    }
+
     public function rules(): array
     {
         return [
