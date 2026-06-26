@@ -18,6 +18,17 @@ class ProductVariantResource extends JsonResource
             'available_stock' => $this->available_stock, // accessor: stock_quantity - reserved_quantity
             'model_3d_url'    => $this->model_3d_url,
             'is_active'       => $this->is_active,
+            // Parent product context — present when `product` is eager-loaded
+            // (cart/wishlist queries). Lets the storefront show a thumbnail,
+            // the product name, and a link to the product page per line item.
+            'product_name'    => $this->whenLoaded('product', fn () => $this->product?->name),
+            'product_slug'    => $this->whenLoaded('product', fn () => $this->product?->slug),
+            'thumbnail'       => $this->whenLoaded(
+                'product',
+                fn () => $this->product?->relationLoaded('media')
+                    ? $this->product->media->first()?->url
+                    : null,
+            ),
         ];
     }
 }

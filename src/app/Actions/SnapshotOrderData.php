@@ -19,7 +19,7 @@ class SnapshotOrderData
     public function execute(Order $order, Cart $cart, int $addressId): void
     {
         // Eager load variant.product to avoid N+1 inside the loop
-        $cart->loadMissing('items.variant.product');
+        $cart->loadMissing('items.variant.product.media');
 
         foreach ($cart->items as $item) {
             $variant = $item->variant;
@@ -28,6 +28,8 @@ class SnapshotOrderData
                 'variant_id'       => $item->variant_id,
                 'variant_snapshot' => [
                     'product_name'  => $variant->product->name,
+                    'product_slug'  => $variant->product->slug,
+                    'thumbnail'     => $variant->product->media->first()?->url,
                     'sku'           => $variant->sku,
                     'name'          => $variant->name,
                     'attributes'    => $variant->attributes,

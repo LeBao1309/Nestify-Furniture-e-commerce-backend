@@ -140,7 +140,7 @@ Error responses use `{ "error": { "code", "message", "details"? } }`. See
 #### `GET /api/cart` — Current user's cart
 - **Auth:** Sanctum + verified
 - **Request:** none
-- **Response:** `200` `{ "data": CartResource }` — `CartResource`: `id, items: [CartItemResource], total`. `CartItemResource`: `id, variant: ProductVariantResource, quantity, unit_price_snapshot, subtotal`
+- **Response:** `200` `{ "data": CartResource }` — `CartResource`: `id, items: [CartItemResource], total`. `CartItemResource`: `id, variant: ProductVariantResource, quantity, unit_price_snapshot, subtotal`. In cart/wishlist responses the nested `ProductVariantResource` additionally carries `product_name`, `product_slug`, and `thumbnail` (first product image URL, or `null`) so line items can render a thumbnail + link to `/p/{product_slug}`. These three fields are only present when the variant's parent product is eager-loaded (cart + wishlist); they are absent in the product-detail `variants` array.
 
 #### `POST /api/cart/items` — Add a variant to the cart
 - **Auth:** Sanctum + verified
@@ -206,12 +206,12 @@ Error responses use `{ "error": { "code", "message", "details"? } }`. See
 #### `GET /api/orders` — List the user's own orders
 - **Auth:** Sanctum + verified
 - **Request:** pagination query params
-- **Response:** `200` `{ "data": [OrderResource], "meta": { "pagination": {...} } }` — `OrderResource`: `id, status, subtotal, discount_amount, total, notes, items: [OrderItemResource], shipping_address, created_at`. `status` is one of the [Order enum](#order-status) values. `OrderItemResource`: `id, variant_id, variant_snapshot, quantity, unit_price, subtotal`
+- **Response:** `200` `{ "data": [OrderResource], "meta": { "pagination": {...} } }` — `OrderResource`: `id, status, payment_method ("payos"|"cod"), subtotal, discount_amount, total, notes, items: [OrderItemResource], shipping_address, created_at`. `status` is one of the [Order enum](#order-status) values. `OrderItemResource`: `id, variant_id, variant_snapshot, quantity, unit_price, subtotal` — `variant_snapshot` is an immutable JSON capture taken at purchase time: `{ product_name, product_slug, thumbnail, sku, name, attributes, price }` (`product_slug`/`thumbnail` may be `null` on older orders created before this field existed)
 
 #### `POST /api/orders` — Create an order from the cart or a room scene
 - **Auth:** Sanctum + verified. Supports `Idempotency-Key` header (prevents double-submit).
-- **Request:** `address_id: integer, required, exists:addresses,id` · `voucher_code: string, optional, max:50` · `source: string, required, in:cart,scene` · `scene_id: integer, required_if:source=scene, exists:room_scenes,id` · `notes: string, optional, max:500`
-- **Response:** `201` `{ "data": OrderResource }` — initial `status` is `pending_payment`
+- **Request:** `address_id: integer, required, exists:addresses,id` · `voucher_code: string, optional, max:50` · `source: string, required, in:cart,scene` · `scene_id: integer, required_if:source=scene, exists:room_scenes,id` · `notes: string, optional, max:500` · `payment_method: string, optional, in:payos,cod` (default `payos`)
+- **Response:** `201` `{ "data": OrderResource }` — for `payment_method=payos` the initial `status` is `pending_payment` (the FE then opens a PayOS session); for `payment_method=cod` the order is confirmed at placement: `status` is `processing`, inventory is committed immediately, and **no payment session is created** (the FE should skip `POST /payments/session` and go straight to the order page)
 - **Errors:** `409 INSUFFICIENT_STOCK` · `409 VOUCHER_EXHAUSTED` · `400 VOUCHER_NOT_APPLICABLE` · `422 VALIDATION_FAILED`
 
 #### `GET /api/orders/{id}` — Order detail
@@ -533,16 +533,24 @@ Requires `auth:sanctum` + permission `manage_users`.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> pending_payment: create
+    [*] --> pending_payment: create (payment_method=payos)
+    [*] --> processing: create (payment_method=cod, inventory committed)
     pending_payment --> paid: payment success
     pending_payment --> cancelled: timeout 30min / user cancel
     paid --> processing: admin confirm
     processing --> shipped
     shipped --> delivered
     paid --> cancelled: admin cancel (refund)
+    processing --> cancelled: admin cancel (restock)
     cancelled --> [*]
     delivered --> [*]
 ```
+
+COD note: a `cod` order is created directly in `processing` with inventory **committed** at
+placement (stock decremented, reservation released — same as a PayOS payment success). It has no
+online payment step. Customer self-cancel still applies only to `pending_payment` orders; a COD
+(`processing`) order can be cancelled by an admin, which restocks inventory and releases the
+voucher.
 
 ### Payment
 

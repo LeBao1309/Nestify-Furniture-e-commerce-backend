@@ -239,6 +239,79 @@ class CreateOrderTest extends TestCase
             ->assertUnprocessable();
     }
 
+    public function test_validation_fails_with_invalid_payment_method(): void
+    {
+        $user    = User::factory()->verified()->create();
+        $address = Address::factory()->create(['user_id' => $user->id]);
+
+        $this->actingAs($user)
+            ->postJson('/api/orders', [
+                'address_id'     => $address->id,
+                'source'         => 'cart',
+                'payment_method' => 'bitcoin',
+            ])
+            ->assertUnprocessable();
+    }
+
+    // ─── Payment method ──────────────────────────────────────────────────────
+
+    public function test_default_payment_method_is_payos(): void
+    {
+        $user    = User::factory()->verified()->create();
+        $address = Address::factory()->create(['user_id' => $user->id]);
+        $variant = ProductVariant::factory()->create(['stock_quantity' => 5, 'price' => 100000]);
+
+        $cart = Cart::create(['user_id' => $user->id]);
+        CartItem::create([
+            'cart_id'             => $cart->id,
+            'variant_id'          => $variant->id,
+            'quantity'            => 1,
+            'unit_price_snapshot' => $variant->price,
+        ]);
+
+        $this->actingAs($user)
+            ->postJson('/api/orders', ['address_id' => $address->id, 'source' => 'cart'])
+            ->assertCreated()
+            ->assertJsonPath('data.payment_method', 'payos')
+            ->assertJsonPath('data.status', 'pending_payment');
+    }
+
+    public function test_cod_order_is_confirmed_and_commits_inventory(): void
+    {
+        $user    = User::factory()->verified()->create();
+        $address = Address::factory()->create(['user_id' => $user->id]);
+        $variant = ProductVariant::factory()->create([
+            'stock_quantity'    => 10,
+            'reserved_quantity' => 0,
+            'price'             => 200000,
+        ]);
+
+        $cart = Cart::create(['user_id' => $user->id]);
+        CartItem::create([
+            'cart_id'             => $cart->id,
+            'variant_id'          => $variant->id,
+            'quantity'            => 2,
+            'unit_price_snapshot' => $variant->price,
+        ]);
+
+        $this->actingAs($user)
+            ->postJson('/api/orders', [
+                'address_id'     => $address->id,
+                'source'         => 'cart',
+                'payment_method' => 'cod',
+            ])
+            ->assertCreated()
+            ->assertJsonPath('data.payment_method', 'cod')
+            ->assertJsonPath('data.status', 'processing');
+
+        // COD commits inventory at placement: stock drops, reservation released.
+        $this->assertDatabaseHas('product_variants', [
+            'id'                => $variant->id,
+            'stock_quantity'    => 8,
+            'reserved_quantity' => 0,
+        ]);
+    }
+
     // ─── Response Shape ──────────────────────────────────────────────────────
 
     public function test_create_order_does_not_leak_internal_fields(): void

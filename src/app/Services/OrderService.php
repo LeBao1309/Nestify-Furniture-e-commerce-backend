@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services;
 
 use App\Actions\ApplyVoucher;
+use App\Actions\CommitInventory;
 use App\Actions\ConsumeVoucher;
 use App\Actions\ReleaseInventory;
 use App\Actions\ReleaseVoucher;
@@ -35,6 +36,7 @@ class OrderService
         private readonly SnapshotOrderData $snapshotOrder,
         private readonly ReleaseInventory $releaseInventory,
         private readonly RestockInventory $restockInventory,
+        private readonly CommitInventory $commitInventory,
     ) {}
 
     /**
@@ -77,14 +79,28 @@ class OrderService
                 $voucherId = $result['voucher_id'];
             }
 
+            // COD orders are confirmed at placement (no online payment step): they skip
+            // pending_payment/paid and go straight to 'processing'. PayOS orders wait in
+            // 'pending_payment' until the gateway confirms.
+            $isCod = $dto->paymentMethod === 'cod';
+
             $order = $user->orders()->create([
                 'voucher_id' => $voucherId,
-                'status' => OrderStatus::PendingPayment,
+                'status' => $isCod ? OrderStatus::Processing : OrderStatus::PendingPayment,
+                'payment_method' => $dto->paymentMethod,
                 'subtotal' => $subtotal,
                 'discount_amount' => $discount,
                 'total' => max(0, $subtotal - $discount),
                 'notes' => $dto->notes,
             ]);
+
+            // For COD the sale is final at placement, so commit inventory now (the same
+            // commit PayOS performs on payment success): decrement stock + release the hold.
+            if ($isCod) {
+                foreach ($cart->items as $item) {
+                    $this->commitInventory->execute($item->variant_id, $item->quantity);
+                }
+            }
 
             // Consume the voucher now that we have an order to attach the usage to.
             // Runs inside this transaction so a cap breach rolls the whole order back.
@@ -132,21 +148,28 @@ class OrderService
 
     /**
      * Undo the inventory + voucher side-effects of an order being cancelled.
-     * Inspects the order's CURRENT (pre-cancel) status: a paid order had its stock
-     * committed so it must be restocked; a still-pending order only held a
-     * reservation so that reservation is released. The voucher use is always
-     * refunded (idempotent). Must run inside the cancelling transaction.
+     * Inspects the order's CURRENT (pre-cancel) status: any order whose stock was
+     * already COMMITTED (paid, processing or shipped — incl. confirmed COD) must be
+     * restocked, while a still-pending order only held a reservation so that
+     * reservation is released. The voucher use is always refunded (idempotent).
+     * Must run inside the cancelling transaction.
      */
     private function reverseOrderHolds(Order $order): void
     {
         $order->loadMissing('items');
+
+        $committed = in_array(
+            $order->status,
+            [OrderStatus::Paid, OrderStatus::Processing, OrderStatus::Shipped],
+            true,
+        );
 
         foreach ($order->items as $item) {
             if (! $item->variant_id) {
                 continue;
             }
 
-            if ($order->status === OrderStatus::Paid) {
+            if ($committed) {
                 $this->restockInventory->execute($item->variant_id, $item->quantity);
             } else {
                 $this->releaseInventory->execute($item->variant_id, $item->quantity);
@@ -192,7 +215,9 @@ class OrderService
         $allowedTransitions = [
             OrderStatus::PendingPayment->value => [OrderStatus::Cancelled->value],
             OrderStatus::Paid->value => [OrderStatus::Processing->value, OrderStatus::Cancelled->value],
-            OrderStatus::Processing->value => [OrderStatus::Shipped->value],
+            // Processing covers confirmed COD orders too; allow admin cancellation
+            // (inventory is restocked via reverseOrderHolds).
+            OrderStatus::Processing->value => [OrderStatus::Shipped->value, OrderStatus::Cancelled->value],
             OrderStatus::Shipped->value => [OrderStatus::Delivered->value],
         ];
 
