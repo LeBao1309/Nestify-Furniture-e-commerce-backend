@@ -8,12 +8,23 @@ Tài liệu này cung cấp hướng dẫn chi tiết cho team Frontend để tr
 - **API Validation**: Các API tạo (`POST /api/admin/products`) và cập nhật (`PATCH /api/admin/products/{id}`) sản phẩm chấp nhận `description` là chuỗi văn bản thuần túy hoặc chuỗi HTML. Backend **không** tự động loại bỏ các thẻ HTML để FE có thể tự do gửi HTML từ Rich Text Editor.
 - **Endpoint hỗ trợ Upload (Cloudinary)**: Backend cung cấp endpoint `POST /api/media/sign` để FE lấy chữ ký (signature) tải file trực tiếp lên Cloudinary.
 
-## 2. Khuyến nghị Thư viện Editor cho Frontend
+## 2. Thư viện Editor đã triển khai (FE)
 
-Team FE có thể chọn một trong các thư viện Rich Text Editor phổ biến hỗ trợ tốt việc chèn Media:
-- **CKEditor 5**: Rất mạnh mẽ, có plugin xử lý image upload chuyên nghiệp.
-- **TinyMCE**: Đầy đủ tính năng, dễ tùy biến.
-- **Quill.js**: Nhẹ nhàng, mã nguồn mở, dễ dàng tích hợp custom image handler.
+> **Đã chốt (2026-06-26):** FE dùng **TipTap** (`@tiptap/react` + `starter-kit` + `extension-link` + `extension-image` + `extension-placeholder`) — headless, sinh HTML ngữ nghĩa, style bằng design token. Component: `src/components/admin/RichTextEditor.jsx` (+ `.css`). Toolbar: H2/H3, in đậm (`<strong>`), in nghiêng (`<em>`), danh sách, liên kết, chèn ảnh (alt bắt buộc). Upload ảnh trong bài qua `src/lib/cloudinary.js` (direct-to-Cloudinary, xem mục 3).
+
+Các lựa chọn khác từng cân nhắc: CKEditor 5, TinyMCE, Quill.js.
+
+### Trường SEO bổ sung (BE đã hỗ trợ)
+
+Bảng `products` có thêm 3 cột nullable: `meta_title` (≤70), `meta_description` (≤300), `focus_keyword` (≤100). Có trong `ProductResource` và nhận ở `POST/PATCH /api/admin/products`. FE hiển thị bộ đếm ký tự (chuẩn 60/160) + bản xem trước snippet Google.
+
+### Nút "Gợi ý bằng AI"
+
+`POST /api/admin/products/ai/description` (Gemini) sinh sẵn `description` (HTML) + `meta_title` + `meta_description` + `focus_keyword` từ tên/danh mục/thuộc tính; admin sửa rồi mới lưu. Throttle `ai`, lỗi `503 AI_SERVICE_UNAVAILABLE` khi Gemini hỏng.
+
+### Render SEO ở storefront
+
+`ProductPage` (storefront) sanitize description bằng **DOMPurify** (whitelist thẻ ngữ nghĩa), tự thêm `loading="lazy"`/`decoding="async"` cho `<img>`, đặt `<title>` + `<meta name="description">` + Open Graph + **JSON-LD `schema.org/Product`** từ `meta_title`/`meta_description` (fallback name/description).
 
 ## 3. Quy trình Upload Media (Hình ảnh / Video) trong Editor
 

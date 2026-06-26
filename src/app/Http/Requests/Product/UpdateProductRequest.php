@@ -25,6 +25,9 @@ class UpdateProductRequest extends FormRequest
             'name'        => ['sometimes', 'string', 'max:255'],
             'slug'        => ['sometimes', 'string', 'max:255', 'alpha_dash', Rule::unique('products', 'slug')->ignore($productId)],
             'description' => ['nullable', 'string'],
+            'meta_title'       => ['nullable', 'string', 'max:70'],
+            'meta_description' => ['nullable', 'string', 'max:300'],
+            'focus_keyword'    => ['nullable', 'string', 'max:100'],
             'attributes'  => ['nullable', 'array'],
             'status'      => ['sometimes', 'string', 'in:active,archived'],
         ];
@@ -38,6 +41,9 @@ class UpdateProductRequest extends FormRequest
             'slug.unique'        => 'Slug đã được sử dụng.',
             'slug.alpha_dash'    => 'Slug chỉ chứa chữ cái, số, dấu gạch ngang và gạch dưới.',
             'status.in'          => 'Trạng thái phải là active hoặc archived.',
+            'meta_title.max'       => 'Tiêu đề SEO không được vượt quá 70 ký tự.',
+            'meta_description.max' => 'Mô tả SEO không được vượt quá 300 ký tự.',
+            'focus_keyword.max'    => 'Từ khóa chính không được vượt quá 100 ký tự.',
         ];
     }
 }

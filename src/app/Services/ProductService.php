@@ -9,6 +9,7 @@ use App\Models\ProductVariant;
 use Illuminate\Contracts\Pagination\CursorPaginator;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 
 class ProductService
 {
@@ -142,10 +143,34 @@ class ProductService
     {
         $product = Product::findOrFail($productId);
 
+        // SKU is optional from the client — auto-generate a unique one from the
+        // product slug when not supplied, so admins never have to invent codes.
+        if (empty($data['sku'])) {
+            $data['sku'] = $this->generateSku($product);
+        }
+
         $variant = $product->variants()->create($data);
         Log::info('ProductService: variant created', ['product_id' => $productId, 'variant_id' => $variant->id]);
 
         return $variant;
+    }
+
+    /**
+     * Generate a unique SKU like "GHE-SOFA-DA-01" from the product slug,
+     * incrementing the suffix until it doesn't collide with an existing SKU.
+     */
+    private function generateSku(Product $product): string
+    {
+        $base = Str::upper(Str::slug($product->slug ?: $product->name));
+        $base = $base !== '' ? Str::limit($base, 40, '') : 'SP';
+        $sequence = $product->variants()->count() + 1;
+
+        do {
+            $sku = sprintf('%s-%02d', $base, $sequence);
+            $sequence++;
+        } while (ProductVariant::where('sku', $sku)->exists());
+
+        return $sku;
     }
 
     /**

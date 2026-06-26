@@ -21,7 +21,7 @@ Services:
 
 | Container | Image | Purpose |
 |---|---|---|
-| `app` | built from `docker/php/Dockerfile` | PHP-FPM 8.3/8.4 |
+| `app` | built from `docker/php/Dockerfile` | PHP-FPM 8.4 |
 | `nginx` | `nginx:1.27-alpine` | Reverse proxy → PHP-FPM, TLS termination |
 | `db` | `pgvector/pgvector:pg16` | PostgreSQL 16 + pgvector |
 | `redis` | `redis:7-alpine` | Cache + session + daily token counter |
@@ -207,7 +207,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.3'
+          php-version: '8.4'
           extensions: pdo_pgsql, redis, zip
       - run: composer install --no-interaction --prefer-dist
       - run: php artisan migrate --env=testing

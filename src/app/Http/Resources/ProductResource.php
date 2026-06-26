@@ -14,6 +14,9 @@ class ProductResource extends JsonResource
             'name'        => $this->name,
             'slug'        => $this->slug,
             'description' => $this->description,
+            'meta_title'       => $this->meta_title,
+            'meta_description' => $this->meta_description,
+            'focus_keyword'    => $this->focus_keyword,
             'base_price'  => $this->when(
                 $this->relationLoaded('variants') && $this->variants->isNotEmpty(),
                 fn () => (float) $this->variants->where('is_active', true)->min('price'),
