@@ -27,7 +27,7 @@ class CartService
     {
         $cart = $this->getOrCreate($user);
 
-        return $cart->load(['items.variant.product']);
+        return $cart->load(['items.variant.product.media']);
     }
 
     public function addItem(User $user, int $variantId, int $quantity): Cart
@@ -59,7 +59,7 @@ class CartService
             ]);
         }
 
-        return $cart->load(['items.variant.product']);
+        return $cart->load(['items.variant.product.media']);
     }
 
     public function updateItem(int $cartItemId, int $quantity, User $user): Cart
@@ -81,7 +81,7 @@ class CartService
 
         $item->update(['quantity' => $quantity]);
 
-        return $item->cart->load(['items.variant.product']);
+        return $item->cart->load(['items.variant.product.media']);
     }
 
     public function removeItem(int $cartItemId, User $user): void

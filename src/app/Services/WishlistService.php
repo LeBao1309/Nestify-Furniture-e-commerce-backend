@@ -16,7 +16,7 @@ class WishlistService
     {
         $wishlist = Wishlist::firstOrCreate(['user_id' => $user->id]);
 
-        return $wishlist->load('items.variant');
+        return $wishlist->load('items.variant.product.media');
     }
 
     public function addItem(User $user, int $variantId, bool $notifyOnRestock = true): WishlistItem
@@ -33,7 +33,7 @@ class WishlistService
             ['notify_on_restock' => $notifyOnRestock, 'added_at' => now()],
         );
 
-        return $item->load('variant');
+        return $item->load('variant.product.media');
     }
 
     public function removeItem(User $user, int $itemId): void
@@ -60,7 +60,7 @@ class WishlistService
 
         $item->update($data);
 
-        return $item->fresh('variant');
+        return $item->fresh('variant.product.media');
     }
 
     public function moveToCart(User $user, int $itemId, CartService $cartService): void
