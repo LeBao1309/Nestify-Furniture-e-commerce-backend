@@ -103,7 +103,7 @@ Không có — frontend tách repo riêng. Laravel không cần Vite vì chỉ l
 ### System dependencies
 
 Đã config trong Docker:
-- PHP 8.3 FPM (Alpine)
+- PHP 8.4 FPM (Alpine)
 - Extensions: `pdo_pgsql`, `pgsql`, `redis`, `zip`, `intl`, `mbstring`, `gd`, `bcmath`, `opcache`, `pcntl`
 - Composer 2
 - Nginx 1.27 Alpine

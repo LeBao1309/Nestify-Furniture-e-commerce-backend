@@ -103,7 +103,6 @@ Decisions needed **before** writing the corresponding feature.
 | 10 | CDN in front of API | Cloudflare proxy y/n. Defer until traffic warrants. |
 | 11 | OpenAPI/Swagger generation | Scribe or L5-Swagger. Endpoint matrix in `06-api.md` enough for now. |
 | 12 | Embedding model migration playbook | Stub procedure now, detail on need. |
-| 13 | PHP runtime bump 8.3 → 8.4 | Laravel 13 supports both. 8.4 brings property hooks + perf. Low urgency. |
 
 ---
 
