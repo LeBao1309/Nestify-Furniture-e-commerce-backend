@@ -73,6 +73,29 @@ class CreateOrderTest extends TestCase
         $this->assertDatabaseMissing('cart_items', ['cart_id' => $cart->id]);
     }
 
+    public function test_order_gets_a_human_friendly_order_number(): void
+    {
+        $user    = User::factory()->verified()->create();
+        $address = Address::factory()->create(['user_id' => $user->id]);
+        $variant = ProductVariant::factory()->create(['price' => 500000, 'stock_quantity' => 10]);
+
+        $cart = Cart::create(['user_id' => $user->id]);
+        CartItem::create([
+            'cart_id'             => $cart->id,
+            'variant_id'          => $variant->id,
+            'quantity'            => 1,
+            'unit_price_snapshot' => $variant->price,
+        ]);
+
+        $response = $this->actingAs($user)
+            ->postJson('/api/orders', ['address_id' => $address->id, 'source' => 'cart'])
+            ->assertCreated();
+
+        $orderNumber = $response->json('data.order_number');
+        $this->assertMatchesRegularExpression('/^NES-\d{6}-\d{4,}$/', $orderNumber);
+        $this->assertDatabaseHas('orders', ['id' => $response->json('data.id'), 'order_number' => $orderNumber]);
+    }
+
     public function test_order_creates_variant_snapshot(): void
     {
         $user    = User::factory()->verified()->create();

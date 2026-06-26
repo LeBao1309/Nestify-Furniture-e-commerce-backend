@@ -19,7 +19,7 @@ class ProductVariantController extends Controller
     public function store(Request $request, int $id): JsonResponse
     {
         $data = $request->validate([
-            'sku'            => ['required', 'string', 'max:100', 'unique:product_variants,sku'],
+            'sku'            => ['nullable', 'string', 'max:100', 'unique:product_variants,sku'],
             'name'           => ['required', 'string', 'max:255'],
             'price'          => ['required', 'numeric', 'min:0'],
             'stock_quantity' => ['required', 'integer', 'min:0'],

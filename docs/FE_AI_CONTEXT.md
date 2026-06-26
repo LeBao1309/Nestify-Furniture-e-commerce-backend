@@ -120,12 +120,12 @@ Error responses use `{ "error": { "code", "message", "details"? } }`. See
 #### `GET /api/products` — List products with faceted filter + cursor pagination
 - **Auth:** none
 - **Request:** query params — `filter[category]`, `filter[brand]`, `sort` (e.g. `-created_at,price`), `cursor`, `limit` (default 20, max 100)
-- **Response:** `200` `{ "data": [ProductResource], "meta": { "pagination": { "next_cursor", "has_more", "limit" } } }` — `ProductResource`: `id, name, slug, description, base_price, attributes, status ("active"|"archived"), thumbnail, category: CategoryResource, created_at`
+- **Response:** `200` `{ "data": [ProductResource], "meta": { "pagination": { "next_cursor", "has_more", "limit" } } }` — `ProductResource`: `id, name, slug, description, meta_title, meta_description, focus_keyword, base_price, attributes, status ("active"|"archived"), thumbnail, category: CategoryResource, created_at`. `description` is rich **HTML** (semantic tags from the admin editor) — sanitize with DOMPurify before rendering. `meta_title`/`meta_description`/`focus_keyword` are nullable SEO fields used by the storefront `<title>`/meta/JSON-LD.
 
 #### `GET /api/products/{slug}` — Product detail with variants
 - **Auth:** none
 - **Request:** none
-- **Response:** `200` `{ "data": ProductResource }` with `variants: [ProductVariantResource]` and `media: [ProductMediaResource]` populated. `ProductVariantResource`: `id, sku, name, attributes, price, available_stock, model_3d_url, is_active`. `ProductMediaResource`: `id, product_id, url, type ("image"|"video"), sort_order`
+- **Response:** `200` `{ "data": ProductResource }` (incl. `meta_title`, `meta_description`, `focus_keyword`) with `variants: [ProductVariantResource]` and `media: [ProductMediaResource]` populated. `ProductVariantResource`: `id, sku, name, attributes, price, available_stock, model_3d_url, is_active`. `ProductMediaResource`: `id, product_id, url, type ("image"|"video"), sort_order`
 - **Errors:** `404 NOT_FOUND`
 
 #### `GET /api/products/{slug}/reviews` — Approved reviews for a product (cursor pagination)
@@ -206,7 +206,7 @@ Error responses use `{ "error": { "code", "message", "details"? } }`. See
 #### `GET /api/orders` — List the user's own orders
 - **Auth:** Sanctum + verified
 - **Request:** pagination query params
-- **Response:** `200` `{ "data": [OrderResource], "meta": { "pagination": {...} } }` — `OrderResource`: `id, status, payment_method ("payos"|"cod"), subtotal, discount_amount, total, notes, items: [OrderItemResource], shipping_address, created_at`. `status` is one of the [Order enum](#order-status) values. `OrderItemResource`: `id, variant_id, variant_snapshot, quantity, unit_price, subtotal` — `variant_snapshot` is an immutable JSON capture taken at purchase time: `{ product_name, product_slug, thumbnail, sku, name, attributes, price }` (`product_slug`/`thumbnail` may be `null` on older orders created before this field existed)
+- **Response:** `200` `{ "data": [OrderResource], "meta": { "pagination": {...} } }` — `OrderResource`: `id, order_number, status, payment_method ("payos"|"cod"), subtotal, discount_amount, total, notes, items: [OrderItemResource], shipping_address, created_at`. `order_number` is a human-friendly code like `NES-260626-0042` auto-generated at placement (may be `null` on older orders → FE falls back to `#{id}`). PayOS still uses the numeric `id`. `status` is one of the [Order enum](#order-status) values. `OrderItemResource`: `id, variant_id, variant_snapshot, quantity, unit_price, subtotal` — `variant_snapshot` is an immutable JSON capture taken at purchase time: `{ product_name, product_slug, thumbnail, sku, name, attributes, price }` (`product_slug`/`thumbnail` may be `null` on older orders created before this field existed)
 
 #### `POST /api/orders` — Create an order from the cart or a room scene
 - **Auth:** Sanctum + verified. Supports `Idempotency-Key` header (prevents double-submit).
@@ -394,22 +394,27 @@ Requires `auth:sanctum` + permission `manage_products`.
 - **Response:** `200` `{ "data": [ProductResource], "meta": { "pagination": { "total", "page", "last_page", "per_page" } } }` (includes `category` and `variants`)
 
 #### `POST /api/admin/products` — Create a product
-- **Request:** `category_id: integer, required, exists:categories,id` · `name: string, required, max:255` · `slug: string, required, max:255, alpha_dash, unique` · `description: string, optional` · `attributes: array, optional` · `status: string, optional, in:active,archived`
+- **Request:** `category_id: integer, required, exists:categories,id` · `name: string, required, max:255` · `slug: string, required, max:255, alpha_dash, unique` · `description: string (HTML), optional` · `meta_title: string, optional, max:70` · `meta_description: string, optional, max:300` · `focus_keyword: string, optional, max:100` · `attributes: array, optional` · `status: string, optional, in:active,archived`
 - **Response:** `201` `{ "data": ProductResource }`
 - **Errors:** `422 VALIDATION_FAILED`
 
 #### `PATCH /api/admin/products/{id}` — Update a product
-- **Request:** same fields, all optional
+- **Request:** same fields, all optional (incl. `description` HTML + `meta_title`/`meta_description`/`focus_keyword`)
 - **Response:** `200` `{ "data": ProductResource }`
 - **Errors:** `404 NOT_FOUND` · `422 VALIDATION_FAILED`
+
+#### `POST /api/admin/products/ai/description` — AI draft of SEO description + meta (perm: `manage_products`, `throttle:ai`)
+- **Request:** `name: string, required, max:255` · `category: string, optional, max:255` · `keyword: string, optional, max:100` · `attributes: object, optional`
+- **Response:** `200` `{ "data": { "description": string(HTML), "meta_title": string, "meta_description": string, "focus_keyword": string } }` — a draft the admin reviews/edits before saving; FE still sanitizes the HTML.
+- **Errors:** `422 VALIDATION_FAILED` · `503 AI_SERVICE_UNAVAILABLE` (Gemini down/malformed) · `429` (throttle)
 
 #### `DELETE /api/admin/products/{id}` — Archive a product
 - **Response:** `204 No Content`
 - **Errors:** `404 NOT_FOUND`
 
 #### `POST /api/admin/products/{id}/variants` — Add a variant
-- **Request:** `sku: string, required, max:100, unique` · `name: string, required, max:255` · `price: numeric, required, min:0` · `stock_quantity: integer, required, min:0` · `attributes: array, optional` · `model_3d_url: string, optional, url, max:500`
-- **Response:** `201` `{ "data": ProductVariantResource }`
+- **Request:** `sku: string, **optional**, max:100, unique` (bỏ trống → BE tự sinh từ slug, vd `GHE-SOFA-DA-01`) · `name: string, required, max:255` · `price: numeric, required, min:0` · `stock_quantity: integer, required, min:0` · `attributes: array, optional` · `model_3d_url: string, optional, url, max:500`
+- **Response:** `201` `{ "data": ProductVariantResource }` (the resulting `sku` is in the payload)
 - **Errors:** `404 NOT_FOUND` (product) · `422 VALIDATION_FAILED`
 
 #### `PATCH /api/admin/variants/{id}` — Update a variant

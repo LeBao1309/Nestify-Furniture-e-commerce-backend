@@ -94,6 +94,11 @@ class OrderService
                 'notes' => $dto->notes,
             ]);
 
+            // Assign a human-friendly order code now that we have the id. Unique by
+            // construction (id is globally unique). PayOS keeps using the numeric id.
+            $order->order_number = sprintf('NES-%s-%04d', now()->format('ymd'), $order->id);
+            $order->save();
+
             // For COD the sale is final at placement, so commit inventory now (the same
             // commit PayOS performs on payment success): decrement stock + release the hold.
             if ($isCod) {

@@ -10,7 +10,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 class Product extends Model
 {
     use HasFactory;
-    protected $fillable = ['category_id','name','slug','description','attributes','status'];
+    protected $fillable = ['category_id','name','slug','description','meta_title','meta_description','focus_keyword','attributes','status'];
     protected $casts    = ['attributes' => 'array', 'status' => ProductStatus::class];
 
     public function category()      { return $this->belongsTo(Category::class); }
