@@ -38,19 +38,56 @@ class PayosWebhookTest extends TestCase
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    private function buildPayload(array $overrides = []): array
+    /**
+     * Build a webhook payload matching PayOS's real nested envelope:
+     * { code, desc, success, data: {...}, signature } where `signature` is an
+     * HMAC-SHA256 over the `data` object's fields (sorted alphabetically,
+     * joined as key=value&...).
+     *
+     * @param  array<string, mixed>  $dataOverrides   merged into the inner `data` object
+     * @param  array<string, mixed>  $rootOverrides   merged into the outer envelope
+     */
+    private function buildPayload(array $dataOverrides = [], array $rootOverrides = []): array
     {
         $data = array_merge([
-            'orderCode' => $this->order->id,
-            'amount'    => 500000,
+            'orderCode'              => $this->order->id,
+            'amount'                 => 500000,
+            'description'            => "Don hang #{$this->order->id}",
+            'accountNumber'          => '12345678',
+            'reference'              => 'TF230204212323',
+            'transactionDateTime'    => '2026-06-24 18:25:00',
+            'currency'               => 'VND',
+            'paymentLinkId'          => '124c33293c43417ab7879e14c8d9eb18',
+            'code'                   => '00',
+            'desc'                   => 'success',
+            'counterAccountBankId'   => '',
+            'counterAccountBankName' => '',
+            'counterAccountName'     => '',
+            'counterAccountNumber'   => '',
+            'virtualAccountName'     => '',
+            'virtualAccountNumber'   => '',
+        ], $dataOverrides);
+
+        return array_merge([
             'code'      => '00',
-        ], $overrides);
+            'desc'      => 'success',
+            'success'   => true,
+            'data'      => $data,
+            'signature' => $this->signData($data),
+        ], $rootOverrides);
+    }
 
+    /**
+     * Reproduce PayOS's data-object signature.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    private function signData(array $data): string
+    {
         ksort($data);
-        $payload           = collect($data)->map(fn ($v, $k) => "{$k}={$v}")->implode('&');
-        $data['signature'] = hash_hmac('sha256', $payload, self::CHECKSUM_KEY);
+        $payload = collect($data)->map(fn ($v, $k) => "{$k}=" . ($v ?? ''))->implode('&');
 
-        return $data;
+        return hash_hmac('sha256', $payload, self::CHECKSUM_KEY);
     }
 
     // ── Happy path ────────────────────────────────────────────────────────────
@@ -119,7 +156,7 @@ class PayosWebhookTest extends TestCase
 
     public function test_valid_failed_callback_creates_payment_but_does_not_change_order_status(): void
     {
-        $payload = $this->buildPayload(['code' => '01']);
+        $payload = $this->buildPayload(['code' => '01', 'desc' => 'failed']);
 
         $this->postJson('/api/webhooks/payment/payos', $payload)->assertOk();
 
@@ -166,11 +203,10 @@ class PayosWebhookTest extends TestCase
 
     public function test_missing_signature_returns_400(): void
     {
-        $this->postJson('/api/webhooks/payment/payos', [
-            'orderCode' => $this->order->id,
-            'amount'    => 500000,
-            'code'      => '00',
-        ])
+        $payload = $this->buildPayload();
+        unset($payload['signature']);
+
+        $this->postJson('/api/webhooks/payment/payos', $payload)
             ->assertStatus(400)
             ->assertJsonPath('error.code', 'PAYMENT_SIGNATURE_INVALID');
     }
@@ -179,7 +215,7 @@ class PayosWebhookTest extends TestCase
 
     public function test_webhook_endpoint_requires_no_auth_token(): void
     {
-        $payload = $this->buildPayload(['code' => '99']);
+        $payload = $this->buildPayload(['code' => '99', 'desc' => 'unknown']);
 
         // No actingAs — unauthenticated request must reach the handler (not 401)
         $this->postJson('/api/webhooks/payment/payos', $payload)

@@ -29,5 +29,43 @@ class RolePermissionSeeder extends Seeder
         $superAdmin->permissions()->sync(Permission::pluck('id'));
 
         Role::firstOrCreate(['name' => 'customer'], ['display_name' => 'Customer']);
+
+        // Preset job-based staff roles: each bundles a sensible permission set so an
+        // admin assigns roles without reasoning about individual permissions. Seeded
+        // with firstOrCreate + sync so re-running on prod is idempotent and keeps each
+        // role's permission set in lock-step with this definition.
+        $staffRoles = [
+            'admin' => [
+                'display_name' => 'Quản trị viên',
+                'permissions'  => [
+                    'manage_categories', 'manage_products', 'manage_orders', 'manage_vouchers',
+                    'moderate_reviews', 'view_health', 'view_dashboard', 'refund',
+                ],
+            ],
+            'store_manager' => [
+                'display_name' => 'Quản lý cửa hàng',
+                'permissions'  => [
+                    'manage_categories', 'manage_products', 'manage_orders', 'manage_vouchers',
+                    'moderate_reviews', 'refund', 'view_dashboard',
+                ],
+            ],
+            'order_staff' => [
+                'display_name' => 'Nhân viên xử lý đơn',
+                'permissions'  => ['manage_orders', 'view_dashboard'],
+            ],
+            'catalog_staff' => [
+                'display_name' => 'Nhân viên sản phẩm',
+                'permissions'  => ['manage_categories', 'manage_products', 'view_dashboard'],
+            ],
+            'moderator' => [
+                'display_name' => 'Kiểm duyệt nội dung',
+                'permissions'  => ['moderate_reviews', 'view_dashboard'],
+            ],
+        ];
+
+        foreach ($staffRoles as $name => $definition) {
+            $role = Role::firstOrCreate(['name' => $name], ['display_name' => $definition['display_name']]);
+            $role->permissions()->sync(Permission::whereIn('slug', $definition['permissions'])->pluck('id'));
+        }
     }
 }

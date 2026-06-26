@@ -14,10 +14,29 @@ use Illuminate\Support\Facades\Log;
 
 class UserService
 {
-    public function list(?string $search, int $perPage = 20): LengthAwarePaginator
-    {
+    /**
+     * Paginated user list for the admin back-office.
+     *
+     * @param  string|null  $type  'staff' (has any non-customer role) | 'customer'
+     *                             (only the customer role, or no role) | null (everyone)
+     * @param  string|null  $role  optional role name to narrow to (e.g. 'order_staff')
+     */
+    public function list(
+        ?string $search,
+        ?string $type = null,
+        ?string $role = null,
+        int $perPage = 20,
+    ): LengthAwarePaginator {
         return User::with('roles')
-            ->when($search, fn ($q) => $q->where('email', 'like', "%{$search}%"))
+            ->when($search, fn ($q) => $q->where(fn ($w) => $w
+                ->where('email', 'like', "%{$search}%")
+                ->orWhere('name', 'like', "%{$search}%")))
+            ->when($type === 'staff', fn ($q) => $q
+                ->whereHas('roles', fn ($r) => $r->where('name', '!=', 'customer')))
+            ->when($type === 'customer', fn ($q) => $q
+                ->whereDoesntHave('roles', fn ($r) => $r->where('name', '!=', 'customer')))
+            ->when($role, fn ($q) => $q
+                ->whereHas('roles', fn ($r) => $r->where('name', $role)))
             ->latest()
             ->paginate($perPage);
     }

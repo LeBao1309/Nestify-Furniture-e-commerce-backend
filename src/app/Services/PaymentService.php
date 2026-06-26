@@ -65,25 +65,83 @@ class PaymentService
 
         $data = $gateway->extractTransactionData($request);
 
-        // Idempotency: skip if this transaction was already processed
+        $eventOrder = $this->recordTransaction($gatewaySlug, $data, $request->all());
+
+        Log::info('[Payment] handleCallback', [
+            'gateway'        => $gatewaySlug,
+            'order_id'       => $data['order_id'],
+            'status'         => $data['status'],
+            'transaction_id' => $data['transaction_id'],
+        ]);
+
+        $this->dispatchPaymentEvent($eventOrder, $data['status']);
+    }
+
+    /**
+     * Synchronous fallback for the async webhook: confirm an order's payment by asking
+     * the gateway directly (PayOS get-payment-link-info) and apply the Paid transition
+     * if — and only if — the gateway reports success. This is what stops a delayed or
+     * undelivered webhook from leaving a genuinely-paid order stuck in pending_payment.
+     *
+     * Safe to call repeatedly: it no-ops once the order is settled, leaves the order
+     * untouched when the gateway is unreachable or still reports pending, and only acts
+     * on success so it never records a failed payment that would poison the idempotency
+     * key for a later retry.
+     */
+    public function reconcile(Order $order, string $gatewaySlug = 'payos'): Order
+    {
+        if ($order->status !== OrderStatus::PendingPayment) {
+            return $order;
+        }
+
+        $gateway = $this->registry->get($gatewaySlug);
+        $data    = $gateway->fetchTransactionStatus($order);
+
+        if ($data === null || $data['status'] !== 'success') {
+            return $order;
+        }
+
+        $eventOrder = $this->recordTransaction($gatewaySlug, $data, ['source' => 'reconcile'] + $data);
+
+        Log::info('[Payment] reconcile', [
+            'gateway'        => $gatewaySlug,
+            'order_id'       => $order->id,
+            'transaction_id' => $data['transaction_id'],
+        ]);
+
+        $this->dispatchPaymentEvent($eventOrder, $data['status']);
+
+        return $order->fresh();
+    }
+
+    /**
+     * Persist a gateway transaction and apply its order-state transition, idempotently
+     * (keyed on gateway_transaction_id). Shared by the webhook and the reconcile path.
+     * Returns the order to fire a domain event for, or null when nothing notify-worthy
+     * changed (duplicate transaction, or an order no longer awaiting payment).
+     *
+     * @param  array{transaction_id: string, order_id: int, status: string, amount: string}  $data
+     * @param  array<string, mixed>  $rawResponse
+     */
+    private function recordTransaction(string $gatewaySlug, array $data, array $rawResponse): ?Order
+    {
+        // Idempotency: skip if this transaction was already processed.
         if (Payment::where('gateway_transaction_id', $data['transaction_id'])->exists()) {
-            Log::info('[Payment] duplicate callback ignored', [
+            Log::info('[Payment] duplicate transaction ignored', [
                 'gateway'        => $gatewaySlug,
                 'transaction_id' => $data['transaction_id'],
             ]);
-            return;
+            return null;
         }
 
-        // Returns the order to fire a domain event for (paid / failed), or null
-        // when no notify-worthy transition happened (e.g. duplicate success).
-        $eventOrder = DB::transaction(function () use ($data, $gatewaySlug, $request) {
+        return DB::transaction(function () use ($data, $gatewaySlug, $rawResponse) {
             Payment::create([
                 'order_id'               => $data['order_id'],
                 'gateway'                => $gatewaySlug,
                 'gateway_transaction_id' => $data['transaction_id'],
                 'status'                 => $data['status'],
                 'amount'                 => $data['amount'],
-                'raw_response'           => $request->all(),
+                'raw_response'           => $rawResponse,
             ]);
 
             if ($data['status'] === 'success') {
@@ -109,25 +167,26 @@ class PaymentService
                 return null;
             }
 
-            // Failed callback: notify only while the order is still awaiting payment.
+            // Failed transaction: notify only while the order is still awaiting payment.
             return Order::where('id', $data['order_id'])
                 ->where('status', OrderStatus::PendingPayment->value)
                 ->first();
         });
+    }
 
-        Log::info('[Payment] handleCallback', [
-            'gateway'        => $gatewaySlug,
-            'order_id'       => $data['order_id'],
-            'status'         => $data['status'],
-            'transaction_id' => $data['transaction_id'],
-        ]);
-
-        // Dispatch AFTER commit so queued listeners/notifications see persisted state.
-        if ($eventOrder) {
-            $data['status'] === 'success'
-                ? OrderPaid::dispatch($eventOrder)
-                : PaymentFailed::dispatch($eventOrder);
+    /**
+     * Dispatch the domain event for a settled transaction AFTER the DB commit, so queued
+     * listeners/notifications observe persisted state. No-op when nothing changed.
+     */
+    private function dispatchPaymentEvent(?Order $order, string $status): void
+    {
+        if (! $order) {
+            return;
         }
+
+        $status === 'success'
+            ? OrderPaid::dispatch($order)
+            : PaymentFailed::dispatch($order);
     }
 
     /**

@@ -39,6 +39,99 @@ class AdminUserTest extends TestCase
             ]);
     }
 
+    public function test_user_list_includes_role_ids_for_assignment(): void
+    {
+        $user = User::factory()->create();
+        $role = Role::create(['name' => 'order_staff', 'display_name' => 'Nhân viên xử lý đơn']);
+        $user->roles()->sync([$role->id]);
+
+        $this->actingAs($this->admin)
+            ->getJson("/api/admin/users?search={$user->email}")
+            ->assertOk()
+            ->assertJsonPath('data.0.role_ids', [$role->id])
+            ->assertJsonPath('data.0.roles', ['order_staff']);
+    }
+
+    // ── Staff / customer partitioning ───────────────────────────────────────────
+
+    public function test_type_staff_returns_only_users_with_a_non_customer_role(): void
+    {
+        $customerRole = Role::create(['name' => 'customer', 'display_name' => 'Customer']);
+        $staffRole    = Role::create(['name' => 'order_staff', 'display_name' => 'NV đơn']);
+
+        $staff = User::factory()->create();
+        $staff->roles()->sync([$staffRole->id]);
+        $plainCustomer = User::factory()->create();
+        $plainCustomer->roles()->sync([$customerRole->id]);
+
+        $response = $this->actingAs($this->admin)
+            ->getJson('/api/admin/users?type=staff')
+            ->assertOk();
+
+        $ids = collect($response->json('data'))->pluck('id');
+        $this->assertTrue($ids->contains($staff->id));
+        $this->assertTrue($ids->contains($this->admin->id));
+        $this->assertFalse($ids->contains($plainCustomer->id));
+    }
+
+    public function test_type_customer_returns_only_users_without_a_staff_role(): void
+    {
+        $customerRole = Role::create(['name' => 'customer', 'display_name' => 'Customer']);
+        $staffRole    = Role::create(['name' => 'order_staff', 'display_name' => 'NV đơn']);
+
+        $staff = User::factory()->create();
+        $staff->roles()->sync([$staffRole->id]);
+        $plainCustomer = User::factory()->create();
+        $plainCustomer->roles()->sync([$customerRole->id]);
+        $noRoleUser = User::factory()->create();
+
+        $response = $this->actingAs($this->admin)
+            ->getJson('/api/admin/users?type=customer')
+            ->assertOk();
+
+        $ids = collect($response->json('data'))->pluck('id');
+        $this->assertTrue($ids->contains($plainCustomer->id));
+        $this->assertTrue($ids->contains($noRoleUser->id));
+        $this->assertFalse($ids->contains($staff->id));
+        $this->assertFalse($ids->contains($this->admin->id));
+    }
+
+    public function test_search_matches_name_or_email(): void
+    {
+        User::factory()->create(['name' => 'Nguyen Van Bao', 'email' => 'x@example.com']);
+        User::factory()->create(['name' => 'Someone Else', 'email' => 'else@example.com']);
+
+        $this->actingAs($this->admin)
+            ->getJson('/api/admin/users?search=Bao')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.name', 'Nguyen Van Bao');
+    }
+
+    // ── Roles catalogue ───────────────────────────────────────────────────────
+
+    public function test_admin_can_list_assignable_roles(): void
+    {
+        Role::create(['name' => 'order_staff', 'display_name' => 'Nhân viên xử lý đơn']);
+
+        $this->actingAs($this->admin)
+            ->getJson('/api/admin/roles')
+            ->assertOk()
+            ->assertJsonStructure(['data' => [['id', 'name', 'display_name']]]);
+    }
+
+    public function test_guest_cannot_list_roles(): void
+    {
+        $this->getJson('/api/admin/roles')->assertUnauthorized();
+    }
+
+    public function test_customer_without_permission_cannot_list_roles(): void
+    {
+        $this->actingAs($this->customer)
+            ->getJson('/api/admin/roles')
+            ->assertForbidden();
+    }
+
     public function test_admin_can_search_users_by_email(): void
     {
         User::factory()->create(['email' => 'findme@example.com']);
