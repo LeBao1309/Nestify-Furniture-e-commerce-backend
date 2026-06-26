@@ -10,6 +10,7 @@ use App\Http\Controllers\Admin\ProductController as AdminProductController;
 use App\Http\Controllers\Admin\ProductMediaController;
 use App\Http\Controllers\Admin\ProductVariantController as AdminProductVariantController;
 use App\Http\Controllers\Admin\ReviewModerationController;
+use App\Http\Controllers\Admin\RoleController;
 use App\Http\Controllers\Admin\UploadController;
 use App\Http\Controllers\Admin\UserController;
 use App\Http\Controllers\Admin\VoucherController as AdminVoucherController;
@@ -79,6 +80,7 @@ Route::middleware(['auth:sanctum', 'verified'])->group(function () {
     Route::post('orders', [OrderController::class, 'store']);
     Route::get('orders/{id}', [OrderController::class, 'show']);
     Route::post('orders/{id}/payment-session', [PaymentSessionController::class, 'store'])->middleware('throttle:10,1');
+    Route::post('orders/{id}/payment/reconcile', [PaymentSessionController::class, 'reconcile'])->middleware('throttle:20,1');
     Route::post('orders/{id}/cancel', [OrderController::class, 'cancel']);
 
     Route::get('wishlist', [WishlistController::class, 'show']);
@@ -142,6 +144,7 @@ Route::prefix('admin')->middleware(['auth:sanctum'])->group(function () {
     });
     Route::middleware('check.permission:manage_users')->group(function () {
         Route::get('users', [UserController::class, 'index']);
+        Route::get('roles', [RoleController::class, 'index']);
         Route::patch('users/{id}/roles', [UserController::class, 'assignRoles']);
     });
     Route::middleware('check.permission:view_audit')->group(function () {

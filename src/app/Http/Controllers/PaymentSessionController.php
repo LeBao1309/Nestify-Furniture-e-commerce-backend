@@ -6,9 +6,11 @@ namespace App\Http\Controllers;
 
 use App\DTOs\PaymentSessionDTO;
 use App\Http\Requests\Payment\CreatePaymentSessionRequest;
+use App\Http\Resources\OrderResource;
 use App\Services\OrderService;
 use App\Services\PaymentService;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 
 class PaymentSessionController extends Controller
 {
@@ -32,5 +34,19 @@ class PaymentSessionController extends Controller
         $session = $this->paymentService->createSession($order, $dto);
 
         return response()->json(['data' => $session]);
+    }
+
+    /**
+     * POST /api/orders/{id}/payment/reconcile
+     * Confirm payment synchronously by querying the gateway — the fallback for a
+     * delayed/undelivered webhook. Idempotent; returns the (possibly updated) order.
+     * Ownership + 404 enforced by OrderService::show.
+     */
+    public function reconcile(Request $request, int $id): JsonResponse
+    {
+        $order = $this->orderService->show($id, $request->user());
+        $order = $this->paymentService->reconcile($order);
+
+        return response()->json(['data' => new OrderResource($order)]);
     }
 }

@@ -38,12 +38,18 @@ class TransactionalEmailTest extends TestCase
 
     private function payosPayload(int $orderId, string $code): array
     {
+        // PayOS posts a nested envelope; the signature is over the inner `data` object.
         $data = ['amount' => 500000, 'code' => $code, 'orderCode' => $orderId];
         ksort($data);
-        $payload           = collect($data)->map(fn ($v, $k) => "{$k}={$v}")->implode('&');
-        $data['signature'] = hash_hmac('sha256', $payload, self::CHECKSUM_KEY);
+        $signed = collect($data)->map(fn ($v, $k) => "{$k}={$v}")->implode('&');
 
-        return $data;
+        return [
+            'code'      => $code,
+            'desc'      => $code === '00' ? 'success' : 'failed',
+            'success'   => $code === '00',
+            'data'      => $data,
+            'signature' => hash_hmac('sha256', $signed, self::CHECKSUM_KEY),
+        ];
     }
 
     public function test_successful_payment_emails_order_confirmation_to_customer(): void

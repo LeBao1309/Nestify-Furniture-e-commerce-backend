@@ -18,7 +18,11 @@ class UserController extends Controller
 
     public function index(Request $request): JsonResponse
     {
-        $users = $this->service->list($request->query('search'));
+        $users = $this->service->list(
+            $request->query('search'),
+            $request->query('type'),
+            $request->query('role'),
+        );
 
         return response()->json([
             'data' => UserResource::collection($users->items()),

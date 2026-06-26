@@ -18,6 +18,12 @@ final class UserResource extends JsonResource
             'roles'             => $this->whenLoaded('roles', fn() =>
             $this->roles->pluck('name')
             ),
+            // role_ids accompanies the role names so the admin UI can pre-select and
+            // submit roles by id (assignRoles takes role_ids). Names stay for display
+            // and for the auth layer's hasRole()/permission checks.
+            'role_ids'          => $this->whenLoaded('roles', fn() =>
+            $this->roles->pluck('id')
+            ),
             'email_verified_at' => $this->email_verified_at?->toIso8601String(),
         ];
     }

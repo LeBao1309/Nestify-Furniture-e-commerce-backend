@@ -87,12 +87,20 @@ class PayOsGateway implements PaymentGateway
 
     public function verifyCallback(Request $request): bool
     {
-        $data      = $request->all();
-        $signature = $data['signature'] ?? '';
-        unset($data['signature']);
+        // PayOS posts a nested envelope: { code, desc, success, data: {...}, signature }.
+        // The signature is an HMAC-SHA256 over the INNER `data` object's fields — sorted
+        // alphabetically and joined as `key=value&...`, NOT over the outer wrapper. Signing
+        // the top level made every real callback fail verification (400), so paid orders
+        // were never marked Paid and stayed pending_payment.
+        $signature = (string) $request->input('signature', '');
+        $data      = $request->input('data');
+
+        if (! is_array($data) || $signature === '') {
+            return false;
+        }
 
         ksort($data);
-        $payload  = collect($data)->map(fn ($v, $k) => "{$k}={$v}")->implode('&');
+        $payload  = collect($data)->map(fn ($v, $k) => "{$k}=" . $this->stringifyForSignature($v))->implode('&');
         $expected = hash_hmac('sha256', $payload, (string) config('payment.payos.checksum_key'));
 
         return hash_equals($expected, $signature);
@@ -100,12 +108,77 @@ class PayOsGateway implements PaymentGateway
 
     public function extractTransactionData(Request $request): array
     {
+        // Transaction fields live inside the `data` object (see verifyCallback). The
+        // per-transaction result is `data.code` ('00' = success), distinct from the
+        // outer envelope `code`.
+        $data = (array) $request->input('data', []);
+
         return [
-            'transaction_id' => (string) $request->input('orderCode'),
-            'order_id'       => (int)    $request->input('orderCode'),
-            'status'         => $request->input('code') === '00' ? 'success' : 'failed',
-            'amount'         => (string) $request->input('amount'),
+            'transaction_id' => (string) ($data['orderCode'] ?? ''),
+            'order_id'       => (int)    ($data['orderCode'] ?? 0),
+            'status'         => ($data['code'] ?? null) === '00' ? 'success' : 'failed',
+            'amount'         => (string) ($data['amount'] ?? ''),
         ];
+    }
+
+    public function fetchTransactionStatus(Order $order): ?array
+    {
+        // GET /v2/payment-requests/{orderCode} returns the authoritative link state:
+        // data.status ∈ {PENDING, PROCESSING, PAID, CANCELLED, EXPIRED}. Used to
+        // reconcile an order whose webhook was delayed or never delivered.
+        $response = Http::timeout(10)
+            ->withHeaders([
+                'x-client-id' => config('payment.payos.client_id'),
+                'x-api-key'   => config('payment.payos.api_key'),
+            ])
+            ->get("https://api-merchant.payos.vn/v2/payment-requests/{$order->id}");
+
+        if ($response->failed() || $response->json('code') !== '00') {
+            Log::warning('[Payment] PayOS fetchTransactionStatus failed', [
+                'order_id'    => $order->id,
+                'http_status' => $response->status(),
+                'code'        => $response->json('code'),
+            ]);
+
+            return null;
+        }
+
+        $data        = (array) $response->json('data');
+        $payosStatus = $data['status'] ?? null;
+
+        $status = match ($payosStatus) {
+            'PAID'                 => 'success',
+            'CANCELLED', 'EXPIRED' => 'failed',
+            default                => 'pending',
+        };
+
+        return [
+            'transaction_id' => (string) ($data['orderCode'] ?? $order->id),
+            'order_id'       => (int)    ($data['orderCode'] ?? $order->id),
+            'status'         => $status,
+            'amount'         => (string) ($data['amountPaid'] ?? $data['amount'] ?? $order->total),
+        ];
+    }
+
+    /**
+     * Normalise a `data` field for signing, mirroring PayOS's rules: null/"null"/
+     * "undefined" → empty string, booleans → "true"/"false", arrays → sorted JSON.
+     */
+    private function stringifyForSignature(mixed $value): string
+    {
+        if ($value === null || $value === 'null' || $value === 'undefined') {
+            return '';
+        }
+
+        if (is_bool($value)) {
+            return $value ? 'true' : 'false';
+        }
+
+        if (is_array($value)) {
+            return (string) json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        }
+
+        return (string) $value;
     }
 
 }
