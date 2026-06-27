@@ -446,9 +446,9 @@
 | **Tên** | Quản lý biến thể (variant) sản phẩm |
 | **Tác nhân** | Admin (permission: `manage_products`) |
 | **Điều kiện trước** | Sản phẩm đã tồn tại |
-| **Luồng chính** | 1. Admin mở trang quản lý biến thể của sản phẩm.<br>2. Admin thêm biến thể: SKU (unique), thuộc tính (color, material, size, finish), giá, tồn kho ban đầu.<br>3. Admin tải lên file 3D model (.glb) nếu có — upload qua Cloudinary signed URL với resource_type=raw.<br>4. Admin cập nhật giá hoặc nhập thêm hàng (tăng `stock_quantity`).<br>5. Admin ẩn biến thể (is_active = false). |
-| **Luồng ngoại lệ** | E1. SKU đã tồn tại → 422.<br>E2. Ẩn biến thể đang có trong wishlist của khách → vẫn cho phép (wishlist item giữ nguyên, hiển thị trạng thái "hết kinh doanh"). |
-| **Điều kiện sau** | Biến thể được tạo/cập nhật. Khách hàng trong wishlist sẽ nhận thông báo khi biến thể có hàng trở lại. |
+| **Luồng chính** | 1. Admin mở trang quản lý biến thể của sản phẩm.<br>2. Admin **định nghĩa thuộc tính** (`variant_options`): thêm các option (vd Màu sắc/Kích thước/Chất liệu), chọn loại text hoặc màu (kèm mã hex cho swatch), nhập các giá trị — lưu qua cập nhật sản phẩm.<br>3. Admin nhấn **"Tạo biến thể từ tùy chọn"**: hệ thống tính tích Descartes mọi tổ hợp, **chỉ hiện tổ hợp còn thiếu** (diff theo signature), điền giá gốc + tồn kho rồi gọi endpoint bulk → tên biến thể tự suy ra, SKU tự sinh.<br>4. (Cách cũ) Admin cũng có thể thêm/sửa từng biến thể đơn lẻ: SKU (unique, để trống → tự sinh), `attributes` khớp option, giá, tồn kho.<br>5. Admin tải lên file 3D model (.glb) nếu có — upload qua Cloudinary signed URL với resource_type=raw.<br>6. Admin cập nhật giá hoặc nhập thêm hàng (tăng `stock_quantity`); ẩn biến thể (is_active = false). |
+| **Luồng ngoại lệ** | E1. SKU đã tồn tại → 422.<br>E2. `attributes` không khớp `variant_options` (key/label lệch) → 422.<br>E3. Option `color` thiếu mã hex → 422.<br>E4. Bulk gặp tổ hợp đã tồn tại → **bỏ qua** (idempotent), không nhân đôi.<br>E5. Ẩn biến thể đang có trong wishlist của khách → vẫn cho phép (wishlist item giữ nguyên, hiển thị trạng thái "hết kinh doanh"). |
+| **Điều kiện sau** | Định nghĩa option được lưu; các biến thể tổ hợp được tạo/cập nhật. Khách hàng trong wishlist sẽ nhận thông báo khi biến thể có hàng trở lại. |
 
 ---
 
@@ -651,6 +651,7 @@ erDiagram
         varchar slug UK
         text description
         jsonb attributes
+        jsonb variant_options
         tsvector search_vector
         varchar status
         timestamp created_at
@@ -661,6 +662,7 @@ erDiagram
         bigint id PK
         bigint product_id FK
         varchar sku UK
+        varchar name
         jsonb attributes
         decimal price
         int stock_quantity
@@ -686,9 +688,44 @@ erDiagram
 **Lưu ý thiết kế:**
 - `products.attributes` (JSONB) chứa thuộc tính cấp sản phẩm: style, brand, wood_type, origin, warranty_years — GIN index để faceted filter.
 - `products.search_vector` (TSVECTOR) — GENERATED ALWAYS AS từ name + description — GIN index cho full-text search.
-- `product_variants.attributes` (JSONB) chứa thuộc tính cấp biến thể: color, material, size, finish.
 - `stock_quantity - reserved_quantity` = available (hàng thực sự có thể bán).
 - CHECK constraint: `reserved_quantity <= stock_quantity`.
+
+### Cách ERD xử lý biến thể (Shopify-style options)
+
+Hệ thống tách **định nghĩa thuộc tính** (ở `products`) khỏi **tổ hợp biến thể cụ thể** (ở `product_variants`),
+dùng 2 cột JSONB thay vì bảng chuẩn hóa `product_options`/`option_values` — đơn giản, không thêm bảng, đủ cho
+phạm vi đồ án.
+
+- **`products.variant_options` (JSONB, default `[]`)** — *định nghĩa* các thuộc tính biến thể của sản phẩm.
+  Mỗi phần tử: `{ name, type: "text"|"color", values: [{ label, hex? }] }`. Ví dụ:
+  ```json
+  [
+    { "name": "Màu sắc",   "type": "color", "values": [{"label":"Đỏ","hex":"#C0392B"}, {"label":"Xanh","hex":"#2E5FCC"}] },
+    { "name": "Kích thước", "type": "text",  "values": [{"label":"S"}, {"label":"M"}] }
+  ]
+  ```
+  `type=color` bắt buộc có `hex` (để storefront vẽ swatch màu thật); `type=text` chỉ cần `label`. Không giới hạn
+  số option. Sản phẩm cũ giữ `variant_options = []`.
+
+- **`product_variants.attributes` (JSONB)** — *chọn một giá trị* cho từng option, map theo **label**:
+  `{ "option.name": "label" }`, ví dụ `{"Màu sắc":"Đỏ","Kích thước":"S"}`. Key phải khớp `option.name`, value phải
+  nằm trong tập `label` đã khai báo ở `variant_options` (validate ở BE, lệch → 422). Không lưu `hex` ở đây (tra
+  ngược từ `variant_options` theo label) → tránh trùng dữ liệu. Có GIN index.
+
+- **`product_variants.name`** — **tự suy ra** = nối các label theo **đúng thứ tự option** trong `variant_options`,
+  ngăn bằng `" / "` → ví dụ `"Đỏ / S"`. Biến thể cũ (sản phẩm chưa định nghĩa option) vẫn cho nhập tên tự do.
+
+- **Chữ ký tổ hợp (signature)** = chuỗi nối label theo thứ tự option (ngăn bằng ký tự điều khiển `\x01`). Dùng để
+  **chống trùng** khi sinh ma trận: endpoint bulk `POST /admin/products/{id}/variants/bulk` tính tích Descartes mọi
+  tổ hợp, **bỏ qua** tổ hợp đã tồn tại (idempotent, chạy trong 1 transaction), chỉ tạo phần còn thiếu.
+
+- **Tương thích ngược & an toàn lịch sử:** bỏ 1 value khỏi `variant_options` **không** xóa biến thể đang có (có thể
+  dính đơn/kho) — admin tự ẩn/xóa. `order_items.variant_snapshot` đã chụp `name + attributes` lúc mua nên đơn lịch
+  sử không bị ảnh hưởng khi đổi định nghĩa option.
+
+> Lưu ý phân biệt với `products.attributes`: cột đó dùng để **lọc catalog** (brand, wood_type…), KHÔNG chứa định
+> nghĩa biến thể. Hai cột JSONB phục vụ hai mục đích khác nhau.
 
 ---
 
