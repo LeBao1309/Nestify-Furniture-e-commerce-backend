@@ -21,7 +21,7 @@ class RegisterController extends \App\Http\Controllers\Controller
         return response()->json([
             'data' => [
                 'token' => $token,
-                'user' => new UserResource($user),
+                'user' => new UserResource($user->load('roles')),
                 ],
             ], 201);
     }

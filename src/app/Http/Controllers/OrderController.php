@@ -41,6 +41,9 @@ class OrderController extends Controller
      */
     public function store(CreateOrderRequest $request): JsonResponse
     {
+        // Staff accounts are blocked from purchasing in OrderService::create (the
+        // single chokepoint shared with the room-scene → order path), which throws
+        // StaffCannotPurchaseException → rendered as 403 STAFF_CANNOT_PURCHASE.
         try {
             $dto   = OrderCreateDTO::fromRequest($request);
             $order = $this->service->create($dto, $request->user());

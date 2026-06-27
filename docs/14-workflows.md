@@ -246,6 +246,23 @@ Mỗi lớp đều có thể từ chối:
 
 ---
 
+## 15. Phân công nhóm Backend (2 người — lệch tải có chủ đích)
+
+Chia **không đều có chủ đích**: phần khó/chí mạng (transaction, webhook idempotency, tồn kho, AI) dồn cho **BE1 (chủ lực)**;
+**BE2** giữ phần **nhẹ (CRUD/đọc)** + **đúng 1 mảng phức tạp vừa** để vẫn hiểu được luồng nghiệp vụ mà không gánh nhiều.
+Điền tên vào cột "Người phụ trách".
+
+| Vai | Người phụ trách | Chức năng phụ trách (mục §) | Vì sao chia thế |
+|---|---|---|---|
+| **BE1 — Chủ lực (phần khó)** | _(tên)_ | §4 Đặt hàng · §5 Thanh toán PayOS + webhook · §6 Hoàn tiền · §13 Tồn kho & chống oversell · §10 AI Chatbot RAG (index + query) · §9 3D Room → order | Toàn bộ phần **transaction nhiều bước, idempotency webhook, atomic inventory, pipeline AI/Outbox** — cần người mạnh, dễ sai nhất, là điểm phản biện nặng ký nhất. |
+| **BE2 — Nhẹ + 1 mảng phức tạp vừa** | _(tên)_ | §1 Auth & tài khoản · §2 Catalog (product/category/variant/options) · §7 Wishlist · §8 Review & moderation · §11 Admin CRUD (voucher, dashboard, users/roles, audit) · §12 RBAC config · §14 Audit log · **+ §3 Giỏ hàng & Voucher** (mảng phức tạp vừa) | Chủ yếu **CRUD + đọc + validate**, khối lượng vừa phải. Nhận đúng **1 mảng có logic** là Giỏ/Voucher (snapshot giá + atomic consume) để vẫn nắm 1 luồng nghiệp vụ có chiều sâu. |
+
+> **Ranh giới chung cần thống nhất:** BE1 sở hữu thiết kế **transaction + Action tồn kho + Outbox/scheduler**; khi BE2 chạm
+> luồng đặt hàng/voucher phải theo đúng các Action sẵn có (không tự viết lại reserve/commit). Mỗi người phải **phản biện được
+> phần mình**; BE1 thêm trách nhiệm review các PR đụng tồn kho/thanh toán.
+
+---
+
 ## Phụ lục — Bản đồ "chức năng → file" (để đào sâu khi phản biện)
 
 | Chức năng | Service/Action chính | Test thật |

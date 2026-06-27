@@ -15,6 +15,7 @@ use App\Exceptions\OrderAlreadyPaidException;
 use App\Exceptions\PaymentNotFoundException;
 use App\Exceptions\PaymentSignatureInvalidException;
 use App\Exceptions\RefundExceedsPaymentException;
+use App\Exceptions\StaffCannotPurchaseException;
 use App\Exceptions\VoucherExhaustedException;
 use App\Exceptions\VoucherNotApplicableException;
 use Illuminate\Foundation\Application;
@@ -70,6 +71,9 @@ return Application::configure(basePath: dirname(__DIR__))
         });
         $exceptions->render(function (NotVerifiedPurchaseException $e): JsonResponse {
             return response()->json(['error' => ['code' => 'FORBIDDEN', 'message' => $e->getMessage()]], 403);
+        });
+        $exceptions->render(function (StaffCannotPurchaseException $e): JsonResponse {
+            return response()->json(['error' => ['code' => 'STAFF_CANNOT_PURCHASE', 'message' => $e->getMessage()]], 403);
         });
         $exceptions->render(function (ForbiddenException $e): JsonResponse {
             return response()->json(['error' => ['code' => 'FORBIDDEN', 'message' => $e->getMessage()]], 403);
