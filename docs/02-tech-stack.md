@@ -28,6 +28,20 @@
 
 ## Quyết định quan trọng
 
+### Vì sao PostgreSQL (không phải MySQL)
+
+Chọn Postgres làm CSDL quan hệ vì đồ án **thực sự khai thác** các tính năng native mà MySQL hoặc không có, hoặc yếu hơn — nhờ đó **không phải thêm service phụ**:
+
+- **JSONB + GIN index** → faceted filter (`products.attributes`) và biến thể Shopify-style (`products.variant_options`, `product_variants.attributes`) linh hoạt, không cần bảng EAV. MySQL có kiểu `JSON` nhưng operator/indexing kém hơn (không có GIN tương đương).
+- **Full-text native `tsvector`/`tsquery`** (cột `search_vector` + GIN) → tìm kiếm sản phẩm không cần Elasticsearch.
+- **`pgvector` (HNSW)** → vector similarity cho RAG ngay trong cùng DB (MySQL không có).
+- **`SELECT … FOR UPDATE SKIP LOCKED`** → queue/outbox tin cậy, không oversell; Postgres hỗ trợ trưởng thành (MySQL chỉ có từ 8.0).
+- **Kiểu/tiện ích native:** `INET` (audit log), generated column (`search_vector`), partial index (outbox `status IN ('pending','failed')`), CHECK constraint (`reserved <= stock`).
+
+**Trade-off:** team phải quen Postgres (vận hành, cú pháp) thay vì MySQL phổ biến hơn — chấp nhận được vì các tính năng trên gộp 3 nhu cầu (relational + full-text + vector) vào 1 DB (xem mục dưới).
+
+> **Phản biện — lưu ý khi test:** jsonb của Postgres **không bảo toàn thứ tự key** trong object (chuẩn hoá lại) → so sánh dữ liệu jsonb trong test phải `assertEquals`, không `assertSame` (xem `14-workflows.md` §2).
+
 ### PostgreSQL với pgvector thay vì tách Elasticsearch + Pinecone
 
 **Không dùng** Elasticsearch (full-text) + Pinecone (vector) + PostgreSQL (relational) riêng.

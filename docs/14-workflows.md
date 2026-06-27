@@ -60,9 +60,11 @@ sequenceDiagram
 **Actor:** Guest+. **Entry:** `GET /products`, `GET /products/{slug}`, `GET /categories`.
 
 - `ProductController@index` → list + filter theo category/attributes (JSONB + GIN index), phân trang.
-- Cấu trúc: **Category** (2 cấp) → **Product** → **Variant** (đơn vị bán: SKU, giá, tồn kho, model 3D). `attributes` JSONB ở cả product (style/brand) và variant (color/size) cho **faceted filter**.
+- Cấu trúc: **Category** (2 cấp) → **Product** → **Variant** (đơn vị bán: SKU, giá, tồn kho, model 3D). `attributes` JSONB ở cả product (style/brand) và variant (color/size) cho **faceted filter**. Biến thể Shopify-style: `products.variant_options` định nghĩa option, `product_variants.attributes` map `{option: label}` (xem `use-cases-and-erd.md`).
 
 > **Phản biện:** Vì sao JSONB + GIN thay vì bảng EAV? Linh hoạt thêm thuộc tính không migrate, GIN index đủ nhanh cho faceted ở quy mô đồ án. Giá hiển thị = `min(price)` các variant active.
+
+> **⚠️ Bẫy test jsonb (Postgres):** cột `jsonb` của Postgres **KHÔNG bảo toàn thứ tự key** trong object — nó chuẩn hoá lại (key ngắn trước, vd `hex` trước `label`). Khi test so sánh dữ liệu đọc lại từ cột jsonb **phải dùng `assertEquals` (`==`, bỏ qua thứ tự key), KHÔNG `assertSame` (`===`)**. SQLite (runbook test local) giữ nguyên thứ tự chèn nên bug **chỉ lộ trên CI/Postgres** → dễ "xanh local, đỏ CI". Thứ tự **phần tử mảng** (list) thì jsonb vẫn giữ.
 
 ---
 
