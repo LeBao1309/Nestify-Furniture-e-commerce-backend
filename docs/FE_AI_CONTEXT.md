@@ -60,6 +60,8 @@ Error responses use `{ "error": { "code", "message", "details"? } }`. See
 
 ### Auth
 
+> **`UserResource.roles`** (array of role-name strings) is now eager-loaded on **register, login, and `/me`**, so the FE always has it right after auth — no extra `/me` round-trip needed to know the user's roles. The FE admin gate (`AdminRoute`, the Header "Quản trị" link) allows **any staff role**, i.e. any role other than `customer` (`isStaff(user)` in `src/lib/roles.js`), not just `super_admin`. Each admin endpoint still enforces its own fine-grained `check.permission` server-side. A freshly-registered customer has `roles: []`.
+
 #### `POST /api/auth/register` — Create a customer account and send a verification email
 - **Auth:** none
 - **Request:** `name: string, required, max:255` · `email: string, required, valid email, unique` · `password: string, required, min:10, confirmed` (send `password_confirmation`)
@@ -125,7 +127,8 @@ Error responses use `{ "error": { "code", "message", "details"? } }`. See
 #### `GET /api/products/{slug}` — Product detail with variants
 - **Auth:** none
 - **Request:** none
-- **Response:** `200` `{ "data": ProductResource }` (incl. `meta_title`, `meta_description`, `focus_keyword`) with `variants: [ProductVariantResource]` and `media: [ProductMediaResource]` populated. `ProductVariantResource`: `id, sku, name, attributes, price, available_stock, model_3d_url, is_active`. `ProductMediaResource`: `id, product_id, url, type ("image"|"video"), sort_order`
+- **Response:** `200` `{ "data": ProductResource }` (incl. `meta_title`, `meta_description`, `focus_keyword`, `variant_options`) with `variants: [ProductVariantResource]` and `media: [ProductMediaResource]` populated. `ProductVariantResource`: `id, sku, name, attributes, price, available_stock, model_3d_url, is_active`. `ProductMediaResource`: `id, product_id, url, type ("image"|"video"), sort_order`
+  - `variant_options` (Shopify-style option definitions, default `[]`): `[{ name: string, type: "text"|"color", values: [{ label: string, hex?: string }] }]` — `hex` required when `type=color` (`/^#([0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})$/`). Each `variant.attributes` maps `{ optionName: label }` (e.g. `{"Màu sắc":"Đỏ","Kích thước":"S"}`); the variant `name` is auto-derived from those labels joined `" / "` in option order. Legacy products keep `variant_options: []` and free-form variant names (storefront falls back to a flat variant button list).
 - **Errors:** `404 NOT_FOUND`
 
 #### `GET /api/products/{slug}/reviews` — Approved reviews for a product (cursor pagination)
@@ -212,7 +215,8 @@ Error responses use `{ "error": { "code", "message", "details"? } }`. See
 - **Auth:** Sanctum + verified. Supports `Idempotency-Key` header (prevents double-submit).
 - **Request:** `address_id: integer, required, exists:addresses,id` · `voucher_code: string, optional, max:50` · `source: string, required, in:cart,scene` · `scene_id: integer, required_if:source=scene, exists:room_scenes,id` · `notes: string, optional, max:500` · `payment_method: string, optional, in:payos,cod` (default `payos`)
 - **Response:** `201` `{ "data": OrderResource }` — for `payment_method=payos` the initial `status` is `pending_payment` (the FE then opens a PayOS session); for `payment_method=cod` the order is confirmed at placement: `status` is `processing`, inventory is committed immediately, and **no payment session is created** (the FE should skip `POST /payments/session` and go straight to the order page)
-- **Errors:** `409 INSUFFICIENT_STOCK` · `409 VOUCHER_EXHAUSTED` · `400 VOUCHER_NOT_APPLICABLE` · `422 VALIDATION_FAILED`
+- **Only customers may purchase.** Any staff account (a user with any role other than `customer` — `super_admin`, `admin`, `store_manager`, `order_staff`, `catalog_staff`, `moderator`, …) is rejected with `403 STAFF_CANNOT_PURCHASE`. The FE hides the buy/checkout UI for these users (`isStaff(user)` in `src/lib/roles.js`).
+- **Errors:** `403 STAFF_CANNOT_PURCHASE` · `409 INSUFFICIENT_STOCK` · `409 VOUCHER_EXHAUSTED` · `400 VOUCHER_NOT_APPLICABLE` · `422 VALIDATION_FAILED`
 
 #### `GET /api/orders/{id}` — Order detail
 - **Auth:** Sanctum + verified (own)
@@ -394,7 +398,7 @@ Requires `auth:sanctum` + permission `manage_products`.
 - **Response:** `200` `{ "data": [ProductResource], "meta": { "pagination": { "total", "page", "last_page", "per_page" } } }` (includes `category` and `variants`)
 
 #### `POST /api/admin/products` — Create a product
-- **Request:** `category_id: integer, required, exists:categories,id` · `name: string, required, max:255` · `slug: string, required, max:255, alpha_dash, unique` · `description: string (HTML), optional` · `meta_title: string, optional, max:70` · `meta_description: string, optional, max:300` · `focus_keyword: string, optional, max:100` · `attributes: array, optional` · `status: string, optional, in:active,archived`
+- **Request:** `category_id: integer, required, exists:categories,id` · `name: string, required, max:255` · `slug: string, required, max:255, alpha_dash, unique` · `description: string (HTML), optional` · `meta_title: string, optional, max:70` · `meta_description: string, optional, max:300` · `focus_keyword: string, optional, max:100` · `attributes: array, optional` · `variant_options: array, optional` (shape above; each `name` max:100 unique, `type in:text,color`, `values` array min:1, `values.*.label` required max:100 unique, `values.*.hex` regex hex & required when `type=color`) · `status: string, optional, in:active,archived`
 - **Response:** `201` `{ "data": ProductResource }`
 - **Errors:** `422 VALIDATION_FAILED`
 
@@ -413,8 +417,15 @@ Requires `auth:sanctum` + permission `manage_products`.
 - **Errors:** `404 NOT_FOUND`
 
 #### `POST /api/admin/products/{id}/variants` — Add a variant
-- **Request:** `sku: string, **optional**, max:100, unique` (bỏ trống → BE tự sinh từ slug, vd `GHE-SOFA-DA-01`) · `name: string, required, max:255` · `price: numeric, required, min:0` · `stock_quantity: integer, required, min:0` · `attributes: array, optional` · `model_3d_url: string, optional, url, max:500`
+- **Request:** `sku: string, **optional**, max:100, unique` (bỏ trống → BE tự sinh từ slug, vd `GHE-SOFA-DA-01`) · `name: string, optional, max:255` · `price: numeric, required, min:0` · `stock_quantity: integer, required, min:0` · `attributes: array, optional` · `model_3d_url: string, optional, url, max:500`
+- When the product has `variant_options`: `attributes` must match the defined options (each key an option name, each value a declared label) and the variant `name` is auto-derived (any client `name` is ignored). When the product has no options: `name` is required (else `422` "Vui lòng nhập tên phiên bản.").
 - **Response:** `201` `{ "data": ProductVariantResource }` (the resulting `sku` is in the payload)
+- **Errors:** `404 NOT_FOUND` (product) · `422 VALIDATION_FAILED` (incl. attributes not matching options)
+
+#### `POST /api/admin/products/{id}/variants/bulk` — Bulk-generate the combination matrix (perm: `manage_products`)
+- **Request:** `variants: array, required, min:1` — each item `{ attributes: object(required), price: numeric(min:0), stock_quantity: integer(min:0), sku?: string(max:100) }`. Each `attributes` must match the product's `variant_options`.
+- Idempotent & additive: combinations whose signature already exists are **skipped** (never overwritten/duplicated); only missing ones are created (name + SKU auto). Runs in one DB transaction.
+- **Response:** `201` `{ "data": [ProductVariantResource] }` — the product's full variant list after creation.
 - **Errors:** `404 NOT_FOUND` (product) · `422 VALIDATION_FAILED`
 
 #### `PATCH /api/admin/variants/{id}` — Update a variant

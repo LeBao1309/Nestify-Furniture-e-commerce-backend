@@ -121,6 +121,7 @@ Route::prefix('admin')->middleware(['auth:sanctum'])->group(function () {
         // "ai/description" segment is never mistaken for a {product} binding.
         Route::post('products/ai/description', [ProductAiController::class, 'generate'])->middleware('throttle:ai');
         Route::apiResource('products', AdminProductController::class);
+        Route::post('products/{id}/variants/bulk', [AdminProductVariantController::class, 'bulkStore']);
         Route::post('products/{id}/variants', [AdminProductVariantController::class, 'store']);
         Route::patch('variants/{id}', [AdminProductVariantController::class, 'update']);
 

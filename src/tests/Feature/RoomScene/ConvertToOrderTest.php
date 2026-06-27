@@ -65,6 +65,22 @@ class ConvertToOrderTest extends TestCase
         ]);
     }
 
+    public function test_staff_cannot_convert_scene_to_order(): void
+    {
+        $staff   = $this->makeSuperAdmin(User::factory()->verified()->create());
+        $address = Address::factory()->create(['user_id' => $staff->id]);
+        $scene   = RoomScene::factory()->create(['user_id' => $staff->id]);
+        $variant = ProductVariant::factory()->create(['price' => 500000, 'stock_quantity' => 10, 'reserved_quantity' => 0]);
+        RoomSceneItem::factory()->create(['room_scene_id' => $scene->id, 'variant_id' => $variant->id]);
+
+        $this->actingAs($staff)
+            ->postJson("/api/room-scenes/{$scene->id}/convert-to-order", ['address_id' => $address->id])
+            ->assertForbidden()
+            ->assertJsonPath('error.code', 'STAFF_CANNOT_PURCHASE');
+
+        $this->assertDatabaseMissing('orders', ['user_id' => $staff->id]);
+    }
+
     // ─── Authorization ───────────────────────────────────────────────────────
 
     public function test_user_cannot_convert_others_scene_to_order(): void

@@ -31,6 +31,28 @@ class CreateOrderTest extends TestCase
             ->assertUnauthorized();
     }
 
+    public function test_staff_cannot_create_order(): void
+    {
+        $staff   = $this->makeSuperAdmin(User::factory()->verified()->create());
+        $address = Address::factory()->create(['user_id' => $staff->id]);
+        $variant = ProductVariant::factory()->create(['price' => 500000, 'stock_quantity' => 10]);
+
+        $cart = Cart::create(['user_id' => $staff->id]);
+        CartItem::create([
+            'cart_id'             => $cart->id,
+            'variant_id'          => $variant->id,
+            'quantity'            => 1,
+            'unit_price_snapshot' => $variant->price,
+        ]);
+
+        $this->actingAs($staff)
+            ->postJson('/api/orders', ['address_id' => $address->id, 'source' => 'cart'])
+            ->assertForbidden()
+            ->assertJsonPath('error.code', 'STAFF_CANNOT_PURCHASE');
+
+        $this->assertDatabaseMissing('orders', ['user_id' => $staff->id]);
+    }
+
     // ─── Happy Path ──────────────────────────────────────────────────────────
 
     public function test_user_can_create_order_from_cart(): void

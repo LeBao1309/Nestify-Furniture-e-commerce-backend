@@ -10,9 +10,11 @@ use Illuminate\Contracts\Pagination\CursorPaginator;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 class ProductService
 {
+    private const SIG_SEP = "\x01";
     /**
      * List products with cursor pagination, filtering, and sorting.
      */
@@ -139,9 +141,15 @@ class ProductService
     /**
      * Create a variant for a product (admin).
      */
-    public function createVariant(int $productId, array $data): ProductVariant
+    public function createVariant(Product|int $product, array $data): ProductVariant
     {
-        $product = Product::findOrFail($productId);
+        $product = $product instanceof Product ? $product : Product::findOrFail($product);
+        $options = $product->variant_options ?? [];
+
+        if (! empty($options) && ! empty($data['attributes'])) {
+            $this->assertAttributesMatchOptions($data['attributes'], $options);
+            $data['name'] = $this->deriveVariantName($data['attributes'], $options);
+        }
 
         // SKU is optional from the client — auto-generate a unique one from the
         // product slug when not supplied, so admins never have to invent codes.
@@ -150,9 +158,47 @@ class ProductService
         }
 
         $variant = $product->variants()->create($data);
-        Log::info('ProductService: variant created', ['product_id' => $productId, 'variant_id' => $variant->id]);
+        Log::info('ProductService: variant created', ['product_id' => $product->id, 'variant_id' => $variant->id]);
 
         return $variant;
+    }
+
+    /** Chữ ký tổ hợp: nối label theo đúng thứ tự option. */
+    public function variantSignature(array $attributes, array $options): string
+    {
+        $parts = [];
+        foreach ($options as $option) {
+            $parts[] = (string) ($attributes[$option['name']] ?? '');
+        }
+        return implode(self::SIG_SEP, $parts);
+    }
+
+    /** Tên biến thể tự suy ra = nối label theo thứ tự option, ngăn bằng " / ". */
+    public function deriveVariantName(array $attributes, array $options): string
+    {
+        $parts = [];
+        foreach ($options as $option) {
+            if (isset($attributes[$option['name']]) && $attributes[$option['name']] !== '') {
+                $parts[] = $attributes[$option['name']];
+            }
+        }
+        return implode(' / ', $parts);
+    }
+
+    /** Mỗi key attributes phải là 1 option, value phải nằm trong tập label khai báo. */
+    public function assertAttributesMatchOptions(array $attributes, array $options): void
+    {
+        $allowed = [];
+        foreach ($options as $option) {
+            $allowed[$option['name']] = array_column($option['values'], 'label');
+        }
+        foreach ($attributes as $name => $label) {
+            if (! array_key_exists($name, $allowed) || ! in_array($label, $allowed[$name], true)) {
+                throw ValidationException::withMessages([
+                    'attributes' => "Thuộc tính \"{$name}: {$label}\" không khớp tùy chọn sản phẩm.",
+                ]);
+            }
+        }
     }
 
     /**
@@ -171,6 +217,39 @@ class ProductService
         } while (ProductVariant::where('sku', $sku)->exists());
 
         return $sku;
+    }
+
+    /**
+     * Tạo các tổ hợp còn thiếu (idempotent theo signature). Trả về toàn bộ variants của product.
+     * @param  array<int,array{attributes:array,price:numeric,stock_quantity:int,sku?:?string}>  $rows
+     */
+    public function bulkCreateVariants(int $productId, array $rows): \Illuminate\Support\Collection
+    {
+        $product = Product::findOrFail($productId);
+        $options = $product->variant_options ?? [];
+
+        return DB::transaction(function () use ($product, $options, $rows) {
+            $existing = $product->variants()->get()
+                ->map(fn ($v) => $this->variantSignature($v->attributes ?? [], $options))
+                ->all();
+
+            foreach ($rows as $row) {
+                $attributes = $row['attributes'] ?? [];
+                $sig = $this->variantSignature($attributes, $options);
+                if (in_array($sig, $existing, true)) {
+                    continue; // đã có → bỏ qua
+                }
+                $this->createVariant($product, [
+                    'attributes'     => $attributes,
+                    'price'          => $row['price'],
+                    'stock_quantity' => $row['stock_quantity'],
+                    'sku'            => $row['sku'] ?? null,
+                ]);
+                $existing[] = $sig;
+            }
+
+            return $product->fresh()->variants;
+        });
     }
 
     /**

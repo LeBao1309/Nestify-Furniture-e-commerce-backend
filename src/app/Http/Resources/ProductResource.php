@@ -22,6 +22,7 @@ class ProductResource extends JsonResource
                 fn () => (float) $this->variants->where('is_active', true)->min('price'),
             ),
             'attributes'  => $this->attributes,
+            'variant_options' => $this->variant_options ?? [],
             'status'      => $this->status,
             'thumbnail'   => $this->when(
                 $this->relationLoaded('media') && $this->media->isNotEmpty(),

@@ -16,6 +16,7 @@ use App\DTOs\OrderCreateDTO;
 use App\Enums\OrderStatus;
 use App\Exceptions\InsufficientStockException;
 use App\Exceptions\InvalidOrderTransitionException;
+use App\Exceptions\StaffCannotPurchaseException;
 use App\Exceptions\VoucherExhaustedException;
 use App\Exceptions\VoucherNotApplicableException;
 use App\Models\AuditLog;
@@ -52,6 +53,13 @@ class OrderService
     public function create(OrderCreateDTO $dto, User $user): Order
     {
         Log::info('[Order] create', ['user_id' => $user->id, 'source' => $dto->source]);
+
+        // Only customers may purchase. This is the single chokepoint for order
+        // creation (the cart checkout and the room-scene → order conversion both
+        // funnel through here), so staff accounts are blocked on every path.
+        if ($user->isStaff()) {
+            throw new StaffCannotPurchaseException();
+        }
 
         return DB::transaction(function () use ($dto, $user) {
             $cart = $this->cartService->show($user);

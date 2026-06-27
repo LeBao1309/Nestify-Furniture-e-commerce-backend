@@ -51,6 +51,20 @@ class User extends Authenticatable implements MustVerifyEmailContract
     }
 
     /**
+     * Whether the user is a staff member (any back-office role) rather than a
+     * plain shopper. Canonical definition shared with UserService: a customer
+     * has no role other than 'customer' (a freshly-registered user has none at
+     * all). Staff — super_admin included — are blocked from purchasing, and are
+     * the only accounts allowed into the admin area.
+     */
+    public function isStaff(): bool
+    {
+        $this->loadMissing('roles');
+
+        return $this->roles->contains(fn ($role) => $role->name !== 'customer');
+    }
+
+    /**
      * Send the SPA-aware verification email (link points at the frontend),
      * overriding the trait's default which targets a server-side signed route.
      */
