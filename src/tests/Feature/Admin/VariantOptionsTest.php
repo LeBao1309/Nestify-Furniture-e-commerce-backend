@@ -32,7 +32,10 @@ class VariantOptionsTest extends TestCase
             ->assertJsonPath('data.variant_options.0.name', 'Màu sắc')
             ->assertJsonPath('data.variant_options.0.values.0.hex', '#C0392B');
 
-        $this->assertSame($this->options, $product->fresh()->variant_options);
+        // assertEquals (không assertSame): Postgres jsonb chuẩn hoá lại THỨ TỰ key trong object
+        // (key ngắn trước → 'hex' đứng trước 'label'). Thứ tự key JSON là vô nghĩa về ngữ nghĩa;
+        // chỉ cần khớp key/value, không cần khớp thứ tự key.
+        $this->assertEquals($this->options, $product->fresh()->variant_options);
     }
 
     public function test_rejects_color_option_without_hex(): void
