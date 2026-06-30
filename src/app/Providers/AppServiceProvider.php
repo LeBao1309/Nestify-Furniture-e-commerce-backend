@@ -13,6 +13,8 @@ use App\Listeners\SendOrderPaidNotification;
 use App\Listeners\SendPaymentFailedNotification;
 use App\Listeners\SendRestockNotifications;
 use App\Models\User;
+use App\Services\Ai\AdcVertexTokenProvider;
+use App\Services\Ai\VertexTokenProvider;
 use App\Services\Payment\PaymentGatewayRegistry;
 use App\Services\Payment\PayOsGateway;
 use Cloudinary\Cloudinary;
@@ -49,6 +51,11 @@ class AppServiceProvider extends ServiceProvider
                 ],
             ]);
         });
+
+        $this->app->singleton(
+            VertexTokenProvider::class,
+            AdcVertexTokenProvider::class,
+        );
     }
 
     public function boot(): void

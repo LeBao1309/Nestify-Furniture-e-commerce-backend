@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Services;
 
 use App\Exceptions\AiServiceUnavailableException;
-use Illuminate\Support\Facades\Http;
+use App\Services\Ai\VertexClient;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -15,7 +15,7 @@ use Illuminate\Support\Facades\Log;
  */
 class ProductDescriptionGenerator
 {
-    public const MODEL = 'gemini-2.0-flash';
+    public function __construct(private readonly VertexClient $vertex) {}
 
     /**
      * @param  array{name:string, category?:?string, keyword?:?string, attributes?:array}  $input
@@ -52,31 +52,27 @@ class ProductDescriptionGenerator
         - "focus_keyword": từ khóa chính (giữ nguyên nếu người dùng đã cung cấp).
         TXT;
 
-        $response = Http::withHeaders([
-            'x-goog-api-key' => config('services.gemini.api_key'),
-        ])
-            ->timeout(30)
-            ->post(config('services.gemini.base_url').'/models/'.self::MODEL.':generateContent', [
-                'systemInstruction' => ['parts' => [['text' => $systemInstruction]]],
-                'contents' => [
-                    ['role' => 'user', 'parts' => [['text' => "Thông tin sản phẩm:\n{$factText}"]]],
-                ],
-                'generationConfig' => [
-                    'temperature' => 0.7,
-                    'maxOutputTokens' => 1200,
-                    'responseMimeType' => 'application/json',
-                    'responseSchema' => [
-                        'type' => 'OBJECT',
-                        'properties' => [
-                            'description' => ['type' => 'STRING'],
-                            'meta_title' => ['type' => 'STRING'],
-                            'meta_description' => ['type' => 'STRING'],
-                            'focus_keyword' => ['type' => 'STRING'],
-                        ],
-                        'required' => ['description', 'meta_title', 'meta_description', 'focus_keyword'],
+        $response = $this->vertex->generateContent(config('services.vertex.chat_model'), [
+            'systemInstruction' => ['parts' => [['text' => $systemInstruction]]],
+            'contents' => [
+                ['role' => 'user', 'parts' => [['text' => "Thông tin sản phẩm:\n{$factText}"]]],
+            ],
+            'generationConfig' => [
+                'temperature' => 0.7,
+                'maxOutputTokens' => 1200,
+                'responseMimeType' => 'application/json',
+                'responseSchema' => [
+                    'type' => 'OBJECT',
+                    'properties' => [
+                        'description' => ['type' => 'STRING'],
+                        'meta_title' => ['type' => 'STRING'],
+                        'meta_description' => ['type' => 'STRING'],
+                        'focus_keyword' => ['type' => 'STRING'],
                     ],
+                    'required' => ['description', 'meta_title', 'meta_description', 'focus_keyword'],
                 ],
-            ]);
+            ],
+        ], timeout: 30);
 
         if ($response->failed()) {
             Log::error('[AI] description generation request failed', [

@@ -35,9 +35,12 @@ return [
         ],
     ],
 
-    'gemini' => [
-        'api_key'  => env('GEMINI_API_KEY'),
-        'base_url' => env('GEMINI_BASE_URL', 'https://generativelanguage.googleapis.com/v1beta'),
+    'vertex' => [
+        'project_id'       => env('GOOGLE_CLOUD_PROJECT'),
+        'location'         => env('VERTEX_LOCATION', 'asia-southeast1'),
+        'chat_model'       => env('VERTEX_CHAT_MODEL', 'gemini-2.0-flash'),
+        'embed_model'      => env('VERTEX_EMBED_MODEL', 'gemini-embedding-001'),
+        'embed_dimensions' => 1536,
     ],
 
     // Payment gateway credentials live in config/payment.php (payos).

@@ -1,10 +1,10 @@
 # 11 — AI / RAG Pipeline
 
-> **Status:** Reference — synced với code thực tế (Gemini, gọi trực tiếp qua Laravel `Http`).
-> **Last updated:** 2026-06-19
+> **Status:** Reference — synced với code thực tế (Vertex AI, gọi trực tiếp qua Laravel `Http`).
+> **Last updated:** 2026-06-28
 > **See also:** [`04-database.md`](04-database.md) (`outbox_events`, `embeddings`), [`08-security.md`](08-security.md) (rate limits), [`09-observability.md`](09-observability.md).
 >
-> **Provider:** Google Gemini API (`generativelanguage.googleapis.com/v1beta`), auth bằng header `x-goog-api-key`. **Không dùng SDK** — gọi qua `Illuminate\Support\Facades\Http`. Config ở `config/services.php` (`services.gemini.api_key`, `services.gemini.base_url`).
+> **Provider:** Google Vertex AI (`{location}-aiplatform.googleapis.com`), auth bằng **OAuth2 qua Application Default Credentials** (`google/auth`). **Không dùng SDK** — gọi qua `Illuminate\Support\Facades\Http`, token lấy qua `App\Services\Ai\VertexTokenProvider` (prod: `AdcVertexTokenProvider`). Config ở `config/services.php` (`services.vertex.*`).
 
 ---
 
@@ -17,7 +17,7 @@ sequenceDiagram
     participant DB as PostgreSQL
     participant Sched as Scheduler (every 1 min)
     participant Worker as ProcessOutboxEvents
-    participant Gem as Gemini API
+    participant Vertex as Vertex AI
 
     Admin->>App: PATCH /admin/products/{id}
     App->>DB: BEGIN TX
@@ -29,8 +29,8 @@ sequenceDiagram
         Sched->>Worker: dispatch
         Worker->>DB: SELECT FOR UPDATE SKIP LOCKED (LIMIT 50)
         loop mỗi chunk của mỗi event
-            Worker->>Gem: embedContent (gemini-embedding-001, dim=1536)
-            Gem-->>Worker: embedding.values
+            Worker->>Vertex: :predict (gemini-embedding-001, RETRIEVAL_DOCUMENT, dim=1536)
+            Vertex-->>Worker: predictions.0.embeddings.values
             Worker->>DB: UPSERT embeddings + UPDATE embedding::vector
         end
         Worker->>DB: UPDATE outbox_events SET status='processed'
@@ -65,21 +65,23 @@ Code hiện tại (`ProcessOutboxEvents`):
 
 ## Embedding
 
-- **Model:** `gemini-embedding-001` (`GenerateEmbedding::MODEL`).
+- **Model:** `gemini-embedding-001` (`GenerateEmbedding::MODEL`), endpoint **`:predict`**.
 - **Dimensions:** 1536 (`outputDimensionality=1536`, khớp cột `vector(1536)` sẵn có → không đổi schema).
-- **Batching:** **không batch** — mỗi chunk là một request `embedContent` riêng (timeout 15s). Đủ cho volume hiện tại; batch nhiều text/request là tối ưu tương lai nếu quota/throughput cần.
-- **Request** (`App\Actions\GenerateEmbedding`):
+- **task_type:** `RETRIEVAL_DOCUMENT` (indexing outbox events) / `RETRIEVAL_QUERY` (embed câu hỏi chat).
+- **Batching:** **không batch** — mỗi chunk là một request `:predict` riêng (timeout 15s). Đủ cho volume hiện tại; batch nhiều text/request là tối ưu tương lai nếu quota/throughput cần.
+- **Request** (qua `App\Services\Ai\VertexClient::embed`, gọi từ `App\Actions\GenerateEmbedding`):
 
 ```php
-$response = Http::withHeaders(['x-goog-api-key' => config('services.gemini.api_key')])
+// VertexClient::embed() — token được inject tự động từ VertexTokenProvider
+Http::withToken($token)
     ->timeout(15)
-    ->post(config('services.gemini.base_url')."/models/gemini-embedding-001:embedContent", [
-        'content' => ['parts' => [['text' => $text]]],
-        'outputDimensionality' => 1536,
+    ->post($baseUrl.'/models/gemini-embedding-001:predict', [
+        'instances'  => [['content' => $text, 'task_type' => 'RETRIEVAL_DOCUMENT']],
+        'parameters' => ['outputDimensionality' => 1536],
     ]);
 
 // $response->failed() → throw AiServiceUnavailableException()
-$vector = $response->json('embedding.values'); // float[1536]
+$vector = $response->json('predictions.0.embeddings.values'); // float[1536]
 ```
 
 - **Store:** bảng `embeddings`:
@@ -99,7 +101,7 @@ Triggered từ `POST /api/ai/chat` (`ChatbotService` → `RetrieveContext`).
 
 ### Step 1: Embed query
 
-Cùng model với stored embeddings (`gemini-embedding-001`).
+Cùng model với stored embeddings (`gemini-embedding-001`), `task_type = RETRIEVAL_QUERY`.
 
 ### Step 2: Similarity search (`App\Actions\RetrieveContext`)
 
@@ -127,20 +129,19 @@ LIMIT ?;                               -- mặc định 5
 
 ## Prompt + LLM call
 
-`ChatbotService::generateReply` dùng `gemini-2.0-flash` qua `generateContent`:
+`ChatbotService::generateReply` dùng `gemini-2.0-flash` qua `VertexClient::generateContent` (endpoint `:generateContent`):
 
 ```php
 $systemInstruction =
     "Bạn là trợ lý tư vấn nội thất. Chỉ trả lời dựa trên thông tin sản phẩm được cung cấp. "
   . "Nếu không có thông tin, trả lời: 'Tôi không có thông tin này.'\n\nSản phẩm:\n{$contextText}";
 
-$response = Http::withHeaders(['x-goog-api-key' => config('services.gemini.api_key')])
-    ->timeout(20)
-    ->post(config('services.gemini.base_url')."/models/gemini-2.0-flash:generateContent", [
-        'systemInstruction' => ['parts' => [['text' => $systemInstruction]]],
-        'contents'          => [['role' => 'user', 'parts' => [['text' => $message]]]],
-        'generationConfig'  => ['maxOutputTokens' => 500],
-    ]);
+// $this->vertex = VertexClient; token tự động từ VertexTokenProvider
+$response = $this->vertex->generateContent(config('services.vertex.chat_model'), [
+    'systemInstruction' => ['parts' => [['text' => $systemInstruction]]],
+    'contents'          => [['role' => 'user', 'parts' => [['text' => $message]]]],
+    'generationConfig'  => ['maxOutputTokens' => 500],
+]);
 
 // $response->failed() → throw AiServiceUnavailableException() (sẽ refund budget)
 $reply = $response->json('candidates.0.content.parts.0.text') ?? 'Tôi không có thông tin này.';
@@ -169,13 +170,13 @@ Tôi không có thông tin này.
 - `MINUTE_LIMIT = 10` request/phút, key Cache `ai_chat:{user_id}:m:{YmdHi}`.
 - `DAILY_LIMIT = 50` request/ngày, key Cache `ai_chat:{user_id}:d:{Ymd}`.
 - Increment up-front (gate concurrent atomically). Vượt → `429 AI_TOKEN_BUDGET_EXCEEDED` (`AiTokenBudgetExceededException`).
-- **Refund:** nếu Gemini lỗi (`AiServiceUnavailableException`) → `Cache::decrement` cả 2 counter để không phạt oan user.
+- **Refund:** nếu Vertex AI lỗi (`AiServiceUnavailableException`) → `Cache::decrement` cả 2 counter để không phạt oan user.
 
-> Không có `OPENAI_DAILY_TOKEN_BUDGET` / global token counter. Nếu cần kiểm soát chi phí theo token, đó là tính năng mới — track ở [`decisions-pending.md`](decisions-pending.md).
+> Không có global token counter. Nếu cần kiểm soát chi phí theo token (Vertex AI billing), đó là tính năng mới — track ở [`decisions-pending.md`](decisions-pending.md).
 
 ### Logging
 
-`ChatbotService` log `[AI] chat` (user_id) + log error khi request fail (status + message, không log PII). Không log token usage (Gemini response không được parse usage hiện tại).
+`ChatbotService` log `[AI] chat` (user_id) + log error khi request fail (status + message, không log PII). Không log token usage (Vertex AI response không được parse usage hiện tại).
 
 ---
 
@@ -184,7 +185,7 @@ Tôi không có thông tin này.
 Khi đổi embedding model (vd. `gemini-embedding-001` → model mới khác dimension):
 
 1. **Expand:** thêm cột `embedding_v2 vector(N)` + `model_version_v2`. Dual-write trên event mới.
-2. **Backfill:** batch job re-embed các row hiện có vào `embedding_v2`. Rate-limit để giữ trong quota Gemini.
+2. **Backfill:** batch job re-embed các row hiện có vào `embedding_v2`. Rate-limit để giữ trong quota Vertex AI.
 3. **Verify:** sample 100 query so song song (v1 vs v2, đo overlap top-K).
 4. **Cutover:** chuyển reader sang `embedding_v2`.
 5. **Contract:** drop cột `embedding` cũ + field backfill sau 1 release cycle.
@@ -207,7 +208,7 @@ Nếu model mới vẫn 1536-dim (như `gemini-embedding-001` với `outputDimen
 ## Safety
 
 - **Input length:** max 500 ký tự (FormRequest). Quá dài → `422 VALIDATION_FAILED`.
-- **Strip HTML** với free-text trước khi gửi Gemini (chuẩn input-validation trong [`08-security.md`](08-security.md)).
+- **Strip HTML** với free-text trước khi gửi Vertex AI (chuẩn input-validation trong [`08-security.md`](08-security.md)).
 - **Prompt injection defense** — `systemInstruction` ràng buộc chỉ trả lời theo context + câu fallback cố định. Guard regex (block `ignore previous instructions`, literal `System:`) là hardening bổ sung nếu cần.
 - **Output:** chỉ lấy `candidates.0.content.parts.0.text`; fallback về `NO_CONTEXT_REPLY` nếu thiếu.
 
@@ -215,16 +216,29 @@ Nếu model mới vẫn 1536-dim (như `gemini-embedding-001` với `outputDimen
 
 ## Testing
 
-- Feature: `POST /api/ai/chat` happy path với `Http::fake(['*embedContent*' => ..., '*generateContent*' => ...])` — xem `tests/Feature/Ai/ChatTest.php` (helper `fakeEmbedding()`).
+- `Tests\TestCase::setUp()` inject một anonymous class implement `VertexTokenProvider` trả về `'test-token'` — mọi test đều không cần GCP credential thật.
+- Feature: `POST /api/ai/chat` happy path với `Http::fake(['*:predict' => ..., '*generateContent*' => ...])` — xem `tests/Feature/Ai/ChatTest.php` (helper `fakeEmbedding()`).
 - Feature: fallback path (không có context → `NO_CONTEXT_REPLY`).
 - Feature: rate limit (request thứ 11 trong 1 phút → 429); refund budget khi provider lỗi.
-- Outbox: `tests/Feature/Ai/ProcessOutboxEventsTest.php` (`Http::fake` embedContent, assert upsert + status).
+- Outbox: `tests/Feature/Ai/ProcessOutboxEventsTest.php` (`Http::fake` với `'*:predict'`, assert upsert + status).
 - Retrieval (pgsql-gated): `tests/Feature/Ai/RetrieveContextTest.php` — `markTestSkipped` nếu driver != pgsql; insert vector raw rồi assert cosine ordering + threshold 0.4.
 
-Fake bằng `Http::fake()` khớp URL endpoint — **không có SDK fake**, không có fixture folder `tests/Fixtures/openai/`. Xem [`07-testing.md`](07-testing.md#gemini).
+Fake bằng `Http::fake()` khớp URL endpoint — **không có SDK fake**, không có fixture folder. Xem [`07-testing.md`](07-testing.md).
+
+---
+
+## Backfill
+
+Để re-embed toàn bộ dữ liệu hiện có (vd. sau khi migrate sang Vertex AI):
+
+```bash
+php artisan ai:backfill-embeddings
+```
+
+Lệnh này duyệt toàn bộ `products` (active) và `reviews` (approved), gọi `:predict` cho mỗi chunk và upsert vào bảng `embeddings`. Chạy 1 lần sau prod cutover hoặc khi đổi embedding model.
 
 ---
 
 ## Open questions
 
-Đã close: provider = Gemini, fallback rule, rate limit (request-count), prompt template. Còn open: Vietnamese FTS integration, token-aware chunking + overlap, recency re-rank, global token-cost budget — xem [`decisions-pending.md`](decisions-pending.md).
+Đã close: provider = Vertex AI (`gemini-2.0-flash` + `gemini-embedding-001`), fallback rule, rate limit (request-count), prompt template. Còn open: Vietnamese FTS integration, token-aware chunking + overlap, recency re-rank, global token-cost budget — xem [`decisions-pending.md`](decisions-pending.md).

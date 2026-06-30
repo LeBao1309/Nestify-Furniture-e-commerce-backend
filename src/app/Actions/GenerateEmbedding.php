@@ -4,9 +4,7 @@ declare(strict_types=1);
 
 namespace App\Actions;
 
-use App\Exceptions\AiServiceUnavailableException;
-use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\Log;
+use App\Services\Ai\VertexClient;
 
 class GenerateEmbedding
 {
@@ -14,31 +12,13 @@ class GenerateEmbedding
 
     public const DIMENSIONS = 1536;
 
+    public function __construct(private readonly VertexClient $vertex) {}
+
     /**
      * @return float[]
      */
-    public function execute(string $text): array
+    public function execute(string $text, string $taskType = 'RETRIEVAL_DOCUMENT'): array
     {
-        $response = Http::withHeaders([
-            'x-goog-api-key' => config('services.gemini.api_key'),
-        ])
-            ->timeout(15)
-            ->post(config('services.gemini.base_url').'/models/'.self::MODEL.':embedContent', [
-                'content' => [
-                    'parts' => [['text' => $text]],
-                ],
-                'outputDimensionality' => self::DIMENSIONS,
-            ]);
-
-        if ($response->failed()) {
-            Log::error('[AI] GenerateEmbedding request failed', [
-                'status'  => $response->status(),
-                'message' => $response->json('error.message'),
-            ]);
-
-            throw new AiServiceUnavailableException();
-        }
-
-        return $response->json('embedding.values') ?? [];
+        return $this->vertex->embed($text, self::DIMENSIONS, $taskType);
     }
 }

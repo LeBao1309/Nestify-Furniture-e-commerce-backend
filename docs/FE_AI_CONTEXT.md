@@ -299,6 +299,13 @@ voucher-listing endpoint; voucher CRUD is admin-only (see Admin/Vouchers).
 
 ### Room Scenes (3D design)
 
+> **FE consumption status (Room Planner MVP):** the FE 3D editor (`/room-planner`, `features/roomPlanner`) consumes
+> **`GET /room-scenes/{id}`**, **`POST /room-scenes`** and **`PATCH /room-scenes/{id}`** only. On `PATCH`, sending `items`
+> **replaces** all placed items (delete + recreate) — the editor state is the source of truth, no per-item diff. Which products
+> are placeable is driven by **`model_3d_url`** on `ProductVariantResource`: only variants with a real `.glb` show in the catalog
+> tray (`GET /products` already eager-loads active variants). **List**, **share** (`/share`, `share/{token}`) and
+> **convert-to-order** exist on the BE but are **not yet consumed by the FE** (deferred past MVP).
+
 #### `GET /api/room-scenes` — List the user's own scenes (offset pagination)
 - **Auth:** Sanctum + verified
 - **Request:** pagination query params

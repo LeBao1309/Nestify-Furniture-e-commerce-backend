@@ -4,10 +4,20 @@ namespace Tests;
 
 use App\Models\Role;
 use App\Models\User;
+use App\Services\Ai\VertexTokenProvider;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
 
 abstract class TestCase extends BaseTestCase
 {
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->app->instance(VertexTokenProvider::class, new class implements VertexTokenProvider {
+            public function getToken(): string { return 'test-token'; }
+        });
+    }
+
     /**
      * Create (or promote) a user to the super_admin role so they pass every
      * permission check via the real authorization Gate (AppServiceProvider).
