@@ -1,7 +1,7 @@
 # Decisions Pending
 
 > **Purpose:** Single source of truth for unresolved design choices. Every "Open questions" section in other docs must either be closed inline or tracked here.
-> **Last updated:** 2026-04-16
+> **Last updated:** 2026-06-28
 
 ---
 
@@ -9,7 +9,8 @@
 
 | Decision | Resolution | Rationale |
 |---|---|---|
-| Embedding model | Google Gemini `gemini-embedding-001` với `outputDimensionality=1536` | Khớp cột `vector(1536)` đã có → no schema change; gọi trực tiếp qua Laravel `Http` (không cần SDK). OpenAI đã gỡ 2026-06. |
+| Embedding model | **Vertex AI** `gemini-embedding-001` với `outputDimensionality=1536`, auth OAuth/ADC (`google/auth`) | Khớp cột `vector(1536)` đã có → no schema change; gọi qua `VertexClient` (không SDK). AI Studio key path bị đóng cho GCP project này (`401 ACCESS_TOKEN_TYPE_UNSUPPORTED`). OpenAI đã gỡ 2026-06. |
+| AI provider | Vertex AI (`gemini-2.0-flash` + `gemini-embedding-001`), region `asia-southeast1` | AI Studio API-key path closed (`401 ACCESS_TOKEN_TYPE_UNSUPPORTED`); Vertex ADC là con đường duy nhất trên GCP. Closed 2026-06-28. |
 | Reserved inventory timeout | 30 minutes | Balance between user completing payment vs. freeing stock for others |
 | Share token expiry | Never by default, revocable by scene owner | Simple; users expect shared links to keep working |
 | Monitoring | Sentry (prod errors) + Laravel Pail (local dev tail) | Telescope too heavy for prod; Sentry handles PII scrubbing |

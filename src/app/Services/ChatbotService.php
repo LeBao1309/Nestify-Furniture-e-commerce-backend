@@ -10,15 +10,13 @@ use App\Exceptions\AiServiceUnavailableException;
 use App\Exceptions\AiTokenBudgetExceededException;
 use App\Models\Product;
 use App\Models\User;
+use App\Services\Ai\VertexClient;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
 class ChatbotService
 {
-    public const MODEL = 'gemini-2.0-flash';
-
     private const MINUTE_LIMIT = 10;
 
     private const DAILY_LIMIT = 50;
@@ -28,6 +26,7 @@ class ChatbotService
     public function __construct(
         private readonly GenerateEmbedding $generateEmbedding,
         private readonly RetrieveContext $retrieveContext,
+        private readonly VertexClient $vertex,
     ) {}
 
     public function chat(string $message, User $user): array
@@ -40,7 +39,7 @@ class ChatbotService
         $this->checkBudget($user);
 
         try {
-            $embedding = $this->generateEmbedding->execute($message);
+            $embedding = $this->generateEmbedding->execute($message, 'RETRIEVAL_QUERY');
             $contexts = $this->retrieveContext->execute($embedding);
 
             if ($contexts->isEmpty()) {
@@ -73,25 +72,21 @@ class ChatbotService
         $systemInstruction = 'Bạn là trợ lý tư vấn nội thất. Chỉ trả lời dựa trên thông tin sản phẩm được cung cấp. '
             ."Nếu không có thông tin, trả lời: '".self::NO_CONTEXT_REPLY."'\n\nSản phẩm:\n{$contextText}";
 
-        $response = Http::withHeaders([
-            'x-goog-api-key' => config('services.gemini.api_key'),
-        ])
-            ->timeout(20)
-            ->post(config('services.gemini.base_url').'/models/'.self::MODEL.':generateContent', [
-                'systemInstruction' => [
-                    'parts' => [['text' => $systemInstruction]],
-                ],
-                'contents' => [
-                    ['role' => 'user', 'parts' => [['text' => $message]]],
-                ],
-                'generationConfig' => [
-                    'maxOutputTokens' => 500,
-                ],
-            ]);
+        $response = $this->vertex->generateContent(config('services.vertex.chat_model'), [
+            'systemInstruction' => [
+                'parts' => [['text' => $systemInstruction]],
+            ],
+            'contents' => [
+                ['role' => 'user', 'parts' => [['text' => $message]]],
+            ],
+            'generationConfig' => [
+                'maxOutputTokens' => 500,
+            ],
+        ]);
 
         if ($response->failed()) {
             Log::error('[AI] chat completion request failed', [
-                'status' => $response->status(),
+                'status'  => $response->status(),
                 'message' => $response->json('error.message'),
             ]);
 

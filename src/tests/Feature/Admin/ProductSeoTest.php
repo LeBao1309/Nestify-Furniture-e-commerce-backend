@@ -58,7 +58,7 @@ class ProductSeoTest extends TestCase
         $admin = $this->makeSuperAdmin();
 
         Http::fake([
-            '*generativelanguage*' => Http::response([
+            '*:generateContent' => Http::response([
                 'candidates' => [[
                     'content' => ['parts' => [[
                         'text' => json_encode([
@@ -100,7 +100,7 @@ class ProductSeoTest extends TestCase
         $admin = $this->makeSuperAdmin();
 
         Http::fake([
-            '*generativelanguage*' => Http::response(['error' => ['message' => 'boom']], 500),
+            '*:generateContent' => Http::response(['error' => ['message' => 'boom']], 500),
         ]);
 
         $this->actingAs($admin)

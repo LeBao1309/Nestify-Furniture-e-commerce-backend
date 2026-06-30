@@ -18,7 +18,7 @@ class ProcessOutboxEventsTest extends TestCase
     public function test_pending_product_outbox_event_creates_embedding(): void
     {
         Http::fake([
-            '*embedContent*' => Http::response(['embedding' => ['values' => array_fill(0, GenerateEmbedding::DIMENSIONS, 0.01)]], 200),
+            '*:predict' => Http::response(['predictions' => [['embeddings' => ['values' => array_fill(0, GenerateEmbedding::DIMENSIONS, 0.01)]]]], 200),
         ]);
 
         $product = Product::factory()->create();
@@ -48,7 +48,7 @@ class ProcessOutboxEventsTest extends TestCase
     public function test_outbox_event_marked_failed_when_gemini_unavailable(): void
     {
         Http::fake([
-            '*embedContent*' => Http::response(['error' => ['message' => 'invalid api key']], 500),
+            '*:predict' => Http::response(['error' => ['message' => 'invalid api key']], 500),
         ]);
 
         $product = Product::factory()->create();
@@ -71,7 +71,7 @@ class ProcessOutboxEventsTest extends TestCase
     public function test_processed_event_is_not_reprocessed_on_next_run(): void
     {
         Http::fake([
-            '*embedContent*' => Http::response(['embedding' => ['values' => array_fill(0, GenerateEmbedding::DIMENSIONS, 0.01)]], 200),
+            '*:predict' => Http::response(['predictions' => [['embeddings' => ['values' => array_fill(0, GenerateEmbedding::DIMENSIONS, 0.01)]]]], 200),
         ]);
 
         Product::factory()->create();

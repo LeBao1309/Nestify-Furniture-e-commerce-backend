@@ -19,8 +19,8 @@ class ChatTest extends TestCase
     private function fakeEmbedding(): void
     {
         Http::fake([
-            '*embedContent*' => Http::response([
-                'embedding' => ['values' => array_fill(0, 8, 0.01)],
+            '*:predict' => Http::response([
+                'predictions' => [['embeddings' => ['values' => array_fill(0, 8, 0.01)]]],
             ], 200),
         ]);
     }
@@ -87,7 +87,7 @@ class ChatTest extends TestCase
         $product = Product::factory()->create(['name' => 'IKEA Kallax', 'slug' => 'ikea-kallax']);
 
         Http::fake([
-            '*embedContent*' => Http::response(['embedding' => ['values' => array_fill(0, 8, 0.01)]], 200),
+            '*:predict' => Http::response(['predictions' => [['embeddings' => ['values' => array_fill(0, 8, 0.01)]]]], 200),
             '*generateContent*' => Http::response([
                 'candidates' => [
                     ['content' => ['parts' => [['text' => 'IKEA Kallax có giá 2.500.000đ.']]]],
@@ -123,7 +123,7 @@ class ChatTest extends TestCase
         $user = User::factory()->verified()->create();
 
         Http::fake([
-            '*embedContent*' => Http::response(['error' => ['message' => 'invalid api key']], 500),
+            '*:predict' => Http::response(['error' => ['message' => 'invalid api key']], 500),
         ]);
 
         $this->actingAs($user)
@@ -181,7 +181,7 @@ class ChatTest extends TestCase
         $product = Product::factory()->create(['name' => 'IKEA Kallax']);
 
         Http::fake([
-            '*embedContent*' => Http::response(['embedding' => ['values' => array_fill(0, 8, 0.01)]], 200),
+            '*:predict' => Http::response(['predictions' => [['embeddings' => ['values' => array_fill(0, 8, 0.01)]]]], 200),
             '*generateContent*' => Http::response(['error' => ['message' => 'overloaded']], 500),
         ]);
         $this->mock(RetrieveContext::class, function ($mock) use ($product) {
