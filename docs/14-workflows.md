@@ -188,6 +188,16 @@ Product/Review thay đổi → Observer ghi outbox_events(pending)
   → upsert embeddings(vector) → mark processed/failed
 ```
 
+**Seeding lần đầu / resync thủ công** (2 bước rút gọn thành 1 lệnh):
+```bash
+# Backfill toàn bộ active products + approved reviews → drain outbox ngay trong 1 lần chạy
+docker exec nestify_app php artisan ai:embeddings-sync
+
+# Chỉ drain outbox đang pending (bỏ qua bước enqueue, dùng khi đã backfill rồi)
+docker exec nestify_app php artisan ai:embeddings-sync --drain-only
+```
+> `ai:embeddings-sync` = `ai:backfill-embeddings` (enqueue outbox) + lặp `process:outbox` (50 event/round) cho đến khi không còn pending. Nếu có `Failed` event sau khi chạy → xem `laravel.log` tìm `[AI] outbox event processing failed` (thường do Vertex API lỗi/creds sai).
+
 **(b) Truy vấn (online):** `POST /ai/chat` (auth+verified, throttle 10/phút·50/ngày) → `ChatbotService::chat`:
 1. `checkBudget` (đếm Cache theo phút/ngày) — vượt → 429 `AI_TOKEN_BUDGET_EXCEEDED`.
 2. `GenerateEmbedding` câu hỏi.
