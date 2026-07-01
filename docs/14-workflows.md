@@ -4,7 +4,7 @@
 > teammate đọc, hiểu hệ thống, và **phản biện** (trả lời câu hỏi hội đồng).
 > **Cách đọc mỗi mục:** *Actor → Entry point → Luồng qua các tầng → Side-effect/Event →
 > Lỗi → **Điểm phản biện*** (vì sao thiết kế thế, câu hỏi hay bị hỏi).
-> **Last updated:** 2026-06-19 · **See also:** [`03-architecture.md`](03-architecture.md), [`06-api.md`](06-api.md), [`04-database.md`](04-database.md), [`12-payment.md`](12-payment.md), [`11-ai-rag.md`](11-ai-rag.md).
+> **Last updated:** 2026-07-01 · **See also:** [`03-architecture.md`](03-architecture.md), [`06-api.md`](06-api.md), [`04-database.md`](04-database.md), [`12-payment.md`](12-payment.md), [`11-ai-rag.md`](11-ai-rag.md).
 
 ---
 
@@ -300,7 +300,7 @@ Chia **không đều có chủ đích**: phần khó/chí mạng (transaction, w
 | Vai | Người phụ trách | Chức năng phụ trách (mục §) | Vì sao chia thế |
 |---|---|---|---|
 | **BE1 — Chủ lực (phần khó)** | _(tên)_ | §4 Đặt hàng · §5 Thanh toán PayOS + webhook · §6 Hoàn tiền · §13 Tồn kho & chống oversell · §10 AI Chatbot RAG (index + query) · §9 3D Room → order | Toàn bộ phần **transaction nhiều bước, idempotency webhook, atomic inventory, pipeline AI/Outbox** — cần người mạnh, dễ sai nhất, là điểm phản biện nặng ký nhất. |
-| **BE2 — Nhẹ + 1 mảng phức tạp vừa** | _(tên)_ | §1 Auth & tài khoản · §2 Catalog (product/category/variant/options) · §7 Wishlist · §8 Review & moderation · §11 Admin CRUD (voucher, dashboard, users/roles, audit) · §12 RBAC config · §14 Audit log · **+ §3 Giỏ hàng & Voucher** (mảng phức tạp vừa) | Chủ yếu **CRUD + đọc + validate**, khối lượng vừa phải. Nhận đúng **1 mảng có logic** là Giỏ/Voucher (snapshot giá + atomic consume) để vẫn nắm 1 luồng nghiệp vụ có chiều sâu. |
+| **BE2 — Nhẹ + 1 mảng phức tạp vừa** | _(tên)_ | §1 Auth & tài khoản · §2 Catalog (product/category/variant/options) · §7 Wishlist · §8 Review & moderation · §10b Personalization (recently viewed) · §11 Admin CRUD (voucher, dashboard, users/roles, audit) · §12 RBAC config · §13b Khóa/mở khóa tài khoản · §14 Audit log · **+ §3 Giỏ hàng & Voucher** (mảng phức tạp vừa) | Chủ yếu **CRUD + đọc + validate**, khối lượng vừa phải. Personalization + khóa/mở khóa tái dùng audit_logs + users/roles (đúng miền BE2). Nhận đúng **1 mảng có logic** là Giỏ/Voucher (snapshot giá + atomic consume) để vẫn nắm 1 luồng nghiệp vụ có chiều sâu. |
 
 > **Ranh giới chung cần thống nhất:** BE1 sở hữu thiết kế **transaction + Action tồn kho + Outbox/scheduler**; khi BE2 chạm
 > luồng đặt hàng/voucher phải theo đúng các Action sẵn có (không tự viết lại reserve/commit). Mỗi người phải **phản biện được

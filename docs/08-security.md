@@ -140,11 +140,12 @@ If later a stateful web route added (e.g., admin panel via Blade): keep the `/sa
 
 ## File upload
 
-- **Never through Laravel server.** Cloudinary direct upload with signed URL.
-- Signed URL TTL: **5 minutes**.
-- Signed URL restricted to one `resource_type` (image / video / raw for `.glb`) per endpoint.
-- Cloudinary webhook confirms upload → Laravel updates DB URL.
-- Webhook HMAC verification mandatory (see below).
+Thực trạng hiện tại có **hai đường upload** (không phải toàn bộ direct-upload như thiết kế ban đầu):
+
+- **Ảnh/video sản phẩm và ảnh danh mục — server-side.** FE gửi multipart tới `POST /api/admin/products/{product}/media` (hoặc `POST /api/admin/uploads`); `UploadMediaRequest` kiểm tra mime + dung lượng (ảnh jpg/jpeg/png/webp ≤ 5 MB; video mp4/mov/webm ≤ 100 MB) rồi `MediaService` đẩy lên Cloudinary (`resource_type=auto`). File **đi qua** Laravel.
+- **Ảnh chèn trong rich-text mô tả sản phẩm — direct-to-Cloudinary.** FE lấy chữ ký tạm thời từ `POST /api/media/sign` rồi upload thẳng lên Cloudinary; file **không** qua server (xem `docs/13-fe-rich-text-editor.md`).
+- **File 3D `.glb`** hiện **không có luồng upload**; admin dán sẵn Cloudinary URL vào trường `product_variants.model_3d_url`.
+- Không có `POST /api/webhooks/cloudinary` (đã gỡ). Việc lưu URL vào DB do chính request upload server-side thực hiện, không phụ thuộc webhook.
 
 ---
 
@@ -159,8 +160,7 @@ All external callbacks MUST verify HMAC signature.
 - Reject if missing, wrong, or timestamp skew > 5 min.
 
 ### Cloudinary
-- `POST /api/webhooks/cloudinary`
-- Signature: Cloudinary-specific (SHA-1 of sorted params + API secret).
+- Không có webhook Cloudinary (đã gỡ). `POST /api/media/sign` chỉ **ký tham số upload** (SHA-1 của params đã sort + API secret) để client direct-upload rich-text; đây không phải webhook đến.
 
 **Failed verification** → `400 PAYMENT_SIGNATURE_INVALID` + log `payment.webhook.rejected` with reason.
 

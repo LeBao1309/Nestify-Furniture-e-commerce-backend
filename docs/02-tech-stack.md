@@ -80,18 +80,18 @@ Lý do:
 - Zero extra infrastructure — outbox chỉ là 1 table PostgreSQL.
 - Partial index trên `status IN ('pending', 'failed')` → query nhanh kể cả khi table có triệu dòng processed.
 
-### Cloudinary Direct-to-Cloud Upload
+### Cloudinary — upload media (thực trạng)
 
-Không upload file qua Laravel server. Flow:
+Có **hai đường** upload, không phải toàn bộ direct-upload:
 
-1. Client request signed URL từ Laravel.
-2. Client upload thẳng lên Cloudinary bằng signed URL.
-3. Cloudinary webhook → Laravel xác nhận upload thành công, lưu URL vào DB.
+1. **Server-side (ảnh/video sản phẩm, ảnh danh mục):** FE gửi multipart tới `POST /admin/products/{id}/media` (hoặc `POST /admin/uploads`); `MediaService` kiểm tra mime + dung lượng rồi đẩy lên Cloudinary và lưu URL vào DB ngay trong request. Không có webhook Cloudinary (đã gỡ).
+2. **Direct-to-Cloudinary (ảnh trong rich-text mô tả):** FE lấy chữ ký từ `POST /media/sign` rồi upload thẳng lên Cloudinary — file không qua Laravel (xem [`13-fe-rich-text-editor.md`](13-fe-rich-text-editor.md)).
 
-Lý do:
-- Laravel không bị đóng vai trò proxy upload → không tốn bandwidth và memory.
-- File `.glb` (3D model) có thể lớn — streaming qua Laravel vừa chậm vừa lãng phí.
-- Cloudinary handle image optimization, video transcoding, CDN delivery miễn phí.
+File `.glb` (3D model) hiện là **URL text field** (`product_variants.model_3d_url`), chưa có luồng upload trong FE.
+
+Đánh đổi:
+- Đường direct-upload (rich-text): Laravel không làm proxy → tiết kiệm bandwidth/memory, Cloudinary lo optimization/transcoding/CDN.
+- Đường server-side (gallery): kiểm soát được mime/dung lượng phía backend trước khi lưu, đổi lại file đi qua server. Đây là divergence so với thiết kế ban đầu "toàn bộ direct-upload" (đã ghi nhận ở [`decisions-pending.md`](decisions-pending.md) / `internal/AI_CONTEXT.md`).
 
 ---
 
