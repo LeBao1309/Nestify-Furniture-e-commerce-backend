@@ -297,6 +297,22 @@ voucher-listing endpoint; voucher CRUD is admin-only (see Admin/Vouchers).
 
 ---
 
+### Personalization
+
+#### `POST /api/products/{slug}/view` — Record a product view event
+- **Auth:** Sanctum + verified
+- **Request:** empty body
+- **Response:** `204 No Content`
+- **Errors:** `404 NOT_FOUND` (product with slug does not exist or is not active)
+- **Side-effect:** writes a `product_viewed` row to `audit_logs` table with `user_id`, `action="product_viewed"`, `entity_type="product"`, `entity_id=product.id`. Customers only (staff/admin requests are accepted but event records the staff account, fire-and-forget).
+
+#### `GET /api/me/recently-viewed?limit=1..20` — List recently viewed products for the current user
+- **Auth:** Sanctum + verified
+- **Request:** query param — `limit` (integer, optional, default 10, min 1, max 20)
+- **Response:** `200` `{ "data": [ProductResource] }` — same shape as `GET /api/products` list items: `id, name, slug, description, meta_title, meta_description, focus_keyword, base_price, attributes, status, thumbnail, category, created_at`. Results are **deduplicated by product** (most recent view kept), **ordered most-recently-viewed first**, and **only active products** are included (archived products automatically excluded).
+
+---
+
 ### Room Scenes (3D design)
 
 > **FE consumption status (Room Planner MVP):** the FE 3D editor (`/room-planner`, `features/roomPlanner`) consumes
@@ -533,6 +549,12 @@ Requires `auth:sanctum` + permission `manage_users`.
 - **Request:** `role_ids: array, required` · `role_ids.*: integer, exists:roles,id`
 - **Response:** `200` `{ "data": UserResource }`
 - **Errors:** `404 NOT_FOUND` · `422 VALIDATION_FAILED`
+
+#### `PATCH /api/admin/users/{id}/status` — Lock / unlock a user account
+- **Request:** `{ "status": "active" | "archived" }` — required, only these two values accepted
+- **Response:** `200` `{ "data": UserResource }` — `status` field reflects the new value
+- **Errors:** `401` (unauthenticated) · `403` (missing `manage_users` permission) · `403 FORBIDDEN` (self-change or locking last active super_admin) · `422 VALIDATION_FAILED` (invalid or missing status) · `404` (user not found)
+- **Side-effects on lock (`archived`):** all Sanctum tokens for the target user are revoked immediately (instant logout). Login is already blocked for `archived` users (`ACCOUNT_INACTIVE` 403).
 
 ---
 

@@ -90,6 +90,42 @@ class AdminAuditLogTest extends TestCase
             ->assertForbidden();
     }
 
+    // ── Behavioral events hidden ──────────────────────────────────────────────
+
+    public function test_product_viewed_events_are_hidden_from_admin(): void
+    {
+        $this->createLog('order', 1);
+        AuditLog::create([
+            'user_id'     => $this->customer->id,
+            'action'      => 'product_viewed',
+            'entity_type' => 'product',
+            'entity_id'   => 99,
+        ]);
+
+        $this->actingAs($this->admin)
+            ->getJson('/api/admin/audit-logs')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.action', 'order.status_transition');
+    }
+
+    public function test_entity_type_filter_still_hides_product_viewed(): void
+    {
+        $this->createLog('product', 1); // legit admin log on a product (action order.status_transition)
+        AuditLog::create([
+            'user_id'     => $this->customer->id,
+            'action'      => 'product_viewed',
+            'entity_type' => 'product',
+            'entity_id'   => 1,
+        ]);
+
+        $this->actingAs($this->admin)
+            ->getJson('/api/admin/audit-logs?entity_type=product')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.action', 'order.status_transition');
+    }
+
     // ── Response shape ────────────────────────────────────────────────────────
 
     public function test_list_returns_correct_response_structure(): void
