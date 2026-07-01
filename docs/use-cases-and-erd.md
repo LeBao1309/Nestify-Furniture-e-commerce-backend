@@ -118,8 +118,8 @@
 | **Tên** | Đăng ký tài khoản |
 | **Tác nhân** | Guest |
 | **Điều kiện trước** | Email chưa tồn tại trong hệ thống |
-| **Luồng chính** | 1. Guest điền form: họ tên, email, mật khẩu, xác nhận mật khẩu.<br>2. Hệ thống validate: email đúng định dạng và chưa tồn tại; mật khẩu ≥ 10 ký tự, không nằm trong danh sách 1000 mật khẩu phổ biến; xác nhận mật khẩu khớp.<br>3. Hệ thống tạo tài khoản với mật khẩu bcrypt cost 12, `status = 'active'`.<br>4. Hệ thống gửi email xác nhận chứa signed URL (TTL 60 phút).<br>5. Trả về thông báo "Đăng ký thành công, vui lòng kiểm tra email". |
-| **Luồng ngoại lệ** | E1. Email đã tồn tại → 422 "Email đã được sử dụng".<br>E2. Mật khẩu không đủ mạnh → 422 kèm chi tiết lỗi.<br>E3. Rate limit (3 lần/phút/IP) → 429 RATE_LIMITED. |
+| **Luồng chính** | 1. Guest điền form: họ tên, email, mật khẩu, xác nhận mật khẩu.<br>2. Hệ thống validate: email đúng định dạng và chưa tồn tại; mật khẩu ≥ 10 ký tự và có xác nhận khớp (rule `min:10` + `confirmed`).<br>3. Hệ thống tạo tài khoản với mật khẩu bcrypt cost 12, `status = 'active'`.<br>4. Hệ thống gửi email xác nhận chứa signed URL (TTL 60 phút).<br>5. Trả về thông báo "Đăng ký thành công, vui lòng kiểm tra email". |
+| **Luồng ngoại lệ** | E1. Email đã tồn tại → 422 "Email đã được sử dụng".<br>E2. Mật khẩu không đủ mạnh → 422 kèm chi tiết lỗi.<br>E3. Rate limit (nhóm auth: 5 lần/phút theo email+IP và 20 lần/phút theo IP) → 429 RATE_LIMITED. |
 | **Điều kiện sau** | Tài khoản được tạo ở trạng thái chưa xác thực email. |
 
 ---
@@ -432,7 +432,7 @@
 | **Tên** | Quản lý sản phẩm |
 | **Tác nhân** | Admin (permission: `manage_products`) |
 | **Điều kiện trước** | Đã đăng nhập với quyền manage_products |
-| **Luồng chính** | 1. Admin xem danh sách sản phẩm (phân trang offset, bộ lọc theo danh mục/trạng thái).<br>2. Admin tạo sản phẩm mới: tên, danh mục, mô tả, thuộc tính JSONB (style, brand, wood_type, origin, warranty_years).<br>3. Admin tải lên hình ảnh/video qua Cloudinary signed URL (không qua server Laravel).<br>4. Admin sửa thông tin sản phẩm.<br>5. Admin ẩn sản phẩm (set `status = 'archived'`) thay vì xóa cứng. |
+| **Luồng chính** | 1. Admin xem danh sách sản phẩm (phân trang offset, bộ lọc theo danh mục/trạng thái).<br>2. Admin tạo sản phẩm mới: tên, danh mục, mô tả, thuộc tính JSONB (style, brand, wood_type, origin, warranty_years).<br>3. Admin tải lên hình ảnh/video (multipart) qua backend `POST /admin/products/{id}/media`; `MediaService` kiểm tra mime + dung lượng rồi đẩy lên Cloudinary.<br>4. Admin sửa thông tin sản phẩm.<br>5. Admin ẩn sản phẩm (set `status = 'archived'`) thay vì xóa cứng. |
 | **Luồng ngoại lệ** | E1. Slug trùng → 422. |
 | **Điều kiện sau** | Sản phẩm được tạo/cập nhật. Observer ghi outbox event để cập nhật embedding cho AI. |
 
@@ -446,7 +446,7 @@
 | **Tên** | Quản lý biến thể (variant) sản phẩm |
 | **Tác nhân** | Admin (permission: `manage_products`) |
 | **Điều kiện trước** | Sản phẩm đã tồn tại |
-| **Luồng chính** | 1. Admin mở trang quản lý biến thể của sản phẩm.<br>2. Admin **định nghĩa thuộc tính** (`variant_options`): thêm các option (vd Màu sắc/Kích thước/Chất liệu), chọn loại text hoặc màu (kèm mã hex cho swatch), nhập các giá trị — lưu qua cập nhật sản phẩm.<br>3. Admin nhấn **"Tạo biến thể từ tùy chọn"**: hệ thống tính tích Descartes mọi tổ hợp, **chỉ hiện tổ hợp còn thiếu** (diff theo signature), điền giá gốc + tồn kho rồi gọi endpoint bulk → tên biến thể tự suy ra, SKU tự sinh.<br>4. (Cách cũ) Admin cũng có thể thêm/sửa từng biến thể đơn lẻ: SKU (unique, để trống → tự sinh), `attributes` khớp option, giá, tồn kho.<br>5. Admin tải lên file 3D model (.glb) nếu có — upload qua Cloudinary signed URL với resource_type=raw.<br>6. Admin cập nhật giá hoặc nhập thêm hàng (tăng `stock_quantity`); ẩn biến thể (is_active = false). |
+| **Luồng chính** | 1. Admin mở trang quản lý biến thể của sản phẩm.<br>2. Admin **định nghĩa thuộc tính** (`variant_options`): thêm các option (vd Màu sắc/Kích thước/Chất liệu), chọn loại text hoặc màu (kèm mã hex cho swatch), nhập các giá trị — lưu qua cập nhật sản phẩm.<br>3. Admin nhấn **"Tạo biến thể từ tùy chọn"**: hệ thống tính tích Descartes mọi tổ hợp, **chỉ hiện tổ hợp còn thiếu** (diff theo signature), điền giá gốc + tồn kho rồi gọi endpoint bulk → tên biến thể tự suy ra, SKU tự sinh.<br>4. (Cách cũ) Admin cũng có thể thêm/sửa từng biến thể đơn lẻ: SKU (unique, để trống → tự sinh), `attributes` khớp option, giá, tồn kho.<br>5. Admin gán file 3D model (.glb) nếu có bằng cách nhập Cloudinary URL vào trường `model_3d_url` (hiện chưa có luồng upload .glb trong FE).<br>6. Admin cập nhật giá hoặc nhập thêm hàng (tăng `stock_quantity`); ẩn biến thể (is_active = false). |
 | **Luồng ngoại lệ** | E1. SKU đã tồn tại → 422.<br>E2. `attributes` không khớp `variant_options` (key/label lệch) → 422.<br>E3. Option `color` thiếu mã hex → 422.<br>E4. Bulk gặp tổ hợp đã tồn tại → **bỏ qua** (idempotent), không nhân đôi.<br>E5. Ẩn biến thể đang có trong wishlist của khách → vẫn cho phép (wishlist item giữ nguyên, hiển thị trạng thái "hết kinh doanh"). |
 | **Điều kiện sau** | Định nghĩa option được lưu; các biến thể tổ hợp được tạo/cập nhật. Khách hàng trong wishlist sẽ nhận thông báo khi biến thể có hàng trở lại. |
 
@@ -516,9 +516,9 @@
 | **Tên** | Quản lý người dùng và gán vai trò |
 | **Tác nhân** | Admin (permission: `manage_users`) |
 | **Điều kiện trước** | Đã đăng nhập với quyền manage_users |
-| **Luồng chính** | 1. Admin xem danh sách tài khoản người dùng (phân trang, lọc theo role/status).<br>2. Admin gán hoặc gỡ bỏ role cho người dùng (product_manager, order_manager, content_moderator, finance_manager, super_admin).<br>3. Admin có thể set `status = 'archived'` để vô hiệu hóa tài khoản. |
-| **Luồng ngoại lệ** | E1. Admin tự xóa quyền super_admin của mình → 409 "Không thể tự gỡ quyền của mình". |
-| **Điều kiện sau** | Quyền người dùng được cập nhật ngay lập tức (token cũ vẫn còn hiệu lực đến hết 30 ngày). |
+| **Luồng chính** | 1. Admin xem danh sách tài khoản người dùng (khách hàng và nhân viên; phân trang, lọc theo role/status).<br>2. Admin gán hoặc gỡ bỏ role cho người dùng (super_admin, admin, store_manager, order_staff, catalog_staff, moderator).<br>3. Admin khóa/mở khóa tài khoản qua `PATCH /admin/users/{id}/status` (active ↔ archived): khi khóa, hệ thống thu hồi toàn bộ token (buộc đăng xuất ngay) và ghi audit `user.lock`/`user.unlock`. |
+| **Luồng ngoại lệ** | E1. Admin tự xóa quyền super_admin của mình → 409 "Không thể tự gỡ quyền của mình".<br>E2. Admin tự khóa chính mình → 403 FORBIDDEN.<br>E3. Khóa super_admin đang hoạt động cuối cùng → 403 FORBIDDEN. |
+| **Điều kiện sau** | Quyền người dùng được cập nhật ngay lập tức. Khi khóa tài khoản, mọi token của người đó bị thu hồi (đăng xuất ngay); khi gán/gỡ role, token cũ vẫn còn hiệu lực. |
 
 ---
 
@@ -591,7 +591,7 @@ erDiagram
 ```
 
 **Lưu ý thiết kế:**
-- 1 user có thể có nhiều role (super_admin có thể kiêm finance_manager).
+- 1 user có thể có nhiều role (ví dụ super_admin có thể kiêm store_manager).
 - 1 role có nhiều permission.
 - Kiểm tra quyền tại runtime: `user → user_role → role → role_permission → permission.slug`.
 - Không lưu cache permission trong token → permission thay đổi có hiệu lực ngay.

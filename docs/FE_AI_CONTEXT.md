@@ -236,7 +236,7 @@ Error responses use `{ "error": { "code", "message", "details"? } }`. See
 - **Response:** `200` `{ "data": OrderResource }` — `status` becomes `cancelled`
 - **Errors:** `404 NOT_FOUND` · `409` (order no longer `pending_payment`)
 
-> Payment gateway callbacks (`POST /api/webhooks/payment/payos`) and `POST /api/webhooks/cloudinary` are server-to-server only — FE never calls these.
+> The payment gateway callback (`POST /api/webhooks/payment/payos`) is server-to-server only — FE never calls it.
 
 ---
 

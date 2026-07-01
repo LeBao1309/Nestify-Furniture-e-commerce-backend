@@ -187,7 +187,6 @@ Server stores `(key, user_id, response)` in Redis for 24h. Duplicate key with sa
 | `GET` | `/api/products/{slug}/reviews` | Approved reviews |
 | `GET` | `/api/room-scenes/share/{token}` | Public scene view |
 | `POST` | `/api/webhooks/payment/payos` | PayOS callback |
-| `POST` | `/api/webhooks/cloudinary` | Cloudinary upload confirm |
 
 ### Authed customer (`auth:sanctum` + `verified`)
 
