@@ -188,6 +188,16 @@ Product/Review thay đổi → Observer ghi outbox_events(pending)
   → upsert embeddings(vector) → mark processed/failed
 ```
 
+**Seeding lần đầu / resync thủ công** (2 bước rút gọn thành 1 lệnh):
+```bash
+# Backfill toàn bộ active products + approved reviews → drain outbox ngay trong 1 lần chạy
+docker exec nestify_app php artisan ai:embeddings-sync
+
+# Chỉ drain outbox đang pending (bỏ qua bước enqueue, dùng khi đã backfill rồi)
+docker exec nestify_app php artisan ai:embeddings-sync --drain-only
+```
+> `ai:embeddings-sync` = `ai:backfill-embeddings` (enqueue outbox) + lặp `process:outbox` (50 event/round) cho đến khi không còn pending. Nếu có `Failed` event sau khi chạy → xem `laravel.log` tìm `[AI] outbox event processing failed` (thường do Vertex API lỗi/creds sai).
+
 **(b) Truy vấn (online):** `POST /ai/chat` (auth+verified, throttle 10/phút·50/ngày) → `ChatbotService::chat`:
 1. `checkBudget` (đếm Cache theo phút/ngày) — vượt → 429 `AI_TOKEN_BUDGET_EXCEEDED`.
 2. `GenerateEmbedding` câu hỏi.
@@ -199,6 +209,19 @@ Product/Review thay đổi → Observer ghi outbox_events(pending)
 **FE:** floating bubble (component `ChatWidget`/`ChatPanel`), **chỉ hiện cho user verified**, lịch sử giữ trong phiên (không persist).
 
 > **Phản biện:** (1) Vì sao Outbox thay vì gọi embed trực tiếp khi save? Tách side-effect, retry an toàn (`attempts<3`), `SKIP LOCKED` cho nhiều worker. (2) Vì sao fallback khi thiếu context? Chặn LLM bịa khi catalog không có dữ liệu — điểm tin cậy. (3) Budget = **đếm request** (không phải token), Redis atomic. (4) BE **stateless** (không nhớ hội thoại) — mỗi câu độc lập; nhớ ngữ cảnh là enhancement tương lai.
+
+---
+
+## 10b. Personalization / Recently Viewed (tính năng cá nhân hoá)
+
+**Actor:** Customer. **Entry:** ProductPage load → fire `POST /products/{slug}/view` (fire-and-forget); `GET /me/recently-viewed` khi render Recently Viewed strip / suggestions.
+
+- **Ghi lại xem:** khi customer xem chi tiết sản phẩm (`ProductPage` mounted), FE gọi `POST /products/{slug}/view` (không chờ response, không xử lý lỗi). BE ghi `audit_logs` row: `user_id, action='product_viewed', entity_type='product', entity_id=product.id`.
+- **Đọc gần đây:** `GET /me/recently-viewed?limit=10` → truy vết `product_viewed` events gần nhất của user, **dedup PHP-side** (scan events, giữ lần xem mới nhất per product) → load `products` active thực → trả đều theo `ProductResource` (id/name/slug/thumbnail/base_price/category). List **không chứa sản phẩm archived** (drop out tự động khi load). Sắp xếp **mới nhất trước**.
+- **Gợi ý theo danh mục:** dùng lại `GET /products?filter[category]=<topCategory>` → không endpoint riêng. FE logic `topCategorySlug()` (từ recently-viewed) rồi gọi product listing với filter.
+- **Không nhập audit admin:** `AuditLogService::list` (dùng ở admin audit page) exclude **`BEHAVIORAL_ACTIONS`** constant chứa `['product_viewed']` → hành động xem không ghi vào audit log cho admin nhìn.
+
+> **Phản biện:** (1) Vì sao fire-and-forget `POST /view`? Tránh chậm page load lúc user xem sản phẩm; lỗi mạng không làm user buồn. (2) Dedup PHP thay vì SQL `DISTINCT ON`? **Portable** — code chạy giống trên sqlite test lẫn Postgres prod, không phụ thuộc feature riêng của DB. (3) Vì sao chỉ trả active products? Dedup xảy ra trên tất cả events (kể cả sản phẩm bị archive sau); load products active thực → archived tự rơi ra, giá/ảnh luôn current. (4) Tách `BEHAVIORAL_ACTIONS`? Chặn hành động "duyệt thường" (bè sĩ tracking) pollute audit log quản trị (dành cho thao tác CRUD + thanh toán thực).
 
 ---
 
@@ -237,6 +260,26 @@ Mỗi lớp đều có thể từ chối:
 - **Reservation timeout 30':** đơn PendingPayment quá hạn → `ReleaseExpiredReservations` (scheduler) huỷ đơn + nhả reserved.
 
 > **Phản biện:** Vì sao atomic UPDATE thay vì đọc-rồi-ghi? Chống race khi 2 người mua món cuối cùng cùng lúc (oversell). Vòng đời kho khớp đúng vòng đời đơn: reserve→commit / reserve→release.
+
+---
+
+## 13b. Khóa / Mở khóa tài khoản người dùng
+
+**Actor:** Admin (perm `manage_users`). **Entry:** `PATCH /api/admin/users/{id}/status`.
+
+- **Request body:** `{ "status": "active" | "archived" }` — bắt buộc, chỉ 2 giá trị này (validate bằng `Rule::enum(UserStatus::class)`).
+- **Luồng:** `UserController::setStatus` → `UserService::setStatus` (trong `DB::transaction`):
+  1. Guard tự-đổi: `auth()->id() === $user->id` → `ForbiddenException` (403 `FORBIDDEN`).
+  2. Guard super_admin cuối: nếu target là super_admin active duy nhất và status → `archived` → `ForbiddenException`.
+  3. Cập nhật `users.status`.
+  4. Nếu khóa (`archived`): `$user->tokens()->delete()` — thu hồi toàn bộ Sanctum token → phiên đăng nhập hiện tại chết ngay.
+  5. Ghi `audit_logs`: action `user.lock` (khóa) hoặc `user.unlock` (mở), `entity_type='user'`.
+- **Response 200:** `{ "data": UserResource }` với `status` = giá trị mới.
+- **Lỗi:** 401 (guest) · 403 thiếu `manage_users` · 403 `FORBIDDEN` (tự-đổi hoặc super_admin cuối) · 422 `VALIDATION_FAILED` (status sai/thiếu) · 404 (user không tồn tại).
+- **Login đã chặn `archived`:** `AuthService::login` trả 403 `ACCOUNT_INACTIVE` — không cần sửa thêm.
+- **Audit không behavioral:** `user.lock`/`user.unlock` KHÔNG nằm trong `AuditLogService::BEHAVIORAL_ACTIONS` → hiển thị bình thường trong admin audit log.
+
+> **Phản biện:** Vì sao thu hồi token ngay khi khóa? Để phiên đang đăng nhập bị đăng xuất tức thì thay vì chờ token hết hạn. Vì sao guard super_admin cuối? Tránh khóa toàn bộ super_admin → mất quyền truy cập admin panel vĩnh viễn.
 
 ---
 

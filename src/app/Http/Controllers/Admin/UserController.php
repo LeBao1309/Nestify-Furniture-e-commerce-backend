@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Admin;
 
+use App\Enums\UserStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\AssignRolesRequest;
+use App\Http\Requests\Admin\UpdateUserStatusRequest;
 use App\Http\Resources\UserResource;
 use App\Models\User;
 use App\Services\UserService;
@@ -42,6 +44,15 @@ class UserController extends Controller
         $user = User::findOrFail($id);
 
         $user = $this->service->assignRoles($user, $request->validated('role_ids'));
+
+        return response()->json(['data' => new UserResource($user)]);
+    }
+
+    public function setStatus(UpdateUserStatusRequest $request, int $id): JsonResponse
+    {
+        $user = User::findOrFail($id);
+
+        $user = $this->service->setStatus($user, UserStatus::from($request->validated('status')));
 
         return response()->json(['data' => new UserResource($user)]);
     }

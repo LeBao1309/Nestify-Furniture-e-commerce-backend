@@ -31,6 +31,7 @@ use App\Http\Controllers\ProductController;
 use App\Http\Controllers\ReviewCommentController;
 use App\Http\Controllers\ReviewController;
 use App\Http\Controllers\RoomSceneController;
+use App\Http\Controllers\RecentlyViewedController;
 use App\Http\Controllers\WishlistController;
 use Illuminate\Support\Facades\Route;
 
@@ -101,6 +102,9 @@ Route::middleware(['auth:sanctum', 'verified'])->group(function () {
 
     Route::post('ai/chat', [ChatbotController::class, 'chat'])->middleware('throttle:ai');
     Route::post('media/sign', [PaymentWebhookController::class, 'signMedia']);
+
+    Route::post('products/{slug}/view', [RecentlyViewedController::class, 'store']);
+    Route::get('me/recently-viewed', [RecentlyViewedController::class, 'index']);
 });
 
 // ─── Admin ─────────────────────────────────────────────────────────────────
@@ -151,6 +155,7 @@ Route::prefix('admin')->middleware(['auth:sanctum'])->group(function () {
         Route::get('users', [UserController::class, 'index']);
         Route::get('roles', [RoleController::class, 'index']);
         Route::patch('users/{id}/roles', [UserController::class, 'assignRoles']);
+        Route::patch('users/{id}/status', [UserController::class, 'setStatus']);
     });
     Route::middleware('check.permission:view_audit')->group(function () {
         Route::get('audit-logs', [AuditLogController::class, 'index']);
