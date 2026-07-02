@@ -203,9 +203,30 @@ class ProductService
         $product = $product instanceof Product ? $product : Product::findOrFail($product);
         $options = $product->variant_options ?? [];
 
-        if (! empty($options) && ! empty($data['attributes'])) {
+        if (! empty($options)) {
+            // Sản phẩm có thuộc tính → biến thể BẮT BUỘC gắn với một tổ hợp thuộc tính.
+            // Đây là chốt chặn luồng "thêm thủ công" tạo biến thể orphan (attributes rỗng).
+            if (empty($data['attributes'])) {
+                throw ValidationException::withMessages([
+                    'attributes' => 'Vui lòng chọn giá trị cho các thuộc tính của sản phẩm.',
+                ]);
+            }
+
             $this->assertAttributesMatchOptions($data['attributes'], $options);
+            $this->assertAttributesCoverAllOptions($data['attributes'], $options);
             $data['name'] = $this->deriveVariantName($data['attributes'], $options);
+            $data['options_key'] = $this->variantSignature($data['attributes'], $options);
+
+            // Một biến thể / một tổ hợp. Chặn sớm để trả 422 thân thiện; unique index
+            // là backstop cho race (hai request gần đồng thời).
+            if ($product->variants()->where('options_key', $data['options_key'])->exists()) {
+                throw ValidationException::withMessages([
+                    'attributes' => 'Tổ hợp thuộc tính này đã có biến thể.',
+                ]);
+            }
+        } else {
+            // Sản phẩm đơn giản: biến thể tự do, không khóa tổ hợp (cho phép nhiều biến thể).
+            $data['options_key'] = null;
         }
 
         // SKU is optional from the client — auto-generate a unique one from the
@@ -240,6 +261,19 @@ class ProductService
             }
         }
         return implode(' / ', $parts);
+    }
+
+    /** Mọi option phải được chọn — không cho tổ hợp thiếu thuộc tính. */
+    public function assertAttributesCoverAllOptions(array $attributes, array $options): void
+    {
+        foreach ($options as $option) {
+            $name = $option['name'];
+            if (! array_key_exists($name, $attributes) || $attributes[$name] === '' || $attributes[$name] === null) {
+                throw ValidationException::withMessages([
+                    'attributes' => "Vui lòng chọn giá trị cho thuộc tính \"{$name}\".",
+                ]);
+            }
+        }
     }
 
     /** Mỗi key attributes phải là 1 option, value phải nằm trong tập label khai báo. */
@@ -317,6 +351,29 @@ class ProductService
     public function updateVariant(int $variantId, array $data): ProductVariant
     {
         $variant = ProductVariant::findOrFail($variantId);
+
+        // Sửa attributes → phải giữ options_key và tên đồng bộ, và không trùng tổ hợp khác.
+        if (array_key_exists('attributes', $data)) {
+            $options = $variant->product->variant_options ?? [];
+
+            if (! empty($options) && ! empty($data['attributes'])) {
+                $this->assertAttributesMatchOptions($data['attributes'], $options);
+                $this->assertAttributesCoverAllOptions($data['attributes'], $options);
+                $data['name'] = $this->deriveVariantName($data['attributes'], $options);
+                $data['options_key'] = $this->variantSignature($data['attributes'], $options);
+
+                $clashes = ProductVariant::where('product_id', $variant->product_id)
+                    ->where('options_key', $data['options_key'])
+                    ->where('id', '!=', $variant->id)
+                    ->exists();
+                if ($clashes) {
+                    throw ValidationException::withMessages([
+                        'attributes' => 'Tổ hợp thuộc tính này đã có biến thể.',
+                    ]);
+                }
+            }
+        }
+
         $variant->update($data);
 
         Log::info('ProductService: variant updated', ['variant_id' => $variantId]);

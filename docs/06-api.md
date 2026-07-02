@@ -246,6 +246,7 @@ Server stores `(key, user_id, response)` in Redis for 24h. Duplicate key with sa
 | `PATCH` | `/api/admin/products/{id}` | `manage_products` | Update |
 | `DELETE` | `/api/admin/products/{id}` | `manage_products` | Archive |
 | `POST` | `/api/admin/products/{id}/variants` | `manage_products` | Add variant |
+| `POST` | `/api/admin/products/{id}/variants/bulk` | `manage_products` | Bulk-generate the combination matrix |
 | `PATCH` | `/api/admin/variants/{id}` | `manage_products` | Update variant |
 | `POST` | `/api/admin/products/{product}/media` | `manage_products` | Upload product media |
 | `PATCH` | `/api/admin/products/{product}/media/reorder` | `manage_products` | Reorder product media |
