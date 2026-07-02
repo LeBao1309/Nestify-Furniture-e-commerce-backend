@@ -117,6 +117,123 @@ class ProductTest extends TestCase
                  ->assertJsonCount(2, 'data');
     }
 
+    private function makeVariant(Product $product, float $price, bool $active = true): ProductVariant
+    {
+        return ProductVariant::create([
+            'product_id'        => $product->id,
+            'sku'               => 'SKU-' . uniqid(),
+            'name'              => 'Variant',
+            'price'             => $price,
+            'stock_quantity'    => 10,
+            'reserved_quantity' => 0,
+            'attributes'        => [],
+            'is_active'         => $active,
+        ]);
+    }
+
+    public function test_sorts_products_by_lowest_active_variant_price(): void
+    {
+        $cat    = $this->createCategory(['slug' => 'price-sort-' . uniqid()]);
+        $cheap  = $this->createProduct($cat, ['name' => 'Cheap', 'slug' => 'cheap-' . uniqid()]);
+        $mid    = $this->createProduct($cat, ['name' => 'Mid', 'slug' => 'mid-' . uniqid()]);
+        $pricey = $this->createProduct($cat, ['name' => 'Pricey', 'slug' => 'pricey-' . uniqid()]);
+
+        $this->makeVariant($cheap, 1_000_000);
+        $this->makeVariant($mid, 3_000_000);
+        $this->makeVariant($pricey, 9_000_000);
+        // Lowest active variant wins: an extra cheaper variant on $pricey must NOT
+        // move it (it stays cheapest only if this is the min) — here 9M stays min-of-two at 8M.
+        $this->makeVariant($pricey, 8_000_000);
+
+        $asc = $this->getJson("/api/products?filter[category]={$cat->slug}&sort=base_price");
+        $asc->assertOk();
+        $this->assertSame(
+            [$cheap->slug, $mid->slug, $pricey->slug],
+            array_column($asc->json('data'), 'slug'),
+        );
+
+        $desc = $this->getJson("/api/products?filter[category]={$cat->slug}&sort=-base_price");
+        $this->assertSame(
+            [$pricey->slug, $mid->slug, $cheap->slug],
+            array_column($desc->json('data'), 'slug'),
+        );
+    }
+
+    public function test_filters_products_by_price_range(): void
+    {
+        $cat    = $this->createCategory(['slug' => 'price-range-' . uniqid()]);
+        $cheap  = $this->createProduct($cat, ['slug' => 'r-cheap-' . uniqid()]);
+        $mid    = $this->createProduct($cat, ['slug' => 'r-mid-' . uniqid()]);
+        $pricey = $this->createProduct($cat, ['slug' => 'r-pricey-' . uniqid()]);
+        $this->makeVariant($cheap, 1_000_000);
+        $this->makeVariant($mid, 5_000_000);
+        $this->makeVariant($pricey, 9_000_000);
+
+        $response = $this->getJson(
+            "/api/products?filter[category]={$cat->slug}&filter[price_min]=2000000&filter[price_max]=6000000",
+        );
+
+        $response->assertOk()->assertJsonCount(1, 'data')
+                 ->assertJsonPath('data.0.slug', $mid->slug);
+    }
+
+    private function sell(User $user, ProductVariant $variant, int $qty, OrderStatus $status): void
+    {
+        $order = \App\Models\Order::create([
+            'user_id'         => $user->id,
+            'status'          => $status,
+            'subtotal'        => $variant->price * $qty,
+            'discount_amount' => 0,
+            'total'           => $variant->price * $qty,
+        ]);
+        \App\Models\OrderItem::create([
+            'order_id'         => $order->id,
+            'variant_id'       => $variant->id,
+            'unit_price'       => $variant->price,
+            'quantity'         => $qty,
+            'variant_snapshot' => ['sku' => $variant->sku, 'name' => $variant->name],
+        ]);
+    }
+
+    public function test_best_sellers_ranks_by_units_sold_and_ignores_unrealised_and_archived(): void
+    {
+        $cat      = $this->createCategory(['slug' => 'bs-' . uniqid()]);
+        $a        = $this->createProduct($cat, ['name' => 'A', 'slug' => 'bs-a-' . uniqid()]);
+        $b        = $this->createProduct($cat, ['name' => 'B', 'slug' => 'bs-b-' . uniqid()]);
+        $c        = $this->createProduct($cat, ['name' => 'C', 'slug' => 'bs-c-' . uniqid()]);
+        $archived = $this->createProduct($cat, ['slug' => 'bs-arch-' . uniqid(), 'status' => ProductStatus::Archived]);
+        $va = $this->makeVariant($a, 1_000_000);
+        $vb = $this->makeVariant($b, 2_000_000);
+        $vc = $this->makeVariant($c, 3_000_000);
+        $vd = $this->makeVariant($archived, 4_000_000);
+        $user = User::factory()->create();
+
+        $this->sell($user, $va, 2, OrderStatus::Paid);          // A: 2 + 3 = 5 units realised
+        $this->sell($user, $va, 3, OrderStatus::Delivered);
+        $this->sell($user, $vb, 10, OrderStatus::Paid);         // B: 10 units → top seller
+        $this->sell($user, $vc, 4, OrderStatus::Cancelled);     // C: cancelled → not counted
+        $this->sell($user, $vc, 1, OrderStatus::PendingPayment); // C: unpaid → not counted
+        $this->sell($user, $vd, 20, OrderStatus::Delivered);    // archived → excluded
+
+        $response = $this->getJson('/api/products/best-sellers');
+
+        $response->assertOk();
+        $this->assertSame(
+            [$b->slug, $a->slug],
+            array_column($response->json('data'), 'slug'),
+        );
+    }
+
+    public function test_best_sellers_returns_empty_when_no_realised_sales(): void
+    {
+        $cat = $this->createCategory(['slug' => 'bs-empty-' . uniqid()]);
+        $this->makeVariant($this->createProduct($cat, ['slug' => 'bs-e-' . uniqid()]), 1_000_000);
+
+        $this->getJson('/api/products/best-sellers')
+             ->assertOk()
+             ->assertJsonCount(0, 'data');
+    }
+
     // ─── Public Categories ────────────────────────────────────────────────────
 
     public function test_lists_root_categories_with_children(): void

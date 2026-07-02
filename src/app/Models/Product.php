@@ -11,7 +11,18 @@ class Product extends Model
 {
     use HasFactory;
     protected $fillable = ['category_id','name','slug','description','meta_title','meta_description','focus_keyword','attributes','variant_options','status'];
-    protected $casts    = ['attributes' => 'array', 'variant_options' => 'array', 'status' => ProductStatus::class];
+    protected $casts    = ['attributes' => 'array', 'variant_options' => 'array', 'status' => ProductStatus::class, 'min_price' => 'decimal:2'];
+
+    /**
+     * Recompute the denormalised lowest active-variant price and persist it
+     * without firing model events (avoids observer recursion / spurious outbox
+     * events). Called by ProductVariantObserver whenever a variant changes.
+     */
+    public function refreshMinPrice(): void
+    {
+        $min = $this->variants()->where('is_active', true)->min('price');
+        $this->newQuery()->whereKey($this->getKey())->update(['min_price' => $min]);
+    }
 
     public function category()      { return $this->belongsTo(Category::class); }
     public function variants()      { return $this->hasMany(ProductVariant::class); }

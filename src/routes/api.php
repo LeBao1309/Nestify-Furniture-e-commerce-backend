@@ -55,6 +55,7 @@ Route::middleware('auth:sanctum')->group(function () {
 Route::get('categories', [CategoryController::class, 'index']);
 Route::get('categories/{slug}', [CategoryController::class, 'show']);
 Route::get('products', [ProductController::class, 'index']);
+Route::get('products/best-sellers', [ProductController::class, 'bestSellers']);
 Route::get('products/{slug}', [ProductController::class, 'show']);
 Route::get('products/{slug}/reviews', [ReviewController::class, 'index']);
 
