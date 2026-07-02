@@ -446,8 +446,8 @@
 | **Tên** | Quản lý biến thể (variant) sản phẩm |
 | **Tác nhân** | Admin (permission: `manage_products`) |
 | **Điều kiện trước** | Sản phẩm đã tồn tại |
-| **Luồng chính** | 1. Admin mở trang quản lý biến thể của sản phẩm.<br>2. Admin **định nghĩa thuộc tính** (`variant_options`): thêm các option (vd Màu sắc/Kích thước/Chất liệu), chọn loại text hoặc màu (kèm mã hex cho swatch), nhập các giá trị — lưu qua cập nhật sản phẩm.<br>3. Admin nhấn **"Tạo biến thể từ tùy chọn"**: hệ thống tính tích Descartes mọi tổ hợp, **chỉ hiện tổ hợp còn thiếu** (diff theo signature), điền giá gốc + tồn kho rồi gọi endpoint bulk → tên biến thể tự suy ra, SKU tự sinh.<br>4. (Cách cũ) Admin cũng có thể thêm/sửa từng biến thể đơn lẻ: SKU (unique, để trống → tự sinh), `attributes` khớp option, giá, tồn kho.<br>5. Admin gán file 3D model (.glb) nếu có bằng cách nhập Cloudinary URL vào trường `model_3d_url` (hiện chưa có luồng upload .glb trong FE).<br>6. Admin cập nhật giá hoặc nhập thêm hàng (tăng `stock_quantity`); ẩn biến thể (is_active = false). |
-| **Luồng ngoại lệ** | E1. SKU đã tồn tại → 422.<br>E2. `attributes` không khớp `variant_options` (key/label lệch) → 422.<br>E3. Option `color` thiếu mã hex → 422.<br>E4. Bulk gặp tổ hợp đã tồn tại → **bỏ qua** (idempotent), không nhân đôi.<br>E5. Ẩn biến thể đang có trong wishlist của khách → vẫn cho phép (wishlist item giữ nguyên, hiển thị trạng thái "hết kinh doanh"). |
+| **Luồng chính** | 1. Admin mở trang quản lý biến thể của sản phẩm.<br>2. Admin **định nghĩa thuộc tính** (`variant_options`): thêm các option (vd Màu sắc/Kích thước/Chất liệu), chọn loại text hoặc màu (kèm mã hex cho swatch), nhập các giá trị — lưu qua cập nhật sản phẩm.<br>3. Admin nhấn **"Tạo biến thể từ tùy chọn"**: hệ thống tính tích Descartes mọi tổ hợp, **chỉ hiện tổ hợp còn thiếu** (diff theo signature), điền giá gốc + tồn kho rồi gọi endpoint bulk → tên biến thể tự suy ra, SKU tự sinh.<br>4. Admin cũng có thể thêm/sửa từng biến thể đơn lẻ: SKU (unique, để trống → tự sinh), giá, tồn kho. Với SP **có** thuộc tính, form bắt **chọn giá trị cho từng option** (không nhập tên tự do) — tên tự suy ra, mỗi tổ hợp chỉ một biến thể; với SP **không** có thuộc tính thì nhập tên tự do.<br>5. Admin gán file 3D model (.glb) nếu có bằng cách nhập Cloudinary URL vào trường `model_3d_url` (hiện chưa có luồng upload .glb trong FE).<br>6. Admin cập nhật giá hoặc nhập thêm hàng (tăng `stock_quantity`); ẩn biến thể (is_active = false). |
+| **Luồng ngoại lệ** | E1. SKU đã tồn tại → 422.<br>E2. `attributes` không khớp `variant_options` (key/label lệch) hoặc thiếu option (không phủ đủ) → 422.<br>E3. Option `color` thiếu mã hex → 422.<br>E4. Bulk gặp tổ hợp đã tồn tại → **bỏ qua** (idempotent), không nhân đôi.<br>E5. Ẩn biến thể đang có trong wishlist của khách → vẫn cho phép (wishlist item giữ nguyên, hiển thị trạng thái "hết kinh doanh").<br>E6. SP có thuộc tính nhưng thêm biến thể **không kèm `attributes`** (luồng thủ công cũ) → 422 (chống biến thể orphan).<br>E7. Tạo/sửa biến thể **trùng tổ hợp** đã có (`UNIQUE(product_id, options_key)`) → 422 "Tổ hợp thuộc tính này đã có biến thể." |
 | **Điều kiện sau** | Định nghĩa option được lưu; các biến thể tổ hợp được tạo/cập nhật. Khách hàng trong wishlist sẽ nhận thông báo khi biến thể có hàng trở lại. |
 
 ---
@@ -652,6 +652,7 @@ erDiagram
         text description
         jsonb attributes
         jsonb variant_options
+        decimal min_price
         tsvector search_vector
         varchar status
         timestamp created_at
@@ -664,6 +665,7 @@ erDiagram
         varchar sku UK
         varchar name
         jsonb attributes
+        varchar options_key
         decimal price
         int stock_quantity
         int reserved_quantity
@@ -716,9 +718,23 @@ phạm vi đồ án.
 - **`product_variants.name`** — **tự suy ra** = nối các label theo **đúng thứ tự option** trong `variant_options`,
   ngăn bằng `" / "` → ví dụ `"Đỏ / S"`. Biến thể cũ (sản phẩm chưa định nghĩa option) vẫn cho nhập tên tự do.
 
+- **`product_variants.options_key` (string, nullable)** — *dẫn xuất* = chữ ký tổ hợp đã persist vào cột thật, phục
+  vụ **ràng buộc toàn vẹn** thay vì so JSONB (thứ tự key/whitespace không ổn định). Quy tắc:
+  - SP **có** `variant_options`: biến thể **bắt buộc** gắn tổ hợp đầy đủ (`attributes` khớp + phủ **mọi** option) →
+    `options_key` = signature. Luồng "thêm thủ công" cũ (chỉ nhập tên, không attributes) nay **bị chặn (422)** để
+    không sinh biến thể orphan tách rời hệ thuộc tính.
+  - SP **không** có option: biến thể tự do → `options_key = NULL` (nhiều biến thể tự do vẫn hợp lệ).
+  - **`UNIQUE(product_id, options_key)`** ⇒ *một biến thể / một tổ hợp*; NULL luôn distinct nên chỉ ràng buộc biến
+    thể gắn thuộc tính. Đây cũng là chốt an toàn cho race giữa "Lưu sản phẩm" và "Thêm biến thể" — DB chặn bản trùng
+    (không cần lock ứng dụng). Sửa `attributes` qua PATCH sẽ tính lại `options_key`+tên và chống clash → dùng để
+    **gán lại** biến thể orphan cũ về một tổ hợp thật.
+
 - **Chữ ký tổ hợp (signature)** = chuỗi nối label theo thứ tự option (ngăn bằng ký tự điều khiển `\x01`). Dùng để
   **chống trùng** khi sinh ma trận: endpoint bulk `POST /admin/products/{id}/variants/bulk` tính tích Descartes mọi
   tổ hợp, **bỏ qua** tổ hợp đã tồn tại (idempotent, chạy trong 1 transaction), chỉ tạo phần còn thiếu.
+
+- **`products.min_price` (decimal, nullable)** — *denormalized* = MIN giá của variant `is_active`, giữ đồng bộ bởi
+  `ProductVariantObserver`; phục vụ **sắp xếp theo giá** với cursor pagination (không keyset được trên aggregate subquery).
 
 - **Tương thích ngược & an toàn lịch sử:** bỏ 1 value khỏi `variant_options` **không** xóa biến thể đang có (có thể
   dính đơn/kho) — admin tự ẩn/xóa. `order_items.variant_snapshot` đã chụp `name + attributes` lúc mua nên đơn lịch
