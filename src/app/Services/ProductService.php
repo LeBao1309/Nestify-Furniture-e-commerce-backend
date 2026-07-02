@@ -3,10 +3,12 @@
 namespace App\Services;
 
 use App\DTOs\ProductFilterDTO;
+use App\Enums\OrderStatus;
 use App\Enums\ProductStatus;
 use App\Models\Product;
 use App\Models\ProductVariant;
 use Illuminate\Contracts\Pagination\CursorPaginator;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -63,17 +65,72 @@ class ProductService
             );
         }
 
-        // Sorting: "-created_at" → desc, "created_at" → asc
+        // Sorting: "-field" → desc, "field" → asc. Public sort keys map to real,
+        // indexable columns so cursor pagination can keyset on them. Price sorts
+        // use the denormalised products.min_price (kept in sync by
+        // ProductVariantObserver) — the listing cannot keyset on a variant
+        // aggregate subquery.
         $sortField = ltrim($dto->sort, '-');
         $sortDir   = str_starts_with($dto->sort, '-') ? 'desc' : 'asc';
-        $allowedSorts = ['created_at', 'name', 'slug'];
-        if (in_array($sortField, $allowedSorts, true)) {
-            $query->orderBy($sortField, $sortDir);
+        $sortColumns = [
+            'created_at' => 'created_at',
+            'name'       => 'name',
+            'slug'       => 'slug',
+            'price'      => 'min_price',
+            'base_price' => 'min_price',
+        ];
+        if (isset($sortColumns[$sortField])) {
+            $query->orderBy($sortColumns[$sortField], $sortDir);
         } else {
             $query->orderBy('created_at', 'desc');
         }
 
         return $query->cursorPaginate($dto->limit);
+    }
+
+    /**
+     * Products ranked by realised sales volume — total units sold across orders
+     * that represent money received (paid/processing/shipped/delivered). Returns
+     * active products only, most-sold first. Items whose variant has been deleted
+     * (order_items.variant_id is null) cannot be attributed to a product and are
+     * excluded by the inner join.
+     *
+     * @return \Illuminate\Database\Eloquent\Collection<int, Product>
+     */
+    public function bestSellers(int $limit = 8): Collection
+    {
+        $soldStatuses = [
+            OrderStatus::Paid->value,
+            OrderStatus::Processing->value,
+            OrderStatus::Shipped->value,
+            OrderStatus::Delivered->value,
+        ];
+
+        $ranking = DB::table('order_items')
+            ->join('orders', 'orders.id', '=', 'order_items.order_id')
+            ->join('product_variants', 'product_variants.id', '=', 'order_items.variant_id')
+            ->whereIn('orders.status', $soldStatuses)
+            ->groupBy('product_variants.product_id')
+            ->select('product_variants.product_id', DB::raw('SUM(order_items.quantity) as sold'))
+            ->orderByDesc('sold')
+            ->limit($limit)
+            ->get();
+
+        $orderedIds = $ranking->pluck('product_id')->all();
+        if ($orderedIds === []) {
+            return new Collection();
+        }
+
+        return Product::active()
+            ->with([
+                'category',
+                'variants' => fn ($q) => $q->active(),
+                'media'    => fn ($q) => $q->orderBy('sort_order')->limit(1),
+            ])
+            ->whereIn('id', $orderedIds)
+            ->get()
+            ->sortBy(fn (Product $p) => array_search($p->id, $orderedIds, true))
+            ->values();
     }
 
     /**

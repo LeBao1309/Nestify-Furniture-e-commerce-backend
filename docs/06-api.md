@@ -122,12 +122,18 @@ GET /api/admin/orders?page=1&per_page=20
 Follows spatie/laravel-query-builder convention (used in Laravel ecosystem, applied manually without the package):
 
 ```
-GET /api/products?filter[category]=sofa&filter[brand]=IKEA&sort=-created_at,price
+GET /api/products?filter[category]=sofa&filter[brand]=IKEA&filter[price_min]=2000000&sort=base_price
 ```
 
-- `filter[<field>]` — exact match, comma-separated for IN.
-- `sort` — comma-separated fields, `-` prefix for DESC.
-- Whitelist per endpoint (define in the controller, reject unknown filters with `400`).
+`GET /api/products` filters (`ProductFilterDTO`): `filter[category]` (slug), `filter[brand]`,
+`filter[wood_type]` (JSONB `attributes`), `filter[price_min]` / `filter[price_max]` (over active
+variant price), `filter[search]` (Postgres full-text, `websearch_to_tsquery`).
+
+- `sort` — **single** key, `-` prefix for DESC. Allowed: `created_at`, `name`, `slug`,
+  and `base_price` (alias `price`) which sorts by `products.min_price` — the denormalised
+  lowest active-variant price kept in sync by `ProductVariantObserver`. Unknown keys fall
+  back to `-created_at`.
+- Whitelisting is done in the controller/service; unknown filters are ignored.
 
 ---
 
@@ -183,6 +189,7 @@ Server stores `(key, user_id, response)` in Redis for 24h. Duplicate key with sa
 | `GET` | `/api/categories` | List categories |
 | `GET` | `/api/categories/{slug}` | Category detail |
 | `GET` | `/api/products` | List + faceted filter |
+| `GET` | `/api/products/best-sellers` | Top products by units sold (order data) |
 | `GET` | `/api/products/{slug}` | Product detail with variants |
 | `GET` | `/api/products/{slug}/reviews` | Approved reviews |
 | `GET` | `/api/room-scenes/share/{token}` | Public scene view |

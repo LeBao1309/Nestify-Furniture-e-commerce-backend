@@ -121,8 +121,13 @@ Error responses use `{ "error": { "code", "message", "details"? } }`. See
 
 #### `GET /api/products` — List products with faceted filter + cursor pagination
 - **Auth:** none
-- **Request:** query params — `filter[category]`, `filter[brand]`, `sort` (e.g. `-created_at,price`), `cursor`, `limit` (default 20, max 100)
+- **Request:** query params — `filter[category]` (slug), `filter[brand]`, `filter[wood_type]`, `filter[price_min]`, `filter[price_max]`, `filter[search]` (full-text, safe for any string), `sort` (single key: `-created_at` default, `created_at`, `name`/`-name`, `slug`, `base_price`/`-base_price` = lowest active-variant price), `cursor`, `limit` (default 20, max 100)
 - **Response:** `200` `{ "data": [ProductResource], "meta": { "pagination": { "next_cursor", "has_more", "limit" } } }` — `ProductResource`: `id, name, slug, description, meta_title, meta_description, focus_keyword, base_price, attributes, status ("active"|"archived"), thumbnail, category: CategoryResource, created_at`. `description` is rich **HTML** (semantic tags from the admin editor) — sanitize with DOMPurify before rendering. `meta_title`/`meta_description`/`focus_keyword` are nullable SEO fields used by the storefront `<title>`/meta/JSON-LD.
+
+#### `GET /api/products/best-sellers` — Top products by units sold
+- **Auth:** none
+- **Request:** query param `limit` (default 8, max 24)
+- **Response:** `200` `{ "data": [ProductResource] }` — same shape as `GET /api/products` list items, **no pagination**. Ranked by total units sold across orders in a realised state (`paid`/`processing`/`shipped`/`delivered`); `pending_payment` and `cancelled` are ignored. **Active products only** (archived best-sellers excluded), most-sold first. Empty array when there are no realised sales yet. Used by the storefront home "Sản phẩm bán chạy" section.
 
 #### `GET /api/products/{slug}` — Product detail with variants
 - **Auth:** none

@@ -33,6 +33,19 @@ class ProductController extends Controller
     }
 
     /**
+     * GET /api/products/best-sellers — products ranked by units sold (order data).
+     */
+    public function bestSellers(Request $request): JsonResponse
+    {
+        $limit    = min(max((int) $request->input('limit', 8), 1), 24);
+        $products = $this->service->bestSellers($limit);
+
+        return response()->json([
+            'data' => ProductResource::collection($products),
+        ]);
+    }
+
+    /**
      * GET /api/products/{slug} — public product detail.
      */
     public function show(string $slug): JsonResponse
