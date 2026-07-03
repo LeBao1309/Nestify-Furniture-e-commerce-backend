@@ -133,4 +133,88 @@ class VariantOptionsTest extends TestCase
         // Đỏ/S giữ giá cũ 1000 (skip), không bị ghi đè 2000
         $this->assertDatabaseHas('product_variants', ['name' => 'Đỏ / S', 'price' => 1000]);
     }
+
+    public function test_manual_variant_without_attributes_is_rejected_when_product_has_options(): void
+    {
+        $admin   = $this->makeSuperAdmin();
+        $product = Product::factory()->create(['variant_options' => $this->options]);
+
+        // Luồng "thêm thủ công" cũ gửi name + price + stock, KHÔNG có attributes → phải bị chặn.
+        $this->actingAs($admin)
+            ->postJson("/api/admin/products/{$product->id}/variants", [
+                'name'           => 'Nâu gỗ',
+                'price'          => 1000,
+                'stock_quantity' => 5,
+            ])
+            ->assertStatus(422)
+            ->assertJsonPath('error.code', 'VALIDATION_FAILED');
+
+        $this->assertCount(0, $product->fresh()->variants);
+    }
+
+    public function test_partial_combination_missing_an_option_is_rejected(): void
+    {
+        $admin   = $this->makeSuperAdmin();
+        $product = Product::factory()->create(['variant_options' => $this->options]);
+
+        // Thiếu 'Kích thước' → không đủ tổ hợp.
+        $this->actingAs($admin)
+            ->postJson("/api/admin/products/{$product->id}/variants", [
+                'attributes'     => ['Màu sắc' => 'Đỏ'],
+                'price'          => 1000,
+                'stock_quantity' => 5,
+            ])
+            ->assertStatus(422)
+            ->assertJsonPath('error.code', 'VALIDATION_FAILED');
+    }
+
+    public function test_duplicate_combination_is_rejected(): void
+    {
+        $admin   = $this->makeSuperAdmin();
+        $product = Product::factory()->create(['variant_options' => $this->options]);
+
+        $payload = ['attributes' => ['Màu sắc' => 'Đỏ', 'Kích thước' => 'S'], 'price' => 1000, 'stock_quantity' => 5];
+
+        $this->actingAs($admin)->postJson("/api/admin/products/{$product->id}/variants", $payload)->assertCreated();
+
+        // Tổ hợp Đỏ/S lần hai → 422, không tạo thêm.
+        $this->actingAs($admin)
+            ->postJson("/api/admin/products/{$product->id}/variants", $payload)
+            ->assertStatus(422)
+            ->assertJsonPath('error.code', 'VALIDATION_FAILED');
+
+        $this->assertCount(1, $product->fresh()->variants);
+    }
+
+    public function test_attribute_variant_persists_options_key(): void
+    {
+        $admin   = $this->makeSuperAdmin();
+        $product = Product::factory()->create(['variant_options' => $this->options]);
+
+        $this->actingAs($admin)->postJson("/api/admin/products/{$product->id}/variants", [
+            'attributes' => ['Màu sắc' => 'Đỏ', 'Kích thước' => 'S'], 'price' => 1000, 'stock_quantity' => 5,
+        ])->assertCreated();
+
+        // options_key = label nối theo thứ tự option, ngăn bằng \x01.
+        $this->assertDatabaseHas('product_variants', [
+            'product_id'  => $product->id,
+            'options_key' => "Đỏ\x01S",
+        ]);
+    }
+
+    public function test_simple_product_allows_multiple_free_variants_without_attributes(): void
+    {
+        $admin   = $this->makeSuperAdmin();
+        $product = Product::factory()->create(['variant_options' => []]);
+
+        foreach (['Bản tiêu chuẩn', 'Bản cao cấp'] as $name) {
+            $this->actingAs($admin)->postJson("/api/admin/products/{$product->id}/variants", [
+                'name' => $name, 'price' => 1000, 'stock_quantity' => 5,
+            ])->assertCreated();
+        }
+
+        // Không có thuộc tính → options_key NULL, không bị ràng buộc unique → cho nhiều biến thể.
+        $this->assertCount(2, $product->fresh()->variants);
+        $this->assertNull($product->fresh()->variants->first()->options_key);
+    }
 }

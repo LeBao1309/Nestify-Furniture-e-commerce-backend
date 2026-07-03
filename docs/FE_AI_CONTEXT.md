@@ -446,9 +446,10 @@ Requires `auth:sanctum` + permission `manage_products`.
 
 #### `POST /api/admin/products/{id}/variants` — Add a variant
 - **Request:** `sku: string, **optional**, max:100, unique` (bỏ trống → BE tự sinh từ slug, vd `GHE-SOFA-DA-01`) · `name: string, optional, max:255` · `price: numeric, required, min:0` · `stock_quantity: integer, required, min:0` · `attributes: array, optional` · `model_3d_url: string, optional, url, max:500`
-- When the product has `variant_options`: `attributes` must match the defined options (each key an option name, each value a declared label) and the variant `name` is auto-derived (any client `name` is ignored). When the product has no options: `name` is required (else `422` "Vui lòng nhập tên phiên bản.").
+- When the product has `variant_options`: `attributes` is **required** and must (a) match the defined options (each key an option name, each value a declared label) and (b) cover **every** option — partial combinations are rejected. The variant `name` is auto-derived (any client `name` is ignored). Sending no `attributes` (the old "manual" flow) now returns `422` — this prevents orphan variants unlinked from the attribute system. When the product has no options: `name` is required (else `422` "Vui lòng nhập tên phiên bản.").
+- **One variant per combination:** the same attribute combination can only exist once per product (enforced by a DB unique index on `(product_id, options_key)`, where `options_key` is the derived signature). A duplicate returns `422` "Tổ hợp thuộc tính này đã có biến thể." Free variants of an option-less product are unconstrained (`options_key` is `null`).
 - **Response:** `201` `{ "data": ProductVariantResource }` (the resulting `sku` is in the payload)
-- **Errors:** `404 NOT_FOUND` (product) · `422 VALIDATION_FAILED` (incl. attributes not matching options)
+- **Errors:** `404 NOT_FOUND` (product) · `422 VALIDATION_FAILED` (attributes missing / not matching options / incomplete / duplicate combination)
 
 #### `POST /api/admin/products/{id}/variants/bulk` — Bulk-generate the combination matrix (perm: `manage_products`)
 - **Request:** `variants: array, required, min:1` — each item `{ attributes: object(required), price: numeric(min:0), stock_quantity: integer(min:0), sku?: string(max:100) }`. Each `attributes` must match the product's `variant_options`.
@@ -458,6 +459,7 @@ Requires `auth:sanctum` + permission `manage_products`.
 
 #### `PATCH /api/admin/variants/{id}` — Update a variant
 - **Request:** `name, price, stock_quantity, attributes, model_3d_url, is_active` — all optional
+- If `attributes` is sent for an option-based product, it is re-validated (match + cover all options), the `name` and `options_key` are recomputed, and a clash with another variant's combination returns `422` "Tổ hợp thuộc tính này đã có biến thể." (use this to re-bind a legacy orphan variant to a real combination).
 - **Response:** `200` `{ "data": ProductVariantResource }`
 - **Errors:** `404 NOT_FOUND` (variant) · `422 VALIDATION_FAILED`
 

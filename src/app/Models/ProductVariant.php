@@ -9,7 +9,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 class ProductVariant extends Model
 {
     use HasFactory;
-    protected $fillable = ['product_id','sku','name','attributes','price','stock_quantity','reserved_quantity','model_3d_url','is_active'];
+    protected $fillable = ['product_id','sku','name','attributes','options_key','price','stock_quantity','reserved_quantity','model_3d_url','is_active'];
     protected $casts    = ['attributes' => 'array', 'price' => 'decimal:2', 'is_active' => 'boolean'];
 
     public function product()        { return $this->belongsTo(Product::class); }

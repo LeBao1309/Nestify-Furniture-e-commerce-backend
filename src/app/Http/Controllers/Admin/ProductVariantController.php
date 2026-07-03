@@ -47,6 +47,11 @@ class ProductVariantController extends Controller
             return response()->json([
                 'error' => ['code' => 'NOT_FOUND', 'message' => 'Sản phẩm không tồn tại.'],
             ], 404);
+        } catch (\Illuminate\Database\UniqueConstraintViolationException) {
+            // Backstop cho race: unique(product_id, options_key) đã chặn ở DB.
+            throw ValidationException::withMessages([
+                'attributes' => 'Tổ hợp thuộc tính này đã có biến thể.',
+            ]);
         }
     }
 
