@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace App\Providers;
 
+use App\Events\OrderCancelledByCustomer;
 use App\Events\OrderPaid;
 use App\Events\PaymentFailed;
 use App\Events\ReviewSubmitted;
 use App\Events\VariantRestocked;
 use App\Listeners\NotifyAdminNewReview;
+use App\Listeners\NotifyAdminOrderCancelled;
 use App\Listeners\SendOrderPaidNotification;
 use App\Listeners\SendPaymentFailedNotification;
 use App\Listeners\SendRestockNotifications;
@@ -64,6 +66,7 @@ class AppServiceProvider extends ServiceProvider
         Event::listen(OrderPaid::class, SendOrderPaidNotification::class);
         Event::listen(PaymentFailed::class, SendPaymentFailedNotification::class);
         Event::listen(VariantRestocked::class, SendRestockNotifications::class);
+        Event::listen(OrderCancelledByCustomer::class, NotifyAdminOrderCancelled::class);
 
         $this->configureAuthorization();
         $this->configureRateLimiters();
@@ -120,5 +123,10 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('ai', function (Request $request) {
             return Limit::perMinute(15)->by($request->user()?->id ?: $request->ip());
         });
+
+        // Bulk SEO generation jobs: a single global limiter (not per-user) that
+        // throttles queued GenerateSeoDraftJob AI calls under the LLM rate quota,
+        // so a large batch drains at a sustainable pace instead of hitting 429s.
+        RateLimiter::for('ai-seo', fn () => Limit::perMinute(10));
     }
 }

@@ -14,6 +14,7 @@ use App\Actions\RestockInventory;
 use App\Actions\SnapshotOrderData;
 use App\DTOs\OrderCreateDTO;
 use App\Enums\OrderStatus;
+use App\Events\OrderCancelledByCustomer;
 use App\Exceptions\InsufficientStockException;
 use App\Exceptions\InvalidOrderTransitionException;
 use App\Exceptions\StaffCannotPurchaseException;
@@ -38,6 +39,7 @@ class OrderService
         private readonly ReleaseInventory $releaseInventory,
         private readonly RestockInventory $restockInventory,
         private readonly CommitInventory $commitInventory,
+        private readonly PaymentService $paymentService,
     ) {}
 
     /**
@@ -132,9 +134,16 @@ class OrderService
     }
 
     /**
-     * Cancel an order (only pending_payment orders can be cancelled by the owner).
+     * Cancel an order by its owner. Allowed any time BEFORE the order ships
+     * (pending_payment, paid, processing) — the lecturer's requirement that a
+     * customer can still cancel + be refunded while the goods haven't gone out.
+     *
+     * Reverses the inventory/voucher holds (via {@see reverseOrderHolds}); if the
+     * order had a captured online payment, records a full refund (money-only, payout
+     * stays manual) and flags admins to return the money. COD orders have no payment
+     * so nothing is refunded.
      */
-    public function cancel(int $orderId, User $user): Order
+    public function cancel(int $orderId, User $user, ?string $reason = null): Order
     {
         Log::info('[Order] cancel', ['user_id' => $user->id, 'order_id' => $orderId]);
 
@@ -143,17 +152,40 @@ class OrderService
         // Ownership check
         abort_unless($user->id === $order->user_id, 403, 'Không có quyền huỷ đơn hàng này.');
 
-        // Only pending_payment orders can be cancelled
+        // Cancellable only before the order ships.
         abort_unless(
-            $order->status === OrderStatus::PendingPayment,
+            in_array($order->status, [OrderStatus::PendingPayment, OrderStatus::Paid, OrderStatus::Processing], true),
             422,
-            'Chỉ có thể huỷ đơn hàng chưa thanh toán.'
+            match ($order->status) {
+                OrderStatus::Shipped => 'Đơn hàng đang được giao, không thể tự huỷ. Vui lòng liên hệ CSKH.',
+                OrderStatus::Delivered => 'Đơn hàng đã giao, không thể huỷ.',
+                OrderStatus::Cancelled => 'Đơn hàng đã được huỷ.',
+                default => 'Không thể huỷ đơn hàng ở trạng thái này.',
+            },
         );
 
-        return DB::transaction(function () use ($order) {
+        return DB::transaction(function () use ($order, $user, $reason) {
+            $previousStatus = $order->status->value;
+
+            // Return inventory + voucher first (reads the CURRENT status to pick
+            // release-vs-restock), THEN record the refund, THEN flip to cancelled.
             $this->reverseOrderHolds($order);
 
+            $refund = $this->paymentService->recordCancellationRefund($order, $reason);
+
             $order->update(['status' => OrderStatus::Cancelled]);
+
+            AuditLog::create([
+                'user_id'     => $user->id,
+                'action'      => 'order.cancel',
+                'entity_type' => 'order',
+                'entity_id'   => $order->id,
+                'old_values'  => ['status' => $previousStatus],
+                'new_values'  => ['status' => OrderStatus::Cancelled->value, 'reason' => $reason, 'refund_recorded' => $refund !== null],
+                'ip_address'  => request()->ip(),
+            ]);
+
+            OrderCancelledByCustomer::dispatch($order, $refund !== null);
 
             return $order->fresh();
         });

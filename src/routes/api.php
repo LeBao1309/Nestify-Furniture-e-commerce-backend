@@ -6,6 +6,7 @@ use App\Http\Controllers\Admin\CategoryController as AdminCategoryController;
 use App\Http\Controllers\Admin\DashboardController;
 use App\Http\Controllers\Admin\HealthController;
 use App\Http\Controllers\Admin\OrderController as AdminOrderController;
+use App\Http\Controllers\Admin\BulkSeoController;
 use App\Http\Controllers\Admin\ProductAiController;
 use App\Http\Controllers\Admin\ProductController as AdminProductController;
 use App\Http\Controllers\Admin\ProductMediaController;
@@ -125,6 +126,17 @@ Route::prefix('admin')->middleware(['auth:sanctum'])->group(function () {
         // AI draft generator — declared before the apiResource so the literal
         // "ai/description" segment is never mistaken for a {product} binding.
         Route::post('products/ai/description', [ProductAiController::class, 'generate'])->middleware('throttle:ai');
+
+        // ── Bulk SEO generation + review ─────────────────────────────────────
+        // Literal "seo/*" segments declared before the apiResource so they're
+        // never mistaken for a {product} binding. The batch of AI calls is paced
+        // by the queue (RateLimited 'ai-seo'), so no HTTP throttle here.
+        Route::post('products/seo/bulk', [BulkSeoController::class, 'bulk']);
+        Route::get('products/seo/drafts', [BulkSeoController::class, 'drafts']);
+        Route::get('products/seo/bulk/{batchId}', [BulkSeoController::class, 'batch']);
+        Route::post('products/{product}/seo/draft/apply', [BulkSeoController::class, 'apply']);
+        Route::post('products/{product}/seo/draft/dismiss', [BulkSeoController::class, 'dismiss']);
+
         Route::apiResource('products', AdminProductController::class);
         Route::post('products/{id}/variants/bulk', [AdminProductVariantController::class, 'bulkStore']);
         Route::post('products/{id}/variants', [AdminProductVariantController::class, 'store']);

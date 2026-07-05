@@ -28,30 +28,56 @@ HTTP → Controller → Service → Action → Model/DB
 
 ---
 
-## 1. Tài khoản & xác thực
+## 1. Tài khoản & xác thực — CHI TIẾT
 
-**Actor:** Guest → Customer.
+**Actor:** Guest → Customer. Sanctum personal access token (không dùng session cookie — SPA gọi API bằng Bearer token).
 
 ```mermaid
 sequenceDiagram
   actor U as Guest
   participant API as Laravel
-  participant DB
+  participant Q as Queue(mail)
+  participant FE as SPA verify page
   U->>API: POST /auth/register (name,email,password)
-  API->>DB: tạo User (email_verified_at=null)
-  API-->>U: gửi email verify (signed URL 60')
-  U->>API: POST /auth/verify-email (signed)
-  API->>DB: set email_verified_at
-  U->>API: POST /auth/login
-  API-->>U: Sanctum token (abilities = permission slugs)
+  API->>API: tạo User (email_verified_at=null) + cấp token NGAY (đăng nhập liền)
+  API->>Q: sendEmailVerificationNotification (queued, best-effort)
+  Q-->>U: mail chứa link FRONTEND_URL/verify-email?id=&expires=&signature=HMAC
+  U->>FE: bấm link
+  FE->>API: POST /auth/verify-email {id, expires, signature}
+  API->>API: check expires còn hạn → hash_equals(HMAC kỳ vọng, signature) → markEmailAsVerified + event(Verified)
 ```
 
-- **Đăng ký:** `RegisterController` → `AuthService` tạo user **chưa verify**. Email verify = signed URL, TTL 60 phút.
-- **Đăng nhập:** `LoginController` → trả Sanctum personal access token, abilities = các permission slug của user → token scope ≤ user scope.
-- **Profile:** `PATCH /auth/profile` (`ProfileController` + `UpdateProfileRequest`) — đổi tên; đổi mật khẩu yêu cầu `current_password`.
-- **Lỗi:** sai mật khẩu / chưa verify khi vào route `verified` → 403; rate-limit `auth` (5/phút theo ip+email).
+### 1.1. Đăng ký (`AuthService::register`, trong `DB::transaction`)
+1. `User::create` (name/email/password **hashed** qua cast `'password'=>'hashed'`); `email_verified_at` để **null** (chưa verify).
+2. **Cấp Sanctum token ngay** (TTL 30 ngày) → đăng ký xong **đăng nhập được liền**, nhưng bị chặn ở các route cần verify (xem 1.3).
+3. Gửi mail verify **best-effort**: bọc `try/catch` NGOÀI transaction — user đã commit rồi; SMTP lỗi thì chỉ `Log::warning`, **không** rollback đăng ký. Notification `implements ShouldQueue` → đẩy vào queue, mail chậm không block response.
 
-> **Phản biện:** (1) Vì sao `email_verified_at=null` mặc định? Để test/guard verify-email không bị che (bài học A2). (2) Token TTL 30 ngày, lưu **hash** phía server, không lưu plaintext. (3) Đổi mật khẩu bắt `current_password` chống chiếm phiên.
+### 1.2. Verify email — **bằng gì & như thế nào** (câu hỏi trọng tâm) — ĐÃ VÁ 2026-07-04
+- **Token = HMAC ký + có hạn** (đã thay cho `sha1(email)` cũ). Cơ chế:
+  - `signature = hash_hmac('sha256', "{id}|{email}|{expires}", APP_KEY)` + mốc `expires` (TTL **60'**, hằng `VerifyEmailNotification::EXPIRY_MINUTES`). Công thức đặt 1 chỗ: **`VerifyEmailNotification::signature()`** — cả bên gửi mail lẫn bên verify dùng chung.
+  - Link trỏ **trang FE** `FRONTEND_URL/verify-email?id=&expires=&signature=`. FE forward nguyên params (`Object.fromEntries` → generic) POST lên `POST /api/auth/verify-email` (**route public**, `throttle:auth`).
+  - `EmailVerificationController::verify`: `findOrFail(id)` → **hết hạn?** (`expires < now`) → 403 `LINK_EXPIRED`; → tính lại HMAC kỳ vọng từ email thật của user, **`hash_equals`** (timing-safe) → sai → 403 `INVALID_LINK`; đúng & chưa verify → `markEmailAsVerified()` + `event(Verified)`. **Idempotent** (đã verify → no-op, vẫn 200).
+- **Vì sao an toàn hơn bản cũ:** signature phụ thuộc **APP_KEY** (bí mật) ⇒ biết email vẫn **không tự dựng link** được; link **hết hạn 60'**. Test phủ: forge signature (sai key) → 403, expires quá khứ → 403.
+- **Gửi lại:** `POST /auth/email/verification-notification` — `auth:sanctum` nhưng **KHÔNG** sau `verified` (chưa verify mới cần gửi lại), `throttle:6,1`. No-op nếu đã verify. (Link cũ theo `sha1` — nếu còn user nào giữ link cũ — sẽ 403, phải bấm gửi lại.)
+
+### 1.3. Chốt chặn verify (`EnsureEmailVerified`, alias `verified` trong `bootstrap/app.php`)
+- Middleware kiểm `request()->user()->email_verified_at`; null → **403 `FORBIDDEN` "Vui lòng xác thực email trước."**
+- Gắn cho **cả nhóm route nhạy cảm** (`auth:sanctum` + `verified`): giỏ hàng, đặt hàng, review, wishlist, AI chat… → user chưa verify **xem được catalog** nhưng **không mua/không tương tác** được.
+
+### 1.4. Đăng nhập (`AuthService::login`)
+- Sai email/mật khẩu → 401. Tài khoản `Archived` (khoá) → **403 `ACCOUNT_INACTIVE`** (xem §13b).
+- **Chưa verify VẪN đăng nhập được** (trả token) — để gọi resend & verify; chặn nằm ở route `verified`, không ở login.
+- Xoá token cũ cùng tên trước khi cấp token mới (1 phiên/thiết-bị-loại). Rate-limit `auth` = 5/phút theo `email+ip` + 20/phút theo `ip`.
+
+### 1.5. Quên / đặt lại mật khẩu (KHÁC verify email — cái này CÓ token ký + TTL)
+- `POST /auth/forgot-password` → `Password::sendResetLink` (**Laravel Password broker** chuẩn) gửi mail chứa token đặt lại. Không lộ email tồn tại hay không (trả 200 chung).
+- `POST /auth/reset-password` `{email, token, password}` → `Password::reset` kiểm token trong bảng `password_reset_tokens`. **Token hết hạn sau 60'** (`config/auth.php` `passwords.users.expire=60`) + throttle 60s. Đặt lại xong → **xoá toàn bộ Sanctum token** của user (`$user->tokens()->delete()`) để đá mọi phiên cũ.
+- ⚠️ Đây mới là luồng có "**TTL 60'**"; verify email (1.2) thì **không** — đừng nhầm 2 cái khi phản biện.
+
+### 1.6. Profile / mật khẩu
+- `PATCH /auth/profile`: đổi tên; đổi mật khẩu **bắt `current_password`** (chống chiếm phiên); mật khẩu mới chỉ đổi khi có nhập.
+
+> **Phản biện (nói thật khi bị hỏi):** (1) **Verify email dùng HMAC ký + TTL 60'** (`hash_hmac(sha256, id|email|expires, APP_KEY)`): không biết APP_KEY thì không forge được link, và link hết hạn sau 60'. *(Bản đầu dùng `sha1(email)` không ký/không hạn — đã vá 2026-07-04 vì email không bí mật thì ai cũng tự dựng được link.)* Cùng ý tưởng Laravel signed URL nhưng tự implement để hợp mô hình SPA (link về FE, FE forward params). (2) Vì sao cấp token ngay lúc đăng ký thay vì bắt verify trước? UX mượt; rủi ro chặn ở tầng route `verified` (không mua được khi chưa verify) nên vẫn an toàn nghiệp vụ. (3) Vì sao mail best-effort + queued? Đăng ký đã commit; mail hỏng không được làm hỏng việc tạo tài khoản. (4) `hash_equals` thay vì `==`? Timing-safe. (5) Token lưu **hash** phía server (Sanctum), không plaintext.
 
 ---
 
@@ -59,10 +85,20 @@ sequenceDiagram
 
 **Actor:** Guest+. **Entry:** `GET /products`, `GET /products/{slug}`, `GET /categories`.
 
-- `ProductController@index` → list + filter theo category/attributes (JSONB + GIN index), phân trang.
-- Cấu trúc: **Category** (2 cấp) → **Product** → **Variant** (đơn vị bán: SKU, giá, tồn kho, model 3D). `attributes` JSONB ở cả product (style/brand) và variant (color/size) cho **faceted filter**. Biến thể Shopify-style: `products.variant_options` định nghĩa option, `product_variants.attributes` map `{option: label}` (xem `use-cases-and-erd.md`).
+- **Entry:** `GET /products` → `ProductService::list(ProductFilterDTO)` → **cursor pagination** (`cursorPaginate` — hợp infinite-scroll storefront). Chi tiết bộ lọc (mỗi cái độc lập, cộng dồn):
+  | Filter | Cài đặt |
+  |---|---|
+  | `category` | `whereHas('category', slug=?)` |
+  | `brand` | JSONB containment `attributes @> '{"brand":..}'` (dùng GIN index) |
+  | `wood_type` | `attributes->>'wood_type' = ?` |
+  | `price_min`/`price_max` | `whereHas('variants', active & price >=/<= ?)` — lọc theo **giá variant thật** |
+  | `search` | **`search_vector @@ websearch_to_tsquery('simple', ?)`** — dùng `websearch_to_tsquery` (KHÔNG `to_tsquery`) để nhận chuỗi người dùng tự do mà không crash cú pháp |
+- **Sort:** cú pháp `-field`=desc / `field`=asc; chỉ nhận **whitelist** cột (`name`,`created_at`,`price`). `price`/`base_price` map sang cột **denormalized `products.min_price`** (không sort trên bảng variant) → keyset cursor ổn định. Ngoài whitelist → mặc định `created_at desc`.
+- **`min_price` đồng bộ thế nào:** `ProductVariantObserver::saved/deleted` gọi `Product::refreshMinPrice()` (= `min(price)` các variant `is_active`, update **không bắn event** tránh đệ quy). Nên sort/hiển thị giá luôn khớp variant active rẻ nhất.
+- **Best-sellers:** `ProductService::bestSellers` xếp theo **số lượng bán thật** (tổng qty trên order `paid/processing/shipped/delivered`), inner join loại item có variant đã xoá, chỉ product active.
+- **Cấu trúc dữ liệu:** **Category** (2 cấp) → **Product** → **Variant** (đơn vị bán: SKU, giá, tồn kho, model 3D). `attributes` JSONB ở cả product (style/brand/wood_type) và variant (color/size) cho **faceted filter**. Biến thể Shopify-style: `products.variant_options` định nghĩa option, `product_variants.attributes` map `{option: label}` (xem `use-cases-and-erd.md`).
 
-> **Phản biện:** Vì sao JSONB + GIN thay vì bảng EAV? Linh hoạt thêm thuộc tính không migrate, GIN index đủ nhanh cho faceted ở quy mô đồ án. Giá hiển thị = `min(price)` các variant active.
+> **Phản biện:** (1) Vì sao JSONB + GIN thay vì bảng EAV? Linh hoạt thêm thuộc tính không migrate, GIN đủ nhanh cho faceted ở quy mô đồ án. (2) Vì sao sort giá qua `min_price` denormalized thay vì join min(variant.price)? Để cursor keyset trên **1 cột index được** (join-aggregate không keyset ổn định) — sync bằng observer. (3) Vì sao `websearch_to_tsquery`? Nhận input thô của người dùng (dấu cách, "or", cụm) không ném lỗi cú pháp như `to_tsquery`. Giá hiển thị = `min(price)` các variant active.
 
 > **⚠️ Bẫy test jsonb (Postgres):** cột `jsonb` của Postgres **KHÔNG bảo toàn thứ tự key** trong object — nó chuẩn hoá lại (key ngắn trước, vd `hex` trước `label`). Khi test so sánh dữ liệu đọc lại từ cột jsonb **phải dùng `assertEquals` (`==`, bỏ qua thứ tự key), KHÔNG `assertSame` (`===`)**. SQLite (runbook test local) giữ nguyên thứ tự chèn nên bug **chỉ lộ trên CI/Postgres** → dễ "xanh local, đỏ CI". Thứ tự **phần tử mảng** (list) thì jsonb vẫn giữ.
 
@@ -92,9 +128,18 @@ Luồng:
 6. **Snapshot** variant + địa chỉ giao hàng vào order (`SnapshotOrderData`) → bất biến.
 7. Clear cart.
 
-- **Hủy đơn** (`OrderService::cancel`, chỉ PendingPayment, đúng owner): `reverseOrderHolds` → đơn Paid thì **restock**, đơn pending thì **release reservation**; luôn nhả voucher.
+### 4b. Khách tự HỦY ĐƠN trước khi giao (`OrderService::cancel($id, $user, $reason?)`)
+**Actor:** Customer (chủ đơn). **Entry:** `POST /orders/{id}/cancel` body `{reason?}`.
+- **Được hủy khi** status ∈ `pending_payment` | `paid` | `processing` (**chưa `shipped`**) — yêu cầu giảng viên: chưa giao thì khách vẫn hủy + hoàn tiền được. `shipped`/`delivered`/`cancelled` → **422** (message theo trạng thái). Không phải chủ → **403**.
+- **Trong 1 transaction:**
+  1. `reverseOrderHolds($order)` — inventory theo status hiện tại (pending→**release**; paid/processing→**restock**) + nhả voucher (§13.4).
+  2. `PaymentService::recordCancellationRefund($order, $reason)` — nếu đơn **có Payment success** (PayOS đã trả) → set `payment=refunded, refunded_amount=amount` + audit `payment.refund (source=customer_cancellation)`. **Chỉ ghi tiền**, KHÔNG restock/cancel (bước 1+3 lo → tránh double-restock). COD (không có Payment) → bỏ qua. Idempotent.
+  3. `order → cancelled` + audit `order.cancel` (kèm `reason`, `refund_recorded`).
+  4. `OrderCancelledByCustomer::dispatch($order, $refundOwed)` → `NotifyAdminOrderCancelled` mail nhân viên có quyền `refund` (đơn đã trả cần **chuyển tiền tay** qua PayOS dashboard — PayOS không hoàn tự động).
+- **FE:** `OrderDetailPage` hiện nút "Hủy đơn" cho pending/paid/processing → Modal xác nhận + **ô lý do** (optional) + ghi chú hoàn tiền nếu đơn đã trả online (`paid`, hoặc `processing`+`payos`).
+- **Ngoài phạm vi (chưa làm):** hủy khi `shipped` (đang giao) — hướng tương lai: đổi-trả sau giao.
 
-> **Phản biện:** (1) Vì sao snapshot variant + địa chỉ? Bất biến: khách xóa địa chỉ / shop đổi giá sau này không làm sai đơn cũ. (2) Vì sao reserve ngay lúc đặt (chưa trả tiền)? Chống oversell trong 30' chờ thanh toán (xem §13). (3) Toàn bộ trong 1 transaction → lỗi bất kỳ bước nào rollback sạch, không để đơn "nửa vời".
+> **Phản biện:** (1) Vì sao snapshot variant + địa chỉ? Bất biến: khách xóa địa chỉ / shop đổi giá sau này không làm sai đơn cũ. (2) Vì sao reserve ngay lúc đặt (chưa trả tiền)? Chống oversell trong 30' chờ thanh toán (§13). (3) Toàn bộ trong 1 transaction → lỗi bước nào rollback sạch. (4) Vì sao tách `recordCancellationRefund` khỏi `PaymentService::refund` (admin)? `refund()` full tự restock+cancel → tái dùng trong hủy sẽ **double-restock**; nên tách phần "chỉ ghi tiền" dùng chung. (5) Vì sao hủy đơn đã trả chỉ **ghi nhận** refund mà admin chuyển tiền tay? PayOS không có API hoàn tự động — giữ đúng luồng recorded-refund (§6), có audit + báo admin.
 
 ---
 
@@ -143,10 +188,12 @@ sequenceDiagram
 
 **Actor:** Customer. **Entry:** `POST /wishlist/items`, `POST /wishlist/items/{id}/move-to-cart`, `PATCH .../{id}` (`notify_on_restock`).
 
-- Thêm được cả khi **hết hàng** (khác cart). Move-to-cart **validate còn hàng** trước.
-- **Báo hàng về:** đổi `notify_on_restock=true` → khi `ProductVariantObserver` thấy variant từ available≤0 → available>0 → dispatch **`VariantRestocked`** → `SendRestockNotifications` gửi mail cho mọi user có wishlist item đó bật cờ.
+- **Thêm:** `WishlistService::addItem` = `updateOrCreate` (idempotent), `notify_on_restock` mặc định **true**. Thêm được **cả khi hết hàng** (khác cart) — wishlist là "để dành".
+- **Move-to-cart:** `moveToCart` trong `DB::transaction` → gọi `cartService->addItem` (**validate `available_stock`**, thiếu hàng ném `InsufficientStockException`) → xoá wishlist item. Lỗi thì rollback (không mất item).
+- **Báo hàng về:** `notify_on_restock=true` → khi variant chuyển **available ≤0 → >0** thì `ProductVariantObserver::updated` dispatch **`VariantRestocked`** → `SendRestockNotifications` mail mọi user có wishlist item đó bật cờ.
+  - ⚠️ **Chỉ bắn khi `stock_quantity` đổi qua Eloquent save** (`wasChanged('stock_quantity')`) — tức **admin nhập kho tay** (sửa variant). 4 Action tồn kho ở luồng đơn dùng `DB::update` thô (§13) nên **KHÔNG** trigger observer → không spam mail khi chỉ reserve/commit/release trong lúc mua-bán. Điều kiện tính trên **available** (`stock−reserved`), không chỉ `stock`.
 
-> **Phản biện:** Vì sao dùng Observer + Event thay vì check thủ công? Tách side-effect khỏi luồng cập nhật kho; điều kiện restock tính trên **available** (`stock - reserved`) chứ không chỉ `stock`.
+> **Phản biện:** (1) Vì sao Observer + Event? Tách side-effect khỏi luồng cập nhật kho, retry/queue được. (2) Vì sao restock notify chỉ theo Eloquent save mà không theo atomic action? Cố ý: "hàng về" nghĩa là **admin bổ sung stock**, không phải reserved dao động khi khách đặt/huỷ — tránh mail sai. (3) Vì sao move-to-cart trong transaction? Xoá-khỏi-wishlist và thêm-vào-cart phải cùng thành/bại.
 
 ---
 
@@ -154,12 +201,13 @@ sequenceDiagram
 
 **Actor:** Customer (đã mua) + Admin. **Entry:** `POST /products/{id}/reviews`, `POST /reviews/{id}/comments`, admin `PATCH /admin/reviews/{id}/approve|reject`.
 
-- **Verified Purchase:** chỉ user có order chứa sản phẩm mới review được (`VerifiedPurchaseCheck`); **1 review/user/sản phẩm** (unique DB).
-- Vòng đời: `pending` → `approved`/`rejected`. Review `approved` mới hiện public **và** mới được index cho RAG (xem §10).
+- **Verified Purchase (logic INLINE trong `ReviewService::create`, không phải Rule riêng):** request **bắt buộc gửi `order_id`**; review chỉ qua khi tồn tại order thoả **cả 3**: `id = order_id` **AND** `user_id = người gửi` **AND** `status = Delivered` **AND** order có item mà variant thuộc `product_id`. Sai bất kỳ điều nào → `NotVerifiedPurchaseException`. Nghĩa là **phải mua VÀ đã nhận hàng (Delivered)** mới review được — chưa giao thì chưa review.
+- **1 review/user/sản phẩm:** kiểm `Review::where(product_id,user_id)->exists()` → `DuplicateReviewException`, backup bằng **unique DB** `(product_id, user_id)`.
+- Vòng đời: `pending` → `approved`/`rejected` (admin, `ReviewModerationService`/controller). Review `approved` mới hiện public **và** mới được index cho RAG (xem §10).
 - Comment trả lời review **1 cấp** (không nested).
-- Khi review submit → `ReviewObserver` ghi `OutboxEvent` (để embed) + event `ReviewSubmitted` → `NotifyAdminNewReview`.
+- Khi review submit → `ReviewObserver` ghi `OutboxEvent` (để embed khi approved) + `event(ReviewSubmitted)` → `NotifyAdminNewReview`.
 
-> **Phản biện:** Vì sao chặn review nếu chưa mua? Chống review giả/spam. Vì sao moderation? Lọc nội dung xấu trước khi public + trước khi đưa vào nguồn trả lời của chatbot.
+> **Phản biện:** (1) Vì sao chặn review nếu chưa **Delivered**? Chống review giả/spam + chỉ người thực sự nhận hàng mới đánh giá được. (2) Vì sao vẫn giữ unique DB dù đã check `exists()`? Chống race 2 request cùng lúc lọt qua check ở tầng app. (3) Vì sao moderation? Lọc nội dung xấu trước khi public **và** trước khi đưa vào nguồn trả lời của chatbot RAG.
 
 ---
 
@@ -167,9 +215,16 @@ sequenceDiagram
 
 **Actor:** Customer. **Entry:** `room-scenes` CRUD, `POST /room-scenes/{id}/share`, `POST /room-scenes/{id}/convert-to-order`, public `GET /room-scenes/share/{token}`.
 
-- Tạo phòng (kích thước) + đặt variant với transform (position/rotation/scale).
-- **Share:** sinh `share_token`, `is_public=true`; xem công khai qua token; owner revoke = set `is_public=false` (token **không hết hạn mặc định**).
-- **Convert → order:** `RoomSceneService::convertToOrder` đưa các variant trong scene thành cart rồi tạo order (biết chính xác variant nào đang preview).
+- Tạo phòng (kích thước) + đặt variant với transform (position/rotation/scale). `create` trong transaction, mặc định `is_public=false`, `share_token=null`.
+- **Truy cập:** `findForUser` cho owner; người khác chỉ xem được nếu `is_public` (không thì **403**). `findByToken` phục vụ link công khai.
+- **Share:** `share()` set `is_public=true` + `share_token = share_token ?? Str::random(32)` (**idempotent** — share lại giữ nguyên token). Revoke = `is_public=false` (token **không tự hết hạn**).
+- **Convert → order** (`convertToOrder`, trong `DB::transaction`):
+  1. `cartService->clearAfterCheckout($cart)` — dọn giỏ hiện tại.
+  2. Với mỗi item trong scene: `cartService->addItem(variant_id, 1)` (**validate tồn kho** như luồng cart thường).
+  3. `orderService->create(dto{source:'scene', sceneId})` — **tái dùng NGUYÊN luồng đặt hàng** (reserve/snapshot/voucher/commit).
+  - `OrderService::create` mở transaction lồng (savepoint) → nếu bước 3 lỗi (vd hết hàng) **rollback cả việc dọn+nạp giỏ** → giỏ cũ của khách không bị xoá oan.
+
+> **Phản biện:** (1) Vì sao convert đi qua cart thay vì tạo order thẳng? Tái dùng toàn bộ guard đã kiểm thử (reserve chống oversell, snapshot giá/địa chỉ, voucher) — không viết lại. (2) Vì sao bọc transaction quanh clear+repopulate? Convert hỏng không được để mất giỏ hàng hiện có. (3) Token share `Str::random(32)` idempotent — chia sẻ lại không đổi link đã gửi.
 
 > **Phản biện:** Đây là 1 trong 2 tính năng phân biệt của đồ án. **FE UI đang hoãn** (BE đủ API). Câu hỏi hay gặp: vì sao convert qua cart? Tái dùng nguyên luồng đặt hàng (reserve/snapshot/voucher) thay vì viết lại.
 
@@ -225,6 +280,40 @@ docker exec nestify_app php artisan ai:embeddings-sync --drain-only
 
 ---
 
+## 10c. Trợ lý SEO AI (sinh mô tả + meta, tới sinh hàng loạt)
+
+**Actor:** Admin (perm `manage_products`). Chạy trên Vertex/Gemini `gemini-2.5-flash`, **tắt thinking** (`thinkingBudget=0`) + `maxOutputTokens=4096` — nếu bật, thinking tokens ăn hết ngân sách output làm JSON cụt (từng gây 503). Core service: `ProductDescriptionGenerator`.
+
+**(a) Sinh theo yêu cầu (1 sản phẩm)** — `POST /admin/products/ai/description` (`throttle:ai` 15/phút):
+- `field ∈ {all, description, meta_title, meta_description}` — sinh full hoặc **từng ô** (single-field lấy mô tả hiện tại làm ngữ cảnh để title/meta bám nội dung thật).
+- `tone ∈ {sang_trong, than_thien, toi_gian}` — 1 dòng vào `systemInstruction`.
+- `count>1` → `generateVariations()` trả **nhiều phương án** (`responseSchema` ARRAY) để admin chọn.
+- `image_urls` (≤4) → **đa phương thức**: tải ảnh sản phẩm làm `inlineData` để model tả đúng chất liệu/màu. **SSRF guard:** chỉ fetch `https` trên allowlist host `res.cloudinary.com` (qua `parse_url`) + `allow_redirects=false`; host lạ bị bỏ.
+- **Chấm điểm SEO client-side:** `lib/seoScore.js` (`computeSeoScore`) — 6 check có trọng số (độ dài title/meta, từ khóa trong title/meta/đoạn mở đầu, cấu trúc H2+UL), 0-100, không gọi AI.
+
+**(b) Sinh HÀNG LOẠT (Phase 4)** — nền qua queue, đáp vào **bảng staging**, admin duyệt từng SP:
+```
+Admin bấm "Sinh cho SP thiếu SEO" (hoặc tick chọn tay ở list)
+  → POST /admin/products/seo/bulk {scope: missing|selected, product_ids?}
+     • missing = active + (meta_title OR meta_description null); cả 2 scope BỎ SP đã có draft pending (không sinh trùng)
+     • Bus::batch( GenerateSeoDraftJob mỗi SP )->allowFailures()  → trả {batch_id, queued}
+  → mỗi GenerateSeoDraftJob (queue, RateLimited 'ai-seo' 10/phút, tries=3 backoff [30,60,120]):
+     • build input TỪ Product (name/category/attributes/keyword/description/ảnh media Cloudinary)
+     • generate($input,'all') → upsert product_seo_drafts(status=pending)
+     • lỗi sau 3 lần → draft status=failed + error (không kéo cả batch nhờ allowFailures)
+  → Màn "Duyệt SEO" (/admin/products/seo): tab Chờ duyệt / Lỗi
+     • GET /admin/products/seo/drafts?status=... (kèm điểm SEO tính ở FE)
+     • Áp dụng → POST .../seo/draft/apply (ghi các field CÓ GIÁ TRỊ lên product, draft=applied)
+     • Bỏ → .../seo/draft/dismiss ; Lỗi → "Sinh lại" (bulk scope=selected 1 id)
+     • poll GET /admin/products/seo/bulk/{batchId} mỗi 3s để hiện tiến độ
+```
+- **Bảng `product_seo_drafts`:** `unique(product_id)` (1 draft sống/SP, upsert khi sinh lại), `status pending|applied|failed|dismissed`, `batch_id`. **Không chạm SP thật** cho tới khi admin Áp dụng.
+- **Điều kiện vận hành:** cần queue worker (`queue:work`) chạy — prod đã có trong `docker-compose.prod.yml`. RateLimiter `ai-seo` là **global** (không per-user) để cả đợt lớn rút đều dưới rate quota LLM.
+
+> **Phản biện:** (1) Vì sao staging + duyệt thay vì ghi thẳng? An toàn — AI có thể sai, không đè nội dung biên tập tay cho tới khi người duyệt. (2) Vì sao queue + RateLimited + backoff? Gemini có **rate quota** (429 theo request/phút, độc lập với credit $300); sinh hàng trăm SP mà bắn thẳng sẽ 429 hàng loạt → xếp hàng, giới hạn 10/phút, lỗi thì lùi `[30,60,120]` rồi thử lại. (3) Vì sao `Bus::batch` + `allowFailures`? Có bộ đếm tiến độ sẵn (bảng `job_batches`) cho màn duyệt, và 1 SP lỗi không dừng cả đợt. (4) Vì sao tắt thinking? gemini-2.5-flash mặc định bật thinking, tokens đó tính vào `maxOutputTokens` → JSON bị cắt cụt (đây là copywriting, không cần reasoning).
+
+---
+
 ## 11. Khu vực Admin
 
 **Actor:** Admin (mỗi nhóm 1 permission). **Entry:** prefix `/admin/*`.
@@ -233,6 +322,8 @@ docker exec nestify_app php artisan ai:embeddings-sync --drain-only
 - **Order:** list + `PATCH /admin/orders/{id}/status` (state machine: Paid→Processing→Shipped→Delivered…).
 - **Voucher:** `apiResource vouchers`.
 - **Review moderation:** approve/reject (§8).
+- **SEO AI:** sinh mô tả/meta 1 SP + **sinh hàng loạt qua queue + màn duyệt** (§10c).
+- **Người dùng:** gán role (§12), **khóa/mở khóa tài khoản** (§13b).
 - **Dashboard:** `GET /admin/dashboard` (perm `view_dashboard`) — đếm đơn theo trạng thái, doanh thu, catalog, khách, review chờ duyệt.
 - **Users/roles:** gán role; **Audit log:** `GET /admin/audit-logs`.
 
@@ -247,19 +338,114 @@ Mỗi lớp đều có thể từ chối:
 2. **Policy/ownership** — sở hữu tài nguyên + đúng trạng thái (mịn).
 3. **Action** — luật nghiệp vụ (verified purchase, còn hàng).
 
-- `Gate::before` cho `super_admin` bypass tất cả. Chỉ seed 2 role: `super_admin` (đủ quyền) + `customer`.
+- **Cơ chế:** permission = **slug** (vd `manage_products`, `manage_orders`, `moderate_reviews`, `view_dashboard`, `manage_users`, `refund`, `view_audit`…); role gom slug; user có nhiều role. `Gate::before` cho `super_admin` **bypass mọi check**; ngược lại grant nếu **bất kỳ role nào của user** mang slug đang hỏi (`$user->hasPermission($ability)`). Middleware `check.permission:<slug>` chặn ở tầng route.
+- **7 role seed sẵn** (`RolePermissionSeeder`, `firstOrCreate`+sync → idempotent, chạy lại prod an toàn): `super_admin` (toàn quyền qua Gate::before), `customer` (khách), và **5 role nhân viên**: `admin`, `store_manager`, `order_staff` (`manage_orders`,`view_dashboard`), `catalog_staff` (`manage_categories`,`manage_products`,`view_dashboard`), `moderator` (`moderate_reviews`,`view_dashboard`). Admin gán role qua `PATCH /admin/users/{id}/roles` + `GET /admin/roles`. [[staff-role-assignment]]
+- **isStaff = role ≠ customer** → gate khu admin; và **chỉ `customer` mới mua được hàng** (chặn `StaffCannotPurchaseException` tại `OrderService::create`).
 
-> **Phản biện:** Vì sao tự implement RBAC (không `spatie/laravel-permission`)? Phụ thuộc ít, đủ cho scope. *Nợ đã biết:* các Policy class tồn tại nhưng ownership hiện check ad-hoc bằng query-scoping (`$user->roomScenes()->find()`), chưa gọi `$this->authorize()` — xem `internal/AI_CONTEXT.md`.
+> **Phản biện:** Vì sao tự implement RBAC (không `spatie/laravel-permission`)? Phụ thuộc ít, đủ cho scope. Vì sao `Gate::before` cho super_admin? Tránh trường hợp seed thiếu 1 slug làm khoá cả admin. *Nợ đã biết:* các Policy class tồn tại nhưng ownership hiện check ad-hoc bằng query-scoping (`$user->roomScenes()->find()`), chưa gọi `$this->authorize()` — xem `internal/AI_CONTEXT.md`.
+
+> ⚠️ **Vận hành:** sau khi thêm/sửa role-permission phải **seed lại** trên prod: `docker exec nestify_app php artisan db:seed --class=RolePermissionSeeder` (idempotent).
 
 ---
 
-## 13. Tồn kho & chống oversell (xuyên suốt)
+## 13. Tồn kho & chống oversell (xuyên suốt) — CHI TIẾT
 
-- `stock_quantity` (thật) − `reserved_quantity` (giữ chỗ cho đơn chưa trả) = **available**.
-- 4 Action nguyên tử, đều **atomic UPDATE** ở DB: `ReserveInventory` (đặt hàng) · `CommitInventory` (đã trả tiền: trừ stock, nhả reserved) · `ReleaseInventory` (huỷ/hết hạn: nhả reserved) · `RestockInventory` (refund/cancel sau khi đã commit: cộng lại stock).
-- **Reservation timeout 30':** đơn PendingPayment quá hạn → `ReleaseExpiredReservations` (scheduler) huỷ đơn + nhả reserved.
+Đây là mục phản biện nặng ký nhất. Trình bày đủ 3 tầng: **mô hình dữ liệu → 4 Action nguyên tử → mọi điểm chạm kho trong hệ thống → vòng đời huỷ/hoàn**.
 
-> **Phản biện:** Vì sao atomic UPDATE thay vì đọc-rồi-ghi? Chống race khi 2 người mua món cuối cùng cùng lúc (oversell). Vòng đời kho khớp đúng vòng đời đơn: reserve→commit / reserve→release.
+### 13.1. Mô hình 2 cột (mỗi variant giữ 2 con số)
+
+| Cột | Ý nghĩa | Ai đổi |
+|---|---|---|
+| `stock_quantity` | Tồn kho **vật lý thật** đang có | admin nhập kho; `CommitInventory` trừ; `RestockInventory` cộng |
+| `reserved_quantity` | Số đang **giữ chỗ** cho đơn chưa thanh toán xong | `ReserveInventory` cộng; `Commit`/`Release` trừ |
+
+- **available = `stock_quantity − reserved_quantity`** — con số duy nhất quyết định "còn mua được không".
+- Định nghĩa 1 chỗ: accessor `ProductVariant::getAvailableStockAttribute()` (`app/Models/ProductVariant.php`) và scope `scopeInStock` (`WHERE stock_quantity - reserved_quantity > 0`).
+- **Khách hết mua khi available = 0** (không phải khi `stock_quantity = 0`): 10 cái trong kho mà 10 cái đang giữ chỗ ⇒ available 0 ⇒ chặn mua. Đây là câu hay bị hỏi.
+- API phơi ra: `ProductVariantResource.available_stock` (KHÔNG lộ `reserved_quantity` — nội bộ).
+
+### 13.2. Bốn Action nguyên tử (đều 1 câu `UPDATE`, an toàn concurrency)
+
+Toàn bộ ở `app/Actions/`. **Không đọc-rồi-ghi** — mỗi thao tác là **một** câu UPDATE có điều kiện, nên 2 request đồng thời không thể cùng thắng.
+
+1. **`ReserveInventory`** (giữ chỗ lúc đặt):
+   ```sql
+   UPDATE product_variants SET reserved_quantity = reserved_quantity + ?
+   WHERE id = ? AND stock_quantity - reserved_quantity >= ?   -- guard oversell nằm NGAY trong WHERE
+   ```
+   `affected = 0` ⇒ không đủ hàng ⇒ ném `InsufficientStockException(variantId, wanted, available)`. **Chống oversell tuyệt đối**: điều kiện `available >= qty` được DB kiểm atomically, 2 người tranh món cuối chỉ 1 người khiến `affected=1`.
+
+2. **`CommitInventory`** (đã trả tiền: bán đứt): trừ **cả hai** cột, kẹp không cho âm.
+   ```sql
+   SET stock_quantity    = CASE WHEN stock_quantity    < ? THEN 0 ELSE stock_quantity    - ? END,
+       reserved_quantity = CASE WHEN reserved_quantity < ? THEN 0 ELSE reserved_quantity - ? END
+   ```
+   Không commit thì `reserved` phình mãi cho đơn đã trả → available tụt về 0 sai.
+
+3. **`ReleaseInventory`** (huỷ/hết hạn đơn **CHƯA** trả tiền): chỉ nhả giữ chỗ, **không** đụng stock thật (hàng chưa từng rời kho).
+   ```sql
+   SET reserved_quantity = CASE WHEN reserved_quantity < ? THEN 0 ELSE reserved_quantity - ? END
+   ```
+
+4. **`RestockInventory`** (huỷ/hoàn đơn **ĐÃ** commit): cộng lại stock thật (hàng đã bán quay về kho).
+   ```sql
+   SET stock_quantity = stock_quantity + ?
+   ```
+
+> **Ranh giới Release vs Restock** (rất hay bị hỏi): đơn **chưa** thanh toán chỉ đang *reserve* → huỷ thì **Release** (nhả reserved). Đơn **đã** thanh toán/đã COD đã *commit* (stock đã trừ) → huỷ thì **Restock** (cộng stock). Chọn nhầm ⇒ lệch kho. Việc chọn dựa trên **status TRƯỚC khi huỷ** (xem 13.4).
+
+### 13.3. Mọi điểm CHẠM kho trong hệ thống (bản đồ đầy đủ)
+
+| # | Nơi | Thao tác | Action | Điều kiện |
+|---|---|---|---|---|
+| 1 | `CartService::addItem` / `updateItem` | **đọc** `available_stock`, chặn nếu `< qty` | — (chỉ validate) | thêm/sửa giỏ |
+| 2 | `OrderService::create` (mọi item) | **giữ chỗ** | `ReserveInventory` | luôn khi tạo đơn |
+| 3 | `OrderService::create` (COD) | **bán đứt ngay** | `CommitInventory` | `payment_method=cod` (đơn vào thẳng `processing`) |
+| 4 | `PaymentService::recordTransaction` (webhook/reconcile success) | **bán đứt** | `CommitInventory` | chỉ khi `$updated>0` (đơn vừa từ PendingPayment→Paid) |
+| 5 | `OrderService::cancel` (owner) | nhả/cộng | `Release` **hoặc** `Restock` | chỉ đơn `PendingPayment` (owner) |
+| 6 | `OrderService::transition` (admin huỷ) | nhả/cộng | `Release` **hoặc** `Restock` | khi chuyển sang `cancelled` |
+| 7 | `ReleaseExpiredReservations` (cron 5') | nhả giữ chỗ | `ReleaseInventory` | đơn `PendingPayment` quá **30'** |
+| 8 | `PaymentService::refund` (full) | cộng lại | `RestockInventory` | hoàn **toàn phần** đơn đang `Paid` |
+| 9 | `ProductVariantObserver` | **đọc** available (available≤0 → >0) | — (bắn `VariantRestocked`) | admin nhập kho lại → mail báo hàng |
+
+- Điểm **5, 6** dùng chung hàm `OrderService::reverseOrderHolds($order)` — 1 nguồn sự thật cho việc "huỷ đơn thì hoàn kho + nhả voucher".
+- **Chỉ 2 điểm trừ stock thật** (3, 4 = Commit) và **2 điểm cộng lại** (8 + nhánh Restock của 5/6). Reserve/Release chỉ chơi với cột `reserved`.
+
+### 13.4. Vòng đời & khi HUỶ ĐƠN hệ thống làm gì (câu hỏi trọng tâm)
+
+```
+Đặt đơn ──ReserveInventory──► reserved += qty
+   ├─ PayOS: status=pending_payment (chỉ đang GIỮ CHỖ)
+   │     ├─ trả tiền OK ─Commit─► stock -= qty, reserved -= qty   (BÁN ĐỨT)
+   │     ├─ user huỷ / quá 30' ─Release─► reserved -= qty         (NHẢ CHỖ, stock nguyên)
+   │     └─ (cấm mua tiếp khi available=0)
+   └─ COD: status=processing + Commit ngay (BÁN ĐỨT tại chỗ)
+Sau khi ĐÃ commit (paid/processing/shipped):
+   ├─ admin huỷ (transition→cancelled) ─Restock─► stock += qty
+   └─ admin refund toàn phần ─Restock + set cancelled─► stock += qty
+```
+
+**`reverseOrderHolds($order)` quyết định nhánh dựa trên status TRƯỚC khi huỷ:**
+```php
+$committed = in_array($order->status, [Paid, Processing, Shipped]);  // đã commit?
+foreach ($order->items as $item) {
+    $committed ? RestockInventory(item)   // đã trừ stock → cộng lại
+               : ReleaseInventory(item);  // mới reserve → nhả chỗ
+}
+if ($order->voucher_id) ReleaseVoucher(...);  // luôn hoàn lượt dùng voucher
+```
+- **Owner huỷ** (`cancel`): chỉ cho `PendingPayment` (→ luôn nhánh Release) + kiểm sở hữu (403 nếu không phải chủ) + 422 nếu đơn đã qua pending.
+- **Admin huỷ** (`transition`): theo bảng chuyển trạng thái hợp lệ; đơn `Paid/Processing` → Restock. Ghi `audit_logs` (`order.status_transition`).
+- **Hết hạn 30'** (`ReleaseExpiredReservations`, cron mỗi 5'): quét `Order::expired()` (`pending_payment` & `created_at < now()-30'`), mỗi đơn 1 transaction → Release từng item + nhả voucher + set `cancelled`. `chunk(100)` tránh nạp hết RAM.
+- **Refund toàn phần**: là **điểm restock của luồng thanh toán** — full refund vừa cộng stock vừa set `cancelled` (nên KHÔNG restock 2 lần); partial refund chỉ ghi tiền, không đụng kho.
+
+### 13.5. Vì sao an toàn (chốt phản biện)
+
+- **Chống oversell:** guard `available >= qty` nằm trong `WHERE` của Reserve → DB đảm bảo atomic, không cần khoá bi quan (pessimistic lock) toàn bảng.
+- **Idempotency commit:** webhook trùng/đến trễ không trừ kho 2 lần vì `Commit` chỉ chạy khi `$updated>0` (đúng lần chuyển PendingPayment→Paid) + unique `gateway_transaction_id`.
+- **Không âm cột:** mọi trừ đều bọc `CASE WHEN < ? THEN 0` → state hỏng cỡ nào cũng không xuống âm.
+- **Khớp vòng đời:** kho đi đúng theo đơn — `reserve→commit` (bán) / `reserve→release` (bỏ) / `commit→restock` (trả). Không có đường nào để kho "rò rỉ".
+- **Transaction bao trọn:** create/cancel/transition/refund đều trong `DB::transaction` → lỗi giữa chừng rollback sạch, không để kho nửa vời.
 
 ---
 
@@ -317,7 +503,11 @@ Chia **không đều có chủ đích**: phần khó/chí mạng (transaction, w
 | Thanh toán/webhook | `PaymentService::handleCallback` | `PayosWebhookTest`, `CreatePaymentSessionTest` |
 | Hoàn tiền | `PaymentService::refund` | `AdminOrderTest` |
 | Wishlist/restock | `ProductVariantObserver`, `SendRestockNotifications` | `TransactionalEmailTest`, Wishlist tests |
-| Review | `VerifiedPurchaseCheck`, `ReviewObserver` | review tests, `ReviewModerationTest` |
+| Review | `ReviewService::create` (verified-purchase INLINE, cần order Delivered), `ReviewObserver` | review tests, `ReviewModerationTest` |
+| Verify email / reset pass | `EmailVerificationController` + `VerifyEmailNotification::signature` (HMAC+TTL 60') · `PasswordResetController` (Laravel broker, TTL 60') | `EmailVerificationTest` |
 | RAG index | `ProcessOutboxEvents`, `GenerateEmbedding` | `ProcessOutboxEventsTest` |
 | RAG chat | `ChatbotService`, `RetrieveContext` | `ChatTest`, `RetrieveContextTest` (pgsql) |
+| SEO AI (1 SP) | `ProductDescriptionGenerator`, `ProductAiController` | `ProductSeoTest` |
+| SEO sinh hàng loạt | `GenerateSeoDraftJob`, `BulkSeoController`, `ProductSeoDraft` | `ProductSeoBulkTest` |
+| Tồn kho (4 Action) | `ReserveInventory`/`CommitInventory`/`ReleaseInventory`/`RestockInventory`, `ReleaseExpiredReservations` | `OrderServiceTest`, `CreateOrderTest`, `PayosWebhookTest` |
 | Admin dashboard | `DashboardController` | `AdminDashboardTest` |

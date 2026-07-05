@@ -99,10 +99,10 @@ Error responses use `{ "error": { "code", "message", "details"? } }`. See
 - **Errors:** `422 RESET_FAILED` (invalid/expired token)
 
 #### `POST /api/auth/verify-email` — Consume an email-verification link
-- **Auth:** none
-- **Request:** verification token/hash (link payload)
+- **Auth:** none (public; `throttle:auth`)
+- **Request:** `id` · `expires` (unix ts) · `signature` — the FE verify page forwards **all** query params from the link `FRONTEND_URL/verify-email?id=&expires=&signature=` verbatim. Signature = HMAC-SHA256 of `id|email|expires` keyed by `APP_KEY`, TTL 60'. (Idempotent: verifying an already-verified user still returns 200.)
 - **Response:** `200` `{ "data": { "message": "string" } }`
-- **Errors:** `403 INVALID_LINK`
+- **Errors:** `403 INVALID_LINK` (bad/forged signature) · `403 LINK_EXPIRED` (past `expires`) · `404` (unknown id) · `422` (missing params)
 
 ---
 
@@ -235,11 +235,13 @@ Error responses use `{ "error": { "code", "message", "details"? } }`. See
 - **Response:** `200` `{ "data": { "payment_url": "string", "gateway": "payos", "expires_at": "ISO8601" } }`
 - **Errors:** `409 ORDER_ALREADY_PAID` (order is not `pending_payment`) · `422 VALIDATION_FAILED` · `429 RATE_LIMITED`
 
-#### `POST /api/orders/{id}/cancel` — Cancel an order while `pending_payment`
-- **Auth:** Sanctum + verified (own)
-- **Request:** none
+#### `POST /api/orders/{id}/cancel` — Owner cancels an order **before it ships**
+- **Auth:** Sanctum + verified (own order only)
+- **Cancellable statuses:** `pending_payment`, `paid`, `processing`. `shipped`/`delivered`/`cancelled` → `422`.
+- **Request:** `reason` — `nullable, string, max:500` (customer's cancellation reason, stored in audit).
+- **Behavior:** reverses inventory (release reservation / restock) + releases voucher. If the order had a **captured online payment** (PayOS paid), a **full refund is recorded** (payment→`refunded`) and refund staff are emailed to return the money manually via PayOS (no auto-refund). COD orders have no payment → nothing refunded. FE should warn the user about the refund when `status==='paid'` (or `processing`+`payment_method==='payos'`).
 - **Response:** `200` `{ "data": OrderResource }` — `status` becomes `cancelled`
-- **Errors:** `404 NOT_FOUND` · `409` (order no longer `pending_payment`)
+- **Errors:** `404 NOT_FOUND` · `403` (not the owner) · `422` (status không cho hủy — shipped/delivered/cancelled) · `422 VALIDATION_FAILED` (reason > 500)
 
 > The payment gateway callback (`POST /api/webhooks/payment/payos`) is server-to-server only — FE never calls it.
 
@@ -436,9 +438,28 @@ Requires `auth:sanctum` + permission `manage_products`.
 - **Errors:** `404 NOT_FOUND` · `422 VALIDATION_FAILED`
 
 #### `POST /api/admin/products/ai/description` — AI draft of SEO description + meta (perm: `manage_products`, `throttle:ai`)
-- **Request:** `name: string, required, max:255` · `category: string, optional, max:255` · `keyword: string, optional, max:100` · `attributes: object, optional`
-- **Response:** `200` `{ "data": { "description": string(HTML), "meta_title": string, "meta_description": string, "focus_keyword": string } }` — a draft the admin reviews/edits before saving; FE still sanitizes the HTML.
-- **Errors:** `422 VALIDATION_FAILED` · `503 AI_SERVICE_UNAVAILABLE` (Gemini down/malformed) · `429` (throttle)
+- **Request:** `name: string, required, max:255` · `category: string, optional, max:255` · `keyword: string, optional, max:100` · `attributes: object, optional` · `field: string, optional, in:all,description,meta_title,meta_description` (default `all`) · `description: string, optional` (current draft HTML — used as context when drafting a single field so the title/meta track real content) · `tone: string, optional, in:sang_trong,than_thien,toi_gian` (default `sang_trong`, applied to any generation) · `count: integer, optional, min:1, max:3` (default `1`; >1 returns multiple full-draft variations) · `image_urls: array of url, optional, max:4` (product photos used as visual context — the model grounds the copy in them; server only fetches https URLs on the Cloudinary host allowlist with redirects disabled (SSRF guard), others skipped).
+- **Response:** `200` `{ "data": {...} }`.
+  - `count=1` (default) + `field=all` (or omitted): `{ "description": string(HTML), "meta_title": string, "meta_description": string, "focus_keyword": string }`.
+  - `count=1` + single `field`: **only that key** (e.g. `field=meta_title` → `{ "meta_title": string }`).
+  - `count>1`: `{ "drafts": [ { "description", "meta_title", "meta_description", "focus_keyword" }, … ] }` — the admin picks one. (`field` is ignored when `count>1`.)
+  - A draft the admin reviews/edits before saving; FE still sanitizes the HTML.
+- **Errors:** `422 VALIDATION_FAILED` (incl. invalid `field`/`tone`/`count`) · `503 AI_SERVICE_UNAVAILABLE` (Gemini down/malformed) · `429` (throttle)
+- **Note:** generation runs on `gemini-2.5-flash` with thinking disabled (`thinkingBudget=0`) + `maxOutputTokens=4096` — thinking tokens otherwise starve the JSON output and truncate it.
+
+#### Bulk SEO generation + review (perm: `manage_products`)
+Sinh mô tả + meta SEO cho nhiều SP cùng lúc **qua queue**; kết quả đáp vào bảng staging `product_seo_drafts` (không chạm SP thật) để admin duyệt từng SP. Mỗi SP một job trong 1 `Bus::batch`; pace bởi RateLimited `ai-seo` 10/phút + backoff `[30,60,120]` khi 429. Job dùng `field=all` với ảnh SP (Cloudinary) làm ngữ cảnh.
+
+- **`POST /api/admin/products/seo/bulk`** — xếp hàng sinh SEO.
+  - **Request:** `scope: string, required, in:missing,selected` · `product_ids: array, required_if:scope=selected, max:200` · `product_ids.*: integer, exists:products,id`.
+  - `missing` = SP `active` có `meta_title` HOẶC `meta_description` null; cả 2 scope đều **bỏ SP đã có draft `pending`** (không sinh trùng).
+  - **Response:** `200` `{ "data": { "batch_id": string|null, "queued": int } }` (rỗng → `batch_id:null, queued:0`, không dispatch).
+- **`GET /api/admin/products/seo/drafts?status=pending|failed`** (default `pending`) — bản nháp chờ duyệt. Offset pagination (20/trang). Mỗi item: `id, product_id, product_name, thumbnail (url|null), status, description, meta_title, meta_description, focus_keyword, error, generated_at`.
+- **`GET /api/admin/products/seo/bulk/{batchId}`** — tiến độ batch: `{ "data": { id, total, pending, processed, failed, finished } }`. `404` nếu không thấy batch. (FE poll mỗi 3s tới `finished`.)
+- **`POST /api/admin/products/{product}/seo/draft/apply`** — ghi các field **có giá trị** của draft lên product, draft → `applied`. **Response:** `{ "data": { product_id, status:"applied" } }`. `404` nếu không có draft (hoặc đã applied).
+- **`POST /api/admin/products/{product}/seo/draft/dismiss`** — draft → `dismissed`. **Response:** `{ "data": { product_id, status:"dismissed" } }`. `404` nếu không có draft.
+- **Errors:** `422 VALIDATION_FAILED` · `403` (thiếu quyền) · `404 NOT_FOUND`.
+- **Yêu cầu vận hành:** cần queue worker (`queue:work`) chạy — prod đã có trong `docker-compose.prod.yml`.
 
 #### `DELETE /api/admin/products/{id}` — Archive a product
 - **Response:** `204 No Content`
@@ -588,21 +609,22 @@ stateDiagram-v2
     [*] --> pending_payment: create (payment_method=payos)
     [*] --> processing: create (payment_method=cod, inventory committed)
     pending_payment --> paid: payment success
-    pending_payment --> cancelled: timeout 30min / user cancel
+    pending_payment --> cancelled: timeout 30min / customer or admin cancel
     paid --> processing: admin confirm
     processing --> shipped
     shipped --> delivered
-    paid --> cancelled: admin cancel (refund)
-    processing --> cancelled: admin cancel (restock)
+    paid --> cancelled: customer/admin cancel (refund recorded + restock)
+    processing --> cancelled: customer/admin cancel (restock; refund if paid online)
     cancelled --> [*]
     delivered --> [*]
 ```
 
 COD note: a `cod` order is created directly in `processing` with inventory **committed** at
 placement (stock decremented, reservation released — same as a PayOS payment success). It has no
-online payment step. Customer self-cancel still applies only to `pending_payment` orders; a COD
-(`processing`) order can be cancelled by an admin, which restocks inventory and releases the
-voucher.
+online payment step. **Customer self-cancel is allowed before shipping** (`pending_payment`,
+`paid`, `processing`): it restocks inventory + releases the voucher, and for an order paid online
+it **records a full refund** (money returned manually by an admin via PayOS). `shipped`/`delivered`
+cannot be cancelled by the customer. An admin can also cancel via the status-transition endpoint.
 
 ### Payment
 

@@ -268,4 +268,55 @@ class PaymentService
             return $payment->fresh();
         });
     }
+
+    /**
+     * Record a full refund when a customer cancels a still-refundable order. This is
+     * MONEY-ONLY: it marks the successful payment as refunded + audits it, but does
+     * NOT restock/release voucher/cancel the order — {@see OrderService::cancel} owns
+     * those (calling both would double-restock). Returns the payment, or null when the
+     * order had no captured online payment (e.g. COD → nothing to refund).
+     *
+     * The actual payout is still manual (admin returns money via the PayOS dashboard);
+     * this only records the obligation so it isn't lost.
+     */
+    public function recordCancellationRefund(Order $order, ?string $reason = null): ?Payment
+    {
+        $payment = Payment::where('order_id', $order->id)
+            ->whereIn('status', [PaymentStatus::Success, PaymentStatus::PartiallyRefunded])
+            ->latest()
+            ->first();
+
+        if (! $payment) {
+            return null; // COD / never paid online — no money to refund.
+        }
+
+        if ($payment->status === PaymentStatus::Refunded) {
+            return $payment; // idempotent — already recorded.
+        }
+
+        $oldRefundedAmount = (float) $payment->refunded_amount;
+        $oldStatus         = $payment->status;
+
+        $payment->update([
+            'refunded_amount' => (float) $payment->amount,
+            'status'          => PaymentStatus::Refunded,
+        ]);
+
+        AuditLog::create([
+            'user_id'     => auth()->id(),
+            'action'      => 'payment.refund',
+            'entity_type' => 'payment',
+            'entity_id'   => $payment->id,
+            'old_values'  => ['refunded_amount' => $oldRefundedAmount, 'status' => $oldStatus->value],
+            'new_values'  => [
+                'refunded_amount' => (float) $payment->amount,
+                'status'          => PaymentStatus::Refunded->value,
+                'reason'          => $reason ?? 'customer_cancellation',
+                'source'          => 'customer_cancellation',
+            ],
+            'ip_address'  => request()->ip(),
+        ]);
+
+        return $payment->fresh();
+    }
 }

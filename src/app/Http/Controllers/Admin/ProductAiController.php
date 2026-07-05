@@ -17,7 +17,12 @@ class ProductAiController extends Controller
      */
     public function generate(GenerateProductDescriptionRequest $request): JsonResponse
     {
-        $result = $this->generator->generate($request->validated());
+        $data = $request->validated();
+        $count = (int) ($data['count'] ?? 1);
+
+        $result = $count > 1
+            ? $this->generator->generateVariations($data, $count)
+            : $this->generator->generate($data, $data['field'] ?? 'all');
 
         return response()->json(['data' => $result]);
     }

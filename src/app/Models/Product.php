@@ -28,6 +28,7 @@ class Product extends Model
     public function variants()      { return $this->hasMany(ProductVariant::class); }
     public function media()         { return $this->hasMany(ProductMedia::class)->orderBy('sort_order'); }
     public function reviews()       { return $this->hasMany(Review::class); }
+    public function seoDraft()      { return $this->hasOne(ProductSeoDraft::class); }
     public function outboxEvents()  { return $this->morphMany(OutboxEvent::class, 'entity'); }
 
     public function scopeActive($query)    { return $query->where('status', ProductStatus::Active); }

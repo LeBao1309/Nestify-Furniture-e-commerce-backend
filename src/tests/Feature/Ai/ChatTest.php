@@ -116,6 +116,43 @@ class ChatTest extends TestCase
             ->assertJsonPath('data.sources.0.product_slug', 'ikea-kallax');
     }
 
+    /**
+     * gemini-2.5-flash bills "thinking" tokens against maxOutputTokens; left on, they
+     * starve the reply (empty text → fallback). The completion request must disable
+     * thinking and leave room for the answer. Same root cause as the SEO draft bug.
+     */
+    public function test_chat_disables_thinking_and_requests_ample_output(): void
+    {
+        $user = User::factory()->verified()->create();
+        $product = Product::factory()->create(['name' => 'IKEA Kallax']);
+
+        Http::fake([
+            '*:predict' => Http::response(['predictions' => [['embeddings' => ['values' => array_fill(0, 8, 0.01)]]]], 200),
+            '*generateContent*' => Http::response([
+                'candidates' => [['content' => ['parts' => [['text' => 'IKEA Kallax có giá 2.500.000đ.']]]]],
+            ], 200),
+        ]);
+        $this->mock(RetrieveContext::class, function ($mock) use ($product) {
+            $mock->shouldReceive('execute')->andReturn(collect([
+                (object) ['entity_type' => 'product', 'entity_id' => $product->id, 'content' => 'x', 'similarity' => 0.9],
+            ]));
+        });
+
+        $this->actingAs($user)
+            ->postJson('/api/ai/chat', ['message' => 'IKEA Kallax giá bao nhiêu?'])
+            ->assertOk();
+
+        Http::assertSent(function ($request) {
+            if (! str_contains($request->url(), 'generateContent')) {
+                return false; // ignore the embedding :predict call
+            }
+            $config = $request->data()['generationConfig'] ?? [];
+
+            return ($config['thinkingConfig']['thinkingBudget'] ?? null) === 0
+                && ($config['maxOutputTokens'] ?? 0) >= 1024;
+        });
+    }
+
     // ─── Failure cases ───────────────────────────────────────────────────────
 
     public function test_chat_fails_when_gemini_embedding_service_unavailable(): void

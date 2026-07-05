@@ -108,4 +108,289 @@ class ProductSeoTest extends TestCase
             ->assertStatus(503)
             ->assertJsonPath('error.code', 'AI_SERVICE_UNAVAILABLE');
     }
+
+    /**
+     * gemini-2.5-flash enables "thinking" by default and those tokens count against
+     * maxOutputTokens — with the old 1200 cap the JSON draft was truncated mid-string
+     * → malformed payload → 503. The request must turn thinking off and leave ample
+     * room for the actual output.
+     */
+    public function test_ai_description_disables_thinking_and_requests_ample_output(): void
+    {
+        $admin = $this->makeSuperAdmin();
+
+        Http::fake([
+            '*:generateContent' => Http::response([
+                'candidates' => [[
+                    'content' => ['parts' => [[
+                        'text' => json_encode([
+                            'description' => '<p>Kệ tivi gỗ sồi.</p>',
+                            'meta_title' => 'Kệ tivi gỗ sồi | Nestify',
+                            'meta_description' => 'Kệ tivi gỗ sồi tự nhiên. Mua ngay tại Nestify.',
+                            'focus_keyword' => 'kệ tivi',
+                        ]),
+                    ]]],
+                ]],
+            ], 200),
+        ]);
+
+        $this->actingAs($admin)
+            ->postJson('/api/admin/products/ai/description', ['name' => 'Kệ tivi gỗ sồi'])
+            ->assertOk();
+
+        Http::assertSent(function ($request) {
+            $config = $request->data()['generationConfig'] ?? [];
+
+            return ($config['thinkingConfig']['thinkingBudget'] ?? null) === 0
+                && ($config['maxOutputTokens'] ?? 0) >= 2048;
+        });
+    }
+
+    public function test_ai_description_single_field_returns_only_that_field(): void
+    {
+        $admin = $this->makeSuperAdmin();
+
+        Http::fake([
+            '*:generateContent' => Http::response([
+                'candidates' => [[
+                    'content' => ['parts' => [[
+                        'text' => json_encode(['meta_title' => 'Kệ tivi gỗ sồi tự nhiên | Nestify']),
+                    ]]],
+                ]],
+            ], 200),
+        ]);
+
+        $this->actingAs($admin)
+            ->postJson('/api/admin/products/ai/description', [
+                'name' => 'Kệ tivi gỗ sồi',
+                'keyword' => 'kệ tivi',
+                'field' => 'meta_title',
+                'description' => '<p>Kệ tivi gỗ sồi tự nhiên, phong cách Bắc Âu.</p>',
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.meta_title', 'Kệ tivi gỗ sồi tự nhiên | Nestify')
+            ->assertJsonMissingPath('data.description')
+            ->assertJsonMissingPath('data.meta_description');
+
+        // Only the meta_title property is requested in the schema.
+        Http::assertSent(function ($request) {
+            $schema = $request->data()['generationConfig']['responseSchema'] ?? [];
+
+            return array_keys($schema['properties'] ?? []) === ['meta_title']
+                && ($schema['required'] ?? []) === ['meta_title'];
+        });
+    }
+
+    public function test_ai_description_returns_multiple_variations_when_count_gt_1(): void
+    {
+        $admin = $this->makeSuperAdmin();
+
+        $draft = fn (string $suffix) => [
+            'description' => "<p>Sofa da bò Ý {$suffix}.</p>",
+            'meta_title' => "Sofa da bò Ý {$suffix} | Nestify",
+            'meta_description' => "Sofa da bò Ý {$suffix} khung gỗ sồi. Mua ngay.",
+            'focus_keyword' => 'sofa da bò',
+        ];
+
+        Http::fake([
+            '*:generateContent' => Http::response([
+                'candidates' => [[
+                    'content' => ['parts' => [[
+                        'text' => json_encode(['drafts' => [$draft('phương án A'), $draft('phương án B')]]),
+                    ]]],
+                ]],
+            ], 200),
+        ]);
+
+        $this->actingAs($admin)
+            ->postJson('/api/admin/products/ai/description', [
+                'name' => 'Sofa da bò Ý 3 chỗ',
+                'keyword' => 'sofa da bò',
+                'tone' => 'than_thien',
+                'count' => 2,
+            ])
+            ->assertOk()
+            ->assertJsonCount(2, 'data.drafts')
+            ->assertJsonPath('data.drafts.0.meta_title', 'Sofa da bò Ý phương án A | Nestify')
+            ->assertJsonStructure(['data' => ['drafts' => [['description', 'meta_title', 'meta_description', 'focus_keyword']]]]);
+
+        // The chosen tone reaches the model's system instruction.
+        Http::assertSent(function ($request) {
+            $instruction = $request->data()['systemInstruction']['parts'][0]['text'] ?? '';
+
+            return str_contains($instruction, 'thân thiện');
+        });
+    }
+
+    public function test_ai_description_attaches_product_images_as_context(): void
+    {
+        $admin = $this->makeSuperAdmin();
+
+        Http::fake([
+            '*res.cloudinary.com*' => Http::response('binary-image-bytes', 200, ['Content-Type' => 'image/jpeg']),
+            '*:generateContent' => Http::response([
+                'candidates' => [[
+                    'content' => ['parts' => [[
+                        'text' => json_encode([
+                            'description' => '<p>Kệ tivi gỗ sồi.</p>',
+                            'meta_title' => 'Kệ tivi gỗ sồi | Nestify',
+                            'meta_description' => 'Kệ tivi gỗ sồi tự nhiên. Mua ngay tại Nestify.',
+                            'focus_keyword' => 'kệ tivi',
+                        ]),
+                    ]]],
+                ]],
+            ], 200),
+        ]);
+
+        $this->actingAs($admin)
+            ->postJson('/api/admin/products/ai/description', [
+                'name' => 'Kệ tivi gỗ sồi',
+                'image_urls' => ['https://res.cloudinary.com/demo/image/upload/v1/ke-tivi.jpg'],
+            ])
+            ->assertOk();
+
+        // The generateContent request carries an inlineData image part.
+        Http::assertSent(function ($request) {
+            if (! str_contains($request->url(), 'generateContent')) {
+                return false;
+            }
+            $parts = $request->data()['contents'][0]['parts'] ?? [];
+
+            return collect($parts)->contains(fn ($part) => isset($part['inlineData']['data']));
+        });
+    }
+
+    public function test_ai_description_skips_non_https_images(): void
+    {
+        $admin = $this->makeSuperAdmin();
+
+        Http::fake([
+            '*:generateContent' => Http::response([
+                'candidates' => [['content' => ['parts' => [['text' => json_encode([
+                    'description' => '<p>x</p>', 'meta_title' => 'x', 'meta_description' => 'x', 'focus_keyword' => 'x',
+                ])]]]]],
+            ], 200),
+        ]);
+
+        $this->actingAs($admin)
+            ->postJson('/api/admin/products/ai/description', [
+                'name' => 'Kệ tivi gỗ sồi',
+                'image_urls' => ['http://insecure.example/ke-tivi.jpg'],
+            ])
+            ->assertOk();
+
+        // Non-https URL is never fetched, and no image part is attached.
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), 'insecure.example'));
+        Http::assertSent(function ($request) {
+            if (! str_contains($request->url(), 'generateContent')) {
+                return false;
+            }
+            $parts = $request->data()['contents'][0]['parts'] ?? [];
+
+            return collect($parts)->doesntContain(fn ($part) => isset($part['inlineData']));
+        });
+    }
+
+    public function test_ai_description_blocks_images_from_untrusted_hosts(): void
+    {
+        $admin = $this->makeSuperAdmin();
+
+        Http::fake([
+            '*:generateContent' => Http::response([
+                'candidates' => [['content' => ['parts' => [['text' => json_encode([
+                    'description' => '<p>x</p>', 'meta_title' => 'x', 'meta_description' => 'x', 'focus_keyword' => 'x',
+                ])]]]]],
+            ], 200),
+        ]);
+
+        // A well-formed https URL pointing at a non-allowlisted host (SSRF vector, e.g.
+        // cloud metadata) must never be fetched, and contributes no image part.
+        $this->actingAs($admin)
+            ->postJson('/api/admin/products/ai/description', [
+                'name' => 'Kệ tivi gỗ sồi',
+                'image_urls' => ['https://169.254.169.254/latest/meta-data/'],
+            ])
+            ->assertOk();
+
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), '169.254.169.254'));
+        Http::assertSent(function ($request) {
+            if (! str_contains($request->url(), 'generateContent')) {
+                return false;
+            }
+            $parts = $request->data()['contents'][0]['parts'] ?? [];
+
+            return collect($parts)->doesntContain(fn ($part) => isset($part['inlineData']));
+        });
+    }
+
+    public function test_ai_description_rejects_more_than_four_images(): void
+    {
+        $admin = $this->makeSuperAdmin();
+
+        $this->actingAs($admin)
+            ->postJson('/api/admin/products/ai/description', [
+                'name' => 'Kệ tivi gỗ sồi',
+                'image_urls' => array_fill(0, 5, 'https://res.cloudinary.com/demo/image/upload/v1/x.jpg'),
+            ])
+            ->assertStatus(422)
+            ->assertJsonPath('error.code', 'VALIDATION_FAILED')
+            ->assertJsonStructure(['error' => ['details' => ['fields' => ['image_urls']]]]);
+    }
+
+    public function test_ai_description_rejects_invalid_tone(): void
+    {
+        $admin = $this->makeSuperAdmin();
+
+        $this->actingAs($admin)
+            ->postJson('/api/admin/products/ai/description', [
+                'name' => 'Sofa da bò Ý 3 chỗ',
+                'tone' => 'hài hước',
+            ])
+            ->assertStatus(422)
+            ->assertJsonPath('error.code', 'VALIDATION_FAILED')
+            ->assertJsonStructure(['error' => ['details' => ['fields' => ['tone']]]]);
+    }
+
+    public function test_ai_description_rejects_invalid_field(): void
+    {
+        $admin = $this->makeSuperAdmin();
+
+        $this->actingAs($admin)
+            ->postJson('/api/admin/products/ai/description', [
+                'name' => 'Kệ tivi gỗ sồi',
+                'field' => 'price',
+            ])
+            ->assertStatus(422)
+            ->assertJsonPath('error.code', 'VALIDATION_FAILED')
+            ->assertJsonStructure(['error' => ['details' => ['fields' => ['field']]]]);
+    }
+
+    /**
+     * Defensive: if the model wraps its JSON in a ```json fence (despite the
+     * application/json mime type), the draft is still parsed rather than 503-ing.
+     */
+    public function test_ai_description_parses_markdown_fenced_json(): void
+    {
+        $admin = $this->makeSuperAdmin();
+
+        $json = json_encode([
+            'description' => '<p>Kệ tivi gỗ sồi.</p>',
+            'meta_title' => 'Kệ tivi gỗ sồi | Nestify',
+            'meta_description' => 'Kệ tivi gỗ sồi tự nhiên. Mua ngay tại Nestify.',
+            'focus_keyword' => 'kệ tivi',
+        ]);
+
+        Http::fake([
+            '*:generateContent' => Http::response([
+                'candidates' => [[
+                    'content' => ['parts' => [['text' => "```json\n{$json}\n```"]]],
+                ]],
+            ], 200),
+        ]);
+
+        $this->actingAs($admin)
+            ->postJson('/api/admin/products/ai/description', ['name' => 'Kệ tivi gỗ sồi'])
+            ->assertOk()
+            ->assertJsonPath('data.focus_keyword', 'kệ tivi');
+    }
 }
