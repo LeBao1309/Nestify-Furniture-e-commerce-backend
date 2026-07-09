@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Tests\Feature\RoomScene;
 
+use App\Models\ProductVariant;
 use App\Models\RoomScene;
+use App\Models\RoomSceneItem;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -26,15 +28,25 @@ class ShowRoomSceneTest extends TestCase
 
     public function test_owner_can_view_own_private_scene(): void
     {
-        $user  = User::factory()->verified()->create();
-        $scene = RoomScene::factory()->create(['user_id' => $user->id]);
+        $user    = User::factory()->verified()->create();
+        $scene   = RoomScene::factory()->create(['user_id' => $user->id]);
+        $variant = ProductVariant::factory()->create(['price' => 500000]);
+        RoomSceneItem::factory()->create(['room_scene_id' => $scene->id, 'variant_id' => $variant->id]);
 
         $this->actingAs($user)
             ->getJson("/api/room-scenes/{$scene->id}")
             ->assertOk()
             ->assertJsonPath('data.id', $scene->id)
+            // Scene items now carry name + price (bill-of-materials needs them).
+            ->assertJsonPath('data.items.0.variant.price', 500000.0)
             ->assertJsonStructure([
-                'data' => ['id', 'name', 'description', 'width', 'depth', 'height', 'is_public', 'share_token', 'items', 'created_at'],
+                'data' => [
+                    'id', 'name', 'description', 'width', 'depth', 'height', 'is_public', 'share_token',
+                    'items' => [
+                        ['id', 'variant' => ['id', 'sku', 'name', 'price', 'model_3d_url'], 'position', 'rotation', 'scale'],
+                    ],
+                    'created_at',
+                ],
             ]);
     }
 

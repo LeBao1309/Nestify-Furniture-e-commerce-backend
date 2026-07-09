@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Tests\Feature\RoomScene;
 
+use App\Models\ProductVariant;
 use App\Models\RoomScene;
+use App\Models\RoomSceneItem;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -82,11 +84,15 @@ class ShareRoomSceneTest extends TestCase
 
     public function test_anyone_can_view_public_scene_by_token_without_auth(): void
     {
-        $scene = RoomScene::factory()->public()->create();
+        $scene   = RoomScene::factory()->public()->create();
+        $variant = ProductVariant::factory()->create(['price' => 900000]);
+        RoomSceneItem::factory()->create(['room_scene_id' => $scene->id, 'variant_id' => $variant->id]);
 
         $this->getJson("/api/room-scenes/share/{$scene->share_token}")
             ->assertOk()
-            ->assertJsonPath('data.id', $scene->id);
+            ->assertJsonPath('data.id', $scene->id)
+            // Shared scene items carry price too (unblocks the shared-page list).
+            ->assertJsonPath('data.items.0.variant.price', 900000.0);
     }
 
     public function test_unknown_share_token_returns_not_found(): void

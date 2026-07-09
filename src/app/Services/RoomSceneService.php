@@ -30,7 +30,7 @@ class RoomSceneService
     public function listForUser(User $user): LengthAwarePaginator
     {
         return $user->roomScenes()
-            ->with('items.variant')
+            ->with('items.variant.product.media')
             ->latest()
             ->paginate(10);
     }
@@ -55,7 +55,7 @@ class RoomSceneService
                 $scene->items()->create($item);
             }
 
-            return $scene->load('items.variant');
+            return $scene->load('items.variant.product.media');
         });
     }
 
@@ -67,7 +67,7 @@ class RoomSceneService
      */
     public function findForUser(int $id, User $user): RoomScene
     {
-        $scene = RoomScene::with('items.variant')->findOrFail($id);
+        $scene = RoomScene::with('items.variant.product.media')->findOrFail($id);
 
         if ($scene->user_id !== $user->id && ! $scene->is_public) {
             throw new ForbiddenException('Bạn không có quyền xem scene này.');
@@ -81,7 +81,7 @@ class RoomSceneService
      */
     public function findByToken(string $token): RoomScene
     {
-        return RoomScene::with('items.variant')
+        return RoomScene::with('items.variant.product.media')
             ->where('share_token', $token)
             ->where('is_public', true)
             ->firstOrFail();
@@ -105,7 +105,7 @@ class RoomSceneService
                 }
             }
 
-            return $scene->load('items.variant');
+            return $scene->load('items.variant.product.media');
         });
     }
 
