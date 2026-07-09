@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Tests\Feature\RoomScene;
 
+use App\Models\ProductVariant;
 use App\Models\RoomScene;
+use App\Models\RoomSceneItem;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -36,6 +38,22 @@ class ListRoomScenesTest extends TestCase
                 'meta' => ['pagination' => ['total', 'page', 'last_page', 'per_page']],
             ])
             ->assertJsonPath('meta.pagination.total', 3);
+    }
+
+    public function test_listed_scene_items_include_name_and_price(): void
+    {
+        $user    = User::factory()->verified()->create();
+        $scene   = RoomScene::factory()->create(['user_id' => $user->id]);
+        $variant = ProductVariant::factory()->create(['price' => 750000]);
+        RoomSceneItem::factory()->create(['room_scene_id' => $scene->id, 'variant_id' => $variant->id]);
+
+        $this->actingAs($user)
+            ->getJson('/api/room-scenes')
+            ->assertOk()
+            ->assertJsonPath('data.0.items.0.variant.price', 750000.0)
+            ->assertJsonStructure([
+                'data' => [['items' => [['variant' => ['id', 'sku', 'name', 'price', 'model_3d_url']]]]],
+            ]);
     }
 
     public function test_list_does_not_include_other_users_scenes(): void

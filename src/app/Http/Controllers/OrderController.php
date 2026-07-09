@@ -8,6 +8,7 @@ use App\DTOs\OrderCreateDTO;
 use App\Exceptions\InsufficientStockException;
 use App\Exceptions\VoucherExhaustedException;
 use App\Exceptions\VoucherNotApplicableException;
+use App\Http\Requests\Order\CancelOrderRequest;
 use App\Http\Requests\Order\CreateOrderRequest;
 use App\Http\Resources\OrderResource;
 use App\Services\OrderService;
@@ -79,11 +80,13 @@ class OrderController extends Controller
     }
 
     /**
-     * POST /api/orders/{id}/cancel — cancel a pending_payment order.
+     * POST /api/orders/{id}/cancel — owner cancels their order before it ships
+     * (pending_payment/paid/processing). A captured online payment is refunded
+     * (recorded; payout stays manual).
      */
-    public function cancel(Request $request, int $id): JsonResponse
+    public function cancel(CancelOrderRequest $request, int $id): JsonResponse
     {
-        $order = $this->service->cancel($id, $request->user());
+        $order = $this->service->cancel($id, $request->user(), $request->validated('reason'));
 
         return response()->json(['data' => new OrderResource($order)]);
     }

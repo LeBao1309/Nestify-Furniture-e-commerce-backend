@@ -7,6 +7,7 @@ namespace App\Http\Controllers\Admin;
 use App\DTOs\MediaUploadDTO;
 use App\Exceptions\MediaUploadException;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Admin\AttachMediaRequest;
 use App\Http\Requests\Admin\UploadMediaRequest;
 use App\Http\Resources\ProductMediaResource;
 use App\Models\Product;
@@ -14,6 +15,7 @@ use App\Models\ProductMedia;
 use App\Services\MediaService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -84,9 +86,78 @@ class ProductMediaController extends Controller
             ], 403);
         }
 
-        $this->service->delete($media);
+        // Decision: detach() only removes the junction row — the reusable
+        // MediaAsset (and its Cloudinary file) survive, since it may be
+        // referenced elsewhere (another product, another variant, a category).
+        $this->service->detach($media);
 
         return response()->json(null, 204);
+    }
+
+    /**
+     * POST /api/admin/products/{product}/media/attach
+     *
+     * Attach one or more existing Media Library assets to a product, appended
+     * after the current max sort_order, optionally tagged to a variant.
+     *
+     * @return JsonResponse  200 with the product's full refreshed media list.
+     */
+    public function attach(AttachMediaRequest $request, Product $product): JsonResponse
+    {
+        $variantId = $request->validated('variant_id');
+
+        $this->service->attachToProduct(
+            $product,
+            $request->validated('media_asset_ids'),
+            $variantId !== null ? (int) $variantId : null,
+        );
+
+        $media = $product->media()->orderBy('sort_order')->get();
+
+        return response()->json([
+            'data' => ProductMediaResource::collection($media),
+        ]);
+    }
+
+    /**
+     * PATCH /api/admin/products/{product}/media/{media}
+     *
+     * Re-tag a media item to a variant (or back to agnostic). `variant_id` must
+     * be present in the body (nullable): null = agnostic, or a variant of THIS
+     * product. A variant from another product → 422.
+     *
+     * @return JsonResponse  200 with the updated resource, 403 if media belongs
+     *                       to another product, 422 on invalid variant_id.
+     */
+    public function update(Request $request, Product $product, ProductMedia $media): JsonResponse
+    {
+        // Ownership check — mirror destroy(): explicit, auditable gate.
+        if ($media->product_id !== $product->id) {
+            return response()->json([
+                'error' => [
+                    'code'    => 'FORBIDDEN',
+                    'message' => 'Media này không thuộc sản phẩm được chỉ định.',
+                ],
+            ], 403);
+        }
+
+        $data = $request->validate([
+            'variant_id' => [
+                'present',
+                'nullable',
+                'integer',
+                Rule::exists('product_variants', 'id')->where('product_id', $product->id),
+            ],
+        ], [
+            'variant_id.present' => 'Thiếu variant_id.',
+            'variant_id.exists'  => 'Phiên bản không thuộc sản phẩm này.',
+        ]);
+
+        $media->update(['variant_id' => $data['variant_id']]);
+
+        return response()->json([
+            'data' => new ProductMediaResource($media->fresh()),
+        ]);
     }
 
     /**

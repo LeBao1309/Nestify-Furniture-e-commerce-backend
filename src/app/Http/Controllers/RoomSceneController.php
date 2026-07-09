@@ -9,6 +9,7 @@ use App\DTOs\UpdateRoomSceneDTO;
 use App\Http\Requests\RoomScene\ConvertToOrderRequest;
 use App\Http\Requests\RoomScene\StoreRoomSceneRequest;
 use App\Http\Requests\RoomScene\UpdateRoomSceneRequest;
+use App\Http\Resources\CartResource;
 use App\Http\Resources\OrderResource;
 use App\Http\Resources\RoomSceneResource;
 use App\Services\RoomSceneService;
@@ -128,5 +129,27 @@ class RoomSceneController extends Controller
         $order = $this->service->convertToOrder($scene, $request->user(), (int) $request->validated('address_id'));
 
         return response()->json(['data' => new OrderResource($order)], 201);
+    }
+
+    /**
+     * Planner → Cart handoff: add the saved scene's placed items to the cart,
+     * each tagged with this scene so the Cart can show its "confirmed fit" callback.
+     */
+    public function addToCart(Request $request, int $id): JsonResponse
+    {
+        $scene = $request->user()->roomScenes()->with('items')->find($id);
+
+        if (! $scene) {
+            return response()->json([
+                'error' => ['code' => 'NOT_FOUND', 'message' => 'Phòng thiết kế không tồn tại.'],
+            ], 404);
+        }
+
+        $result = $this->service->addSceneToCart($scene, $request->user());
+
+        return response()->json([
+            'data' => new CartResource($result['cart']),
+            'meta' => ['skipped' => $result['skipped']],
+        ], 200, [], JSON_PRESERVE_ZERO_FRACTION | JSON_UNESCAPED_SLASHES);
     }
 }

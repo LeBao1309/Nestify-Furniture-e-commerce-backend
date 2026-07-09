@@ -99,10 +99,10 @@ Error responses use `{ "error": { "code", "message", "details"? } }`. See
 - **Errors:** `422 RESET_FAILED` (invalid/expired token)
 
 #### `POST /api/auth/verify-email` — Consume an email-verification link
-- **Auth:** none
-- **Request:** verification token/hash (link payload)
+- **Auth:** none (public; `throttle:auth`)
+- **Request:** `id` · `expires` (unix ts) · `signature` — the FE verify page forwards **all** query params from the link `FRONTEND_URL/verify-email?id=&expires=&signature=` verbatim. Signature = HMAC-SHA256 of `id|email|expires` keyed by `APP_KEY`, TTL 60'. (Idempotent: verifying an already-verified user still returns 200.)
 - **Response:** `200` `{ "data": { "message": "string" } }`
-- **Errors:** `403 INVALID_LINK`
+- **Errors:** `403 INVALID_LINK` (bad/forged signature) · `403 LINK_EXPIRED` (past `expires`) · `404` (unknown id) · `422` (missing params)
 
 ---
 
@@ -132,7 +132,7 @@ Error responses use `{ "error": { "code", "message", "details"? } }`. See
 #### `GET /api/products/{slug}` — Product detail with variants
 - **Auth:** none
 - **Request:** none
-- **Response:** `200` `{ "data": ProductResource }` (incl. `meta_title`, `meta_description`, `focus_keyword`, `variant_options`) with `variants: [ProductVariantResource]` and `media: [ProductMediaResource]` populated. `ProductVariantResource`: `id, sku, name, attributes, price, available_stock, model_3d_url, is_active`. `ProductMediaResource`: `id, product_id, url, type ("image"|"video"), sort_order`
+- **Response:** `200` `{ "data": ProductResource }` (incl. `meta_title`, `meta_description`, `focus_keyword`, `variant_options`) with `variants: [ProductVariantResource]` and `media: [ProductMediaResource]` populated. `ProductVariantResource`: `id, sku, name, attributes, price, available_stock, model_3d_url, is_active`. `ProductMediaResource`: `id, product_id, variant_id, media_asset_id, url, type ("image"|"video"), sort_order` — `url`/`type` are sourced from the underlying reusable `MediaAsset` (see Media Library below); `cloudinary_id` is never exposed
   - `variant_options` (Shopify-style option definitions, default `[]`): `[{ name: string, type: "text"|"color", values: [{ label: string, hex?: string }] }]` — `hex` required when `type=color` (`/^#([0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})$/`). Each `variant.attributes` maps `{ optionName: label }` (e.g. `{"Màu sắc":"Đỏ","Kích thước":"S"}`); the variant `name` is auto-derived from those labels joined `" / "` in option order. Legacy products keep `variant_options: []` and free-form variant names (storefront falls back to a flat variant button list).
 - **Errors:** `404 NOT_FOUND`
 
@@ -148,13 +148,13 @@ Error responses use `{ "error": { "code", "message", "details"? } }`. See
 #### `GET /api/cart` — Current user's cart
 - **Auth:** Sanctum + verified
 - **Request:** none
-- **Response:** `200` `{ "data": CartResource }` — `CartResource`: `id, items: [CartItemResource], total`. `CartItemResource`: `id, variant: ProductVariantResource, quantity, unit_price_snapshot, subtotal`. In cart/wishlist responses the nested `ProductVariantResource` additionally carries `product_name`, `product_slug`, and `thumbnail` (first product image URL, or `null`) so line items can render a thumbnail + link to `/p/{product_slug}`. These three fields are only present when the variant's parent product is eager-loaded (cart + wishlist); they are absent in the product-detail `variants` array.
+- **Response:** `200` `{ "data": CartResource }` — `CartResource`: `id, items: [CartItemResource], total`. `CartItemResource`: `id, variant: ProductVariantResource, room, quantity, unit_price_snapshot, subtotal`. `room` is `{ id, name }` **only** when the line item was added from a saved Room Planner scene (via the scene→cart handoff), else absent — the storefront shows an "imagined" room-fit callback for room-tagged items and neutral copy otherwise. In cart/wishlist responses the nested `ProductVariantResource` additionally carries `product_name`, `product_slug`, and `thumbnail` (first product image URL, or `null`) so line items can render a thumbnail + link to `/p/{product_slug}`. These three fields are only present when the variant's parent product is eager-loaded (cart + wishlist); they are absent in the product-detail `variants` array.
 
 #### `POST /api/cart/items` — Add a variant to the cart
 - **Auth:** Sanctum + verified
-- **Request:** `variant_id: integer, required, exists:product_variants,id` · `quantity: integer, required, min:1, max:100`
+- **Request:** `variant_id: integer, required, exists:product_variants,id` · `quantity: integer, required, min:1, max:100` · `room_scene_id: integer, nullable` (must be a room scene owned by the caller; tags the line item with that room so the cart can show its "confirmed fit" callback). On merge into an existing line, a non-null `room_scene_id` overwrites the tag (latest room wins); a null/omitted value leaves any existing tag intact.
 - **Response:** `200` `{ "data": CartResource }`
-- **Errors:** `404 PRODUCT_NOT_FOUND` · `409 INSUFFICIENT_STOCK` (`details: {variant_id, requested, available}`)
+- **Errors:** `404 PRODUCT_NOT_FOUND` · `409 INSUFFICIENT_STOCK` (`details: {variant_id, requested, available}`) · `422 VALIDATION_FAILED` (e.g. `room_scene_id` not owned by the caller)
 
 #### `PATCH /api/cart/items/{id}` — Update line-item quantity
 - **Auth:** Sanctum + verified (own)
@@ -235,11 +235,13 @@ Error responses use `{ "error": { "code", "message", "details"? } }`. See
 - **Response:** `200` `{ "data": { "payment_url": "string", "gateway": "payos", "expires_at": "ISO8601" } }`
 - **Errors:** `409 ORDER_ALREADY_PAID` (order is not `pending_payment`) · `422 VALIDATION_FAILED` · `429 RATE_LIMITED`
 
-#### `POST /api/orders/{id}/cancel` — Cancel an order while `pending_payment`
-- **Auth:** Sanctum + verified (own)
-- **Request:** none
+#### `POST /api/orders/{id}/cancel` — Owner cancels an order **before it ships**
+- **Auth:** Sanctum + verified (own order only)
+- **Cancellable statuses:** `pending_payment`, `paid`, `processing`. `shipped`/`delivered`/`cancelled` → `422`.
+- **Request:** `reason` — `nullable, string, max:500` (customer's cancellation reason, stored in audit).
+- **Behavior:** reverses inventory (release reservation / restock) + releases voucher. If the order had a **captured online payment** (PayOS paid), a **full refund is recorded** (payment→`refunded`) and refund staff are emailed to return the money manually via PayOS (no auto-refund). COD orders have no payment → nothing refunded. FE should warn the user about the refund when `status==='paid'` (or `processing`+`payment_method==='payos'`).
 - **Response:** `200` `{ "data": OrderResource }` — `status` becomes `cancelled`
-- **Errors:** `404 NOT_FOUND` · `409` (order no longer `pending_payment`)
+- **Errors:** `404 NOT_FOUND` · `403` (not the owner) · `422` (status không cho hủy — shipped/delivered/cancelled) · `422 VALIDATION_FAILED` (reason > 500)
 
 > The payment gateway callback (`POST /api/webhooks/payment/payos`) is server-to-server only — FE never calls it.
 
@@ -321,10 +323,12 @@ voucher-listing endpoint; voucher CRUD is admin-only (see Admin/Vouchers).
 ### Room Scenes (3D design)
 
 > **FE consumption status (Room Planner MVP):** the FE 3D editor (`/room-planner`, `features/roomPlanner`) consumes
-> **`GET /room-scenes/{id}`**, **`POST /room-scenes`** and **`PATCH /room-scenes/{id}`** only. On `PATCH`, sending `items`
+> **`GET /room-scenes/{id}`**, **`POST /room-scenes`**, **`PATCH /room-scenes/{id}`** and **`POST /room-scenes/{id}/add-to-cart`**.
+> On `PATCH`, sending `items`
 > **replaces** all placed items (delete + recreate) — the editor state is the source of truth, no per-item diff. Which products
 > are placeable is driven by **`model_3d_url`** on `ProductVariantResource`: only variants with a real `.glb` show in the catalog
-> tray (`GET /products` already eager-loads active variants). **List**, **share** (`/share`, `share/{token}`) and
+> tray (`GET /products` already eager-loads active variants). The planner's **"Thêm vào giỏ"** saves the scene then calls
+> **add-to-cart** (Planner→Cart handoff). **List**, **share** (`/share`, `share/{token}`) and
 > **convert-to-order** exist on the BE but are **not yet consumed by the FE** (deferred past MVP).
 
 #### `GET /api/room-scenes` — List the user's own scenes (offset pagination)
@@ -373,6 +377,12 @@ voucher-listing endpoint; voucher CRUD is admin-only (see Admin/Vouchers).
 - **Response:** `201` `{ "data": OrderResource }` — replaces the user's cart with the scene's items before creating the order (`source: "scene"`)
 - **Errors:** `404 NOT_FOUND` · `409 INSUFFICIENT_STOCK` · `422 VALIDATION_FAILED`
 
+#### `POST /api/room-scenes/{id}/add-to-cart` — Add a saved scene's placed items to the cart (Planner→Cart handoff)
+- **Auth:** Sanctum + verified (own)
+- **Request:** none
+- **Response:** `200` `{ "data": CartResource, "meta": { "skipped": string[] } }` — adds each placed item (aggregating duplicate placements into `quantity` by variant) tagged with this scene so each line's `room` field is populated. Does **not** clear the cart (unlike convert-to-order). **Best-effort:** items whose stock is insufficient are skipped and their product names returned in `meta.skipped` (the rest still go in); `meta.skipped: []` means everything was added.
+- **Errors:** `404 NOT_FOUND` (scene missing or not owned)
+
 ---
 
 ### AI Chat
@@ -400,12 +410,13 @@ voucher-listing endpoint; voucher CRUD is admin-only (see Admin/Vouchers).
 Requires `auth:sanctum` + permission `manage_categories`.
 
 #### `GET /api/admin/categories` — List categories
-- **Response:** `200` `{ "data": [CategoryResource] }`
+- **Response:** `200` `{ "data": [CategoryResource] }` — `CategoryResource` now also includes `media_asset_id` (nullable, the linked library asset's id, if any).
 
 #### `POST /api/admin/categories` — Create a category
-- **Request:** `name: string, required, max:255` · `slug: string, required, max:255, alpha_dash, unique` · `parent_id: integer, optional, exists:categories,id` · `image_url: string, optional, url, max:500`
+- **Request:** `name: string, required, max:255` · `slug: string, required, max:255, alpha_dash, unique` · `parent_id: integer, optional, exists:categories,id` · `image_url: string, optional, url, max:500` · `image_public_id: string, optional, max:255` · `media_asset_id: integer, optional, nullable, exists:media_assets,id`
 - **Response:** `201` `{ "data": CategoryResource }`
 - **Errors:** `422 VALIDATION_FAILED`
+- **Note (Media Library):** `media_asset_id` points the category image at a library asset (`null` detaches it). `CategoryResource.image_url` reads through the linked asset first, falling back to the legacy `image_url` column when no asset is set — the storefront contract is unchanged. The legacy `image_url`/`image_public_id` fields are still accepted for backward compat (the direct-upload category path was not retired).
 
 #### `PATCH /api/admin/categories/{id}` — Update a category
 - **Request:** same fields, all optional
@@ -436,9 +447,28 @@ Requires `auth:sanctum` + permission `manage_products`.
 - **Errors:** `404 NOT_FOUND` · `422 VALIDATION_FAILED`
 
 #### `POST /api/admin/products/ai/description` — AI draft of SEO description + meta (perm: `manage_products`, `throttle:ai`)
-- **Request:** `name: string, required, max:255` · `category: string, optional, max:255` · `keyword: string, optional, max:100` · `attributes: object, optional`
-- **Response:** `200` `{ "data": { "description": string(HTML), "meta_title": string, "meta_description": string, "focus_keyword": string } }` — a draft the admin reviews/edits before saving; FE still sanitizes the HTML.
-- **Errors:** `422 VALIDATION_FAILED` · `503 AI_SERVICE_UNAVAILABLE` (Gemini down/malformed) · `429` (throttle)
+- **Request:** `name: string, required, max:255` · `category: string, optional, max:255` · `keyword: string, optional, max:100` · `attributes: object, optional` · `field: string, optional, in:all,description,meta_title,meta_description` (default `all`) · `description: string, optional` (current draft HTML — used as context when drafting a single field so the title/meta track real content) · `tone: string, optional, in:sang_trong,than_thien,toi_gian` (default `sang_trong`, applied to any generation) · `count: integer, optional, min:1, max:3` (default `1`; >1 returns multiple full-draft variations) · `image_urls: array of url, optional, max:4` (product photos used as visual context — the model grounds the copy in them; server only fetches https URLs on the Cloudinary host allowlist with redirects disabled (SSRF guard), others skipped).
+- **Response:** `200` `{ "data": {...} }`.
+  - `count=1` (default) + `field=all` (or omitted): `{ "description": string(HTML), "meta_title": string, "meta_description": string, "focus_keyword": string }`.
+  - `count=1` + single `field`: **only that key** (e.g. `field=meta_title` → `{ "meta_title": string }`).
+  - `count>1`: `{ "drafts": [ { "description", "meta_title", "meta_description", "focus_keyword" }, … ] }` — the admin picks one. (`field` is ignored when `count>1`.)
+  - A draft the admin reviews/edits before saving; FE still sanitizes the HTML.
+- **Errors:** `422 VALIDATION_FAILED` (incl. invalid `field`/`tone`/`count`) · `503 AI_SERVICE_UNAVAILABLE` (Gemini down/malformed) · `429` (throttle)
+- **Note:** generation runs on `gemini-2.5-flash` with thinking disabled (`thinkingBudget=0`) + `maxOutputTokens=4096` — thinking tokens otherwise starve the JSON output and truncate it.
+
+#### Bulk SEO generation + review (perm: `manage_products`)
+Sinh mô tả + meta SEO cho nhiều SP cùng lúc **qua queue**; kết quả đáp vào bảng staging `product_seo_drafts` (không chạm SP thật) để admin duyệt từng SP. Mỗi SP một job trong 1 `Bus::batch`; pace bởi RateLimited `ai-seo` 10/phút + backoff `[30,60,120]` khi 429. Job dùng `field=all` với ảnh SP (Cloudinary) làm ngữ cảnh.
+
+- **`POST /api/admin/products/seo/bulk`** — xếp hàng sinh SEO.
+  - **Request:** `scope: string, required, in:missing,selected` · `product_ids: array, required_if:scope=selected, max:200` · `product_ids.*: integer, exists:products,id`.
+  - `missing` = SP `active` có `meta_title` HOẶC `meta_description` null; cả 2 scope đều **bỏ SP đã có draft `pending`** (không sinh trùng).
+  - **Response:** `200` `{ "data": { "batch_id": string|null, "queued": int } }` (rỗng → `batch_id:null, queued:0`, không dispatch).
+- **`GET /api/admin/products/seo/drafts?status=pending|failed`** (default `pending`) — bản nháp chờ duyệt. Offset pagination (20/trang). Mỗi item: `id, product_id, product_name, thumbnail (url|null), status, description, meta_title, meta_description, focus_keyword, error, generated_at`.
+- **`GET /api/admin/products/seo/bulk/{batchId}`** — tiến độ batch: `{ "data": { id, total, pending, processed, failed, finished } }`. `404` nếu không thấy batch. (FE poll mỗi 3s tới `finished`.)
+- **`POST /api/admin/products/{product}/seo/draft/apply`** — ghi các field **có giá trị** của draft lên product, draft → `applied`. **Response:** `{ "data": { product_id, status:"applied" } }`. `404` nếu không có draft (hoặc đã applied).
+- **`POST /api/admin/products/{product}/seo/draft/dismiss`** — draft → `dismissed`. **Response:** `{ "data": { product_id, status:"dismissed" } }`. `404` nếu không có draft.
+- **Errors:** `422 VALIDATION_FAILED` · `403` (thiếu quyền) · `404 NOT_FOUND`.
+- **Yêu cầu vận hành:** cần queue worker (`queue:work`) chạy — prod đã có trong `docker-compose.prod.yml`.
 
 #### `DELETE /api/admin/products/{id}` — Archive a product
 - **Response:** `204 No Content`
@@ -463,21 +493,54 @@ Requires `auth:sanctum` + permission `manage_products`.
 - **Response:** `200` `{ "data": ProductVariantResource }`
 - **Errors:** `404 NOT_FOUND` (variant) · `422 VALIDATION_FAILED`
 
-#### `POST /api/admin/products/{product}/media` — Upload product media
+#### `POST /api/admin/products/{product}/media` — Upload product media (upload-and-attach)
 - **Request:** multipart — `type: string, required, in:image,video` · `file: file, required` (images: `jpg,jpeg,png,webp` max 5MB; video: `mp4,mov,webm` max 100MB)
 - **Response:** `201` `{ "data": ProductMediaResource }`
 - **Errors:** `404 NOT_FOUND` (product) · `422 VALIDATION_FAILED`
+- **Note:** since the Media Library, this now uploads to the library first (creating a `MediaAsset`) then attaches it to the product — the asset also becomes reusable/visible in the library.
+
+#### `POST /api/admin/products/{product}/media/attach` — Attach existing library assets
+- **Request:** `{ "media_asset_ids": int[] (required, each exists:media_assets,id), "variant_id"?: int|null (must belong to this product) }`
+- **Response:** `200` `{ "data": [ProductMediaResource] }` — the product's full ordered media list, with the newly attached assets appended after the current max `sort_order`.
+- **Errors:** `404 NOT_FOUND` (product) · `422 VALIDATION_FAILED` (unknown `media_asset_id` or `variant_id` belonging to another product)
 
 #### `PATCH /api/admin/products/{product}/media/reorder` — Reorder product media
 - **Request:** `media_order: array` of `{ id, sort_order }`
 - **Response:** `200` `{ "data": [ProductMediaResource] }`
 - **Errors:** `404 NOT_FOUND` · `422 VALIDATION_FAILED`
 
-#### `DELETE /api/admin/products/{product}/media/{media}` — Remove product media
+#### `DELETE /api/admin/products/{product}/media/{media}` — Detach product media
 - **Response:** `204 No Content`
 - **Errors:** `404 NOT_FOUND`
+- **Note:** since the Media Library, this **detaches only** — it deletes the `product_media` attachment row and leaves the reusable `MediaAsset` (and its Cloudinary file) intact, since it may still be referenced elsewhere (another product/variant, a category).
 
 > Note: `GET /api/admin/products/{id}` **is** implemented (returns the product with `category`, `variants`, `media`) — used by the admin edit page on deep-link/refresh. `GET /api/admin/categories/{id}` is intentionally **not** registered (`apiResource(...)->except(['show'])`); the FE never needs it.
+
+---
+
+### Admin / Media Library
+
+Requires `auth:sanctum` + permission `manage_products`. Reusable, site-wide asset store — the
+same uploaded image/video can be attached to many products/variants/categories instead of
+uploading a fresh copy each time. `MediaAssetResource`: `id, url, type ("image"|"video"), alt_text, width, height, bytes, original_filename, usage_count, created_at` — `cloudinary_id` is never exposed.
+
+#### `GET /api/admin/media` — List library assets (offset pagination)
+- **Query:** `type: string, optional, in:image,video` · `search: string, optional` (matches `original_filename` or `alt_text`) · `unused: bool, optional` (`1`/`true` → only assets with `usage_count === 0`) · `page: integer, optional`
+- **Response:** `200` `{ "data": [MediaAssetResource], "meta": { "pagination": { "total", "page", "last_page", "per_page" } } }` — 24/page, newest first.
+
+#### `POST /api/admin/media` — Upload a new asset to the library
+- **Request:** multipart — `type: string, required, in:image,video` · `file: file, required` (images: `jpg,jpeg,png,webp` max 5MB; video: `mp4,mov,webm` max 100MB) · `alt_text: string, optional, max:255`
+- **Response:** `201` `{ "data": MediaAssetResource }`
+- **Errors:** `422 VALIDATION_FAILED` · `503 MEDIA_UPLOAD_FAILED` (Cloudinary down)
+
+#### `PATCH /api/admin/media/{asset}` — Update an asset's alt text
+- **Request:** `alt_text: string, present, nullable, max:255`
+- **Response:** `200` `{ "data": MediaAssetResource }`
+- **Errors:** `404 NOT_FOUND` · `422 VALIDATION_FAILED`
+
+#### `DELETE /api/admin/media/{asset}` — Hard-delete an asset
+- **Response:** `204 No Content` when unused (Cloudinary file + row deleted)
+- **Errors:** `404 NOT_FOUND` · `409 MEDIA_IN_USE` with `error.details.usage_count` when the asset is still referenced by any product attachment or category (delete is blocked — detach it from all usages first)
 
 ---
 
@@ -588,21 +651,22 @@ stateDiagram-v2
     [*] --> pending_payment: create (payment_method=payos)
     [*] --> processing: create (payment_method=cod, inventory committed)
     pending_payment --> paid: payment success
-    pending_payment --> cancelled: timeout 30min / user cancel
+    pending_payment --> cancelled: timeout 30min / customer or admin cancel
     paid --> processing: admin confirm
     processing --> shipped
     shipped --> delivered
-    paid --> cancelled: admin cancel (refund)
-    processing --> cancelled: admin cancel (restock)
+    paid --> cancelled: customer/admin cancel (refund recorded + restock)
+    processing --> cancelled: customer/admin cancel (restock; refund if paid online)
     cancelled --> [*]
     delivered --> [*]
 ```
 
 COD note: a `cod` order is created directly in `processing` with inventory **committed** at
 placement (stock decremented, reservation released — same as a PayOS payment success). It has no
-online payment step. Customer self-cancel still applies only to `pending_payment` orders; a COD
-(`processing`) order can be cancelled by an admin, which restocks inventory and releases the
-voucher.
+online payment step. **Customer self-cancel is allowed before shipping** (`pending_payment`,
+`paid`, `processing`): it restocks inventory + releases the voucher, and for an order paid online
+it **records a full refund** (money returned manually by an admin via PayOS). `shipped`/`delivered`
+cannot be cancelled by the customer. An admin can also cancel via the status-transition endpoint.
 
 ### Payment
 

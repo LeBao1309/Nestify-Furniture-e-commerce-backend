@@ -80,7 +80,12 @@ class ChatbotService
                 ['role' => 'user', 'parts' => [['text' => $message]]],
             ],
             'generationConfig' => [
-                'maxOutputTokens' => 500,
+                // gemini-2.5-flash bills "thinking" tokens against maxOutputTokens; left
+                // on they starve the reply (empty text → fallback). Q&A over supplied
+                // context needs no deep reasoning, so disable thinking and give the
+                // answer room. Same fix as ProductDescriptionGenerator.
+                'thinkingConfig' => ['thinkingBudget' => 0],
+                'maxOutputTokens' => 1024,
             ],
         ]);
 

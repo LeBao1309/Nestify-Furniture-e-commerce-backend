@@ -13,11 +13,10 @@ class RoomSceneItemResource extends JsonResource
     {
         return [
             'id' => $this->id,
-            'variant' => [
-                'id'           => $this->variant->id,
-                'sku'          => $this->variant->sku,
-                'model_3d_url' => $this->variant->model_3d_url,
-            ],
+            // Reuse ProductVariantResource so scene items carry name/price/thumbnail
+            // (needed for the planner bill-of-materials and the shared-scene view).
+            // It exposes thumbnail via asset->url — cloudinary_id is never serialized.
+            'variant' => new ProductVariantResource($this->whenLoaded('variant')),
             'position' => [
                 'x' => $this->pos_x,
                 'y' => $this->pos_y,

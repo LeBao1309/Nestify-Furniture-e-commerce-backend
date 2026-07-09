@@ -14,6 +14,10 @@ class CartItemResource extends JsonResource
         return [
             'id'                  => $this->id,
             'variant'             => new ProductVariantResource($this->whenLoaded('variant')),
+            'room'                => $this->whenLoaded('room', fn () => [
+                'id'   => $this->room->id,
+                'name' => $this->room->name,
+            ]),
             'quantity'            => $this->quantity,
             'unit_price_snapshot' => (float) $this->unit_price_snapshot,
             'subtotal'            => (float) ($this->unit_price_snapshot * $this->quantity),

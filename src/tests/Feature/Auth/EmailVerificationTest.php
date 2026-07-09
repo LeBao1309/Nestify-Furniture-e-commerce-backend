@@ -17,9 +17,15 @@ class EmailVerificationTest extends TestCase
 {
     use RefreshDatabase;
 
-    private function verifyPayload(User $user, ?string $hash = null): array
+    private function verifyPayload(User $user, ?int $expires = null, ?string $signature = null): array
     {
-        return ['id' => $user->id, 'hash' => $hash ?? sha1($user->email)];
+        $expires ??= now()->addHour()->timestamp;
+
+        return [
+            'id'        => $user->id,
+            'expires'   => $expires,
+            'signature' => $signature ?? VerifyEmailNotification::signature($user->id, $user->email, $expires),
+        ];
     }
 
     public function test_register_sends_the_verification_notification(): void
@@ -59,13 +65,40 @@ class EmailVerificationTest extends TestCase
         Event::assertDispatched(Verified::class);
     }
 
-    public function test_invalid_hash_is_rejected(): void
+    public function test_invalid_signature_is_rejected(): void
     {
         $user = User::factory()->unverified()->create();
 
-        $this->postJson('/api/auth/verify-email', $this->verifyPayload($user, 'wronghash'))
+        $this->postJson('/api/auth/verify-email', $this->verifyPayload($user, signature: 'forged'))
             ->assertStatus(403)
             ->assertJsonPath('error.code', 'INVALID_LINK');
+
+        $this->assertNull($user->fresh()->email_verified_at);
+    }
+
+    public function test_a_forged_link_for_a_known_email_cannot_verify(): void
+    {
+        // The old scheme let anyone who knew the email compute sha1(email); the HMAC
+        // scheme must reject a signature built without the app key.
+        $user = User::factory()->unverified()->create();
+        $expires = now()->addHour()->timestamp;
+        $forged = hash_hmac('sha256', $user->id.'|'.$user->email.'|'.$expires, 'not-the-app-key');
+
+        $this->postJson('/api/auth/verify-email', [
+            'id' => $user->id, 'expires' => $expires, 'signature' => $forged,
+        ])->assertStatus(403)->assertJsonPath('error.code', 'INVALID_LINK');
+
+        $this->assertNull($user->fresh()->email_verified_at);
+    }
+
+    public function test_an_expired_link_is_rejected(): void
+    {
+        $user = User::factory()->unverified()->create();
+        $expiredAt = now()->subMinute()->timestamp;
+
+        $this->postJson('/api/auth/verify-email', $this->verifyPayload($user, expires: $expiredAt))
+            ->assertStatus(403)
+            ->assertJsonPath('error.code', 'LINK_EXPIRED');
 
         $this->assertNull($user->fresh()->email_verified_at);
     }

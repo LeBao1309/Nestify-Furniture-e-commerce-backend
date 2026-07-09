@@ -31,7 +31,7 @@ class CategoryService
         Log::info('CategoryService: fetching category tree');
 
         return Category::root()
-            ->with('children')
+            ->with(['asset', 'children.asset'])
             ->get();
     }
 
@@ -45,7 +45,7 @@ class CategoryService
         Log::info('CategoryService: finding category by slug', ['slug' => $slug]);
 
         return Category::where('slug', $slug)
-            ->with('children')
+            ->with(['asset', 'children.asset'])
             ->firstOrFail();
     }
 
@@ -65,7 +65,7 @@ class CategoryService
         $category = Category::create($data);
         Log::info('CategoryService: category created', ['id' => $category->id, 'name' => $category->name]);
 
-        return $category;
+        return $category->load('asset');
     }
 
     /**
@@ -112,7 +112,7 @@ class CategoryService
             }
         }
 
-        return $category->fresh();
+        return $category->fresh()->load('asset');
     }
 
     /**

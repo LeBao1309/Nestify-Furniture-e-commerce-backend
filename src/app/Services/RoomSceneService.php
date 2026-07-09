@@ -8,6 +8,8 @@ use App\DTOs\CreateRoomSceneDTO;
 use App\DTOs\OrderCreateDTO;
 use App\DTOs\UpdateRoomSceneDTO;
 use App\Exceptions\ForbiddenException;
+use App\Exceptions\InsufficientStockException;
+use App\Models\Cart;
 use App\Models\Order;
 use App\Models\RoomScene;
 use App\Models\User;
@@ -28,7 +30,7 @@ class RoomSceneService
     public function listForUser(User $user): LengthAwarePaginator
     {
         return $user->roomScenes()
-            ->with('items.variant')
+            ->with('items.variant.product.media')
             ->latest()
             ->paginate(10);
     }
@@ -53,7 +55,7 @@ class RoomSceneService
                 $scene->items()->create($item);
             }
 
-            return $scene->load('items.variant');
+            return $scene->load('items.variant.product.media');
         });
     }
 
@@ -65,7 +67,7 @@ class RoomSceneService
      */
     public function findForUser(int $id, User $user): RoomScene
     {
-        $scene = RoomScene::with('items.variant')->findOrFail($id);
+        $scene = RoomScene::with('items.variant.product.media')->findOrFail($id);
 
         if ($scene->user_id !== $user->id && ! $scene->is_public) {
             throw new ForbiddenException('Bạn không có quyền xem scene này.');
@@ -79,7 +81,7 @@ class RoomSceneService
      */
     public function findByToken(string $token): RoomScene
     {
-        return RoomScene::with('items.variant')
+        return RoomScene::with('items.variant.product.media')
             ->where('share_token', $token)
             ->where('is_public', true)
             ->firstOrFail();
@@ -103,7 +105,7 @@ class RoomSceneService
                 }
             }
 
-            return $scene->load('items.variant');
+            return $scene->load('items.variant.product.media');
         });
     }
 
@@ -159,5 +161,39 @@ class RoomSceneService
 
             return $this->orderService->create($dto, $user);
         });
+    }
+
+    /**
+     * Add a saved room scene's placed items into the user's cart (does NOT
+     * clear the cart — this is the review-then-buy handoff, not a direct order).
+     *
+     * Each placed item adds one unit tagged with the scene id; CartService::addItem
+     * merges duplicates by variant, accumulating quantity and carrying the room tag
+     * (see the COALESCE rule there). Best-effort: a variant that can't be fully
+     * stocked is skipped and reported, the rest still go in — a cart is a place to
+     * adjust, unlike convertToOrder which is atomic.
+     *
+     * @return array{cart: Cart, skipped: list<string>}
+     */
+    public function addSceneToCart(RoomScene $scene, User $user): array
+    {
+        $scene->loadMissing('items.variant.product');
+
+        $skipped = [];
+
+        foreach ($scene->items as $item) {
+            try {
+                $this->cartService->addItem($user, $item->variant_id, 1, $scene->id);
+            } catch (InsufficientStockException) {
+                // Dedupe by variant so a doubly-placed short item is named once.
+                $skipped[$item->variant_id] = $item->variant?->product?->name
+                    ?? ('Sản phẩm #' . $item->variant_id);
+            }
+        }
+
+        return [
+            'cart'    => $this->cartService->show($user),
+            'skipped' => array_values($skipped),
+        ];
     }
 }

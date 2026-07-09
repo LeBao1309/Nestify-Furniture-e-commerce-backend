@@ -6,7 +6,9 @@ namespace App\Services;
 
 use App\DTOs\MediaUploadDTO;
 use App\Enums\MediaType;
+use App\Exceptions\MediaInUseException;
 use App\Exceptions\MediaUploadException;
+use App\Models\MediaAsset;
 use App\Models\Product;
 use App\Models\ProductMedia;
 use Cloudinary\Cloudinary;
@@ -33,66 +35,28 @@ class MediaService
     public function __construct(private readonly Cloudinary $cloudinary) {}
 
     /**
-     * Upload a file to Cloudinary and persist the record in `product_media`.
+     * Upload a file to the media library and attach it to a product in one step.
      *
-     * Decision: We do NOT delete the Cloudinary asset if the DB insert fails.
-     * Rationale: a DB transaction failure could be transient, and deleting the
-     * asset immediately risks a race condition with concurrent retries. Orphaned
-     * assets are handled by a scheduled cleanup job (out of scope here).
+     * Decision: since `product_media` became a junction (Media Library refactor),
+     * upload() now delegates to uploadToLibrary() to create the reusable
+     * MediaAsset, then persists a ProductMedia attachment row pointing at it. The
+     * asset holds url/type/cloudinary_id; the attachment holds product/variant/order.
      *
      * @throws MediaUploadException when the Cloudinary API call fails.
      */
     public function upload(MediaUploadDTO $dto): ProductMedia
     {
-        // ── 1. Build upload options ─────────────────────────────────────────
-        $folder = config('cloudinary.folder');
+        $asset = $this->uploadToLibrary($dto->file, $dto->type, null);
 
-        $uploadOptions = [
-            'folder'        => $folder,
-            'resource_type' => 'auto', // Cloudinary auto-detects image vs video
-        ];
-
-        if ($dto->type === MediaType::Image) {
-            // Decision: quality:auto + fetch_format:auto reduce payload size
-            // without manual format negotiation per device/browser.
-            $uploadOptions['transformation'] = [
-                ['quality' => 'auto', 'fetch_format' => 'auto'],
-            ];
-        } else {
-            // Video: quality:auto only — format negotiation left to the player.
-            $uploadOptions['transformation'] = [
-                ['quality' => 'auto'],
-            ];
-        }
-
-        // ── 2. Call Cloudinary ──────────────────────────────────────────────
-        try {
-            $result = $this->cloudinary
-                ->uploadApi()
-                ->upload($dto->file->getRealPath(), $uploadOptions);
-        } catch (\Throwable $e) {
-            // Decision: do NOT log the original filename (PII) — log only the
-            // Cloudinary error message and product context.
-            Log::error('MediaService: Cloudinary upload failed', [
-                'product_id' => $dto->productId,
-                'type'       => $dto->type->value,
-                'error'      => $e->getMessage(),
-            ]);
-
-            throw new MediaUploadException($e->getMessage());
-        }
-
-        // ── 3. Persist in DB (inside transaction) ───────────────────────────
-        return DB::transaction(function () use ($dto, $result) {
+        return DB::transaction(function () use ($dto, $asset) {
             $nextOrder = ProductMedia::where('product_id', $dto->productId)->max('sort_order') ?? -1;
 
             return ProductMedia::create([
-                'product_id'    => $dto->productId,
-                'cloudinary_id' => $result['public_id'],
-                'url'           => $result['secure_url'],
-                'type'          => $dto->type->value,
-                'sort_order'    => $nextOrder + 1,
-            ]);
+                'product_id'     => $dto->productId,
+                'media_asset_id' => $asset->id,
+                'variant_id'     => $dto->variantId,
+                'sort_order'     => $nextOrder + 1,
+            ])->load('asset');
         });
     }
 
@@ -187,37 +151,6 @@ class MediaService
     }
 
     /**
-     * Delete a media record from Cloudinary and from the database.
-     *
-     * Decision: if Cloudinary deletion fails, we log a warning but still delete
-     * the DB record. Rationale: the asset may already be gone (Cloudinary-side
-     * cleanup, manual deletion), and keeping a stale DB record is worse than
-     * having an orphaned Cloudinary asset (which the cron cleanup handles).
-     */
-    public function delete(ProductMedia $media): void
-    {
-        // ── 1. Try to delete from Cloudinary ────────────────────────────────
-        try {
-            $this->cloudinary
-                ->uploadApi()
-                ->destroy($media->cloudinary_id, ['resource_type' => 'auto']);
-        } catch (\Throwable $e) {
-            // Decision: warning (not error) — asset is orphaned but not blocking.
-            Log::warning('MediaService: Cloudinary delete failed — asset may be orphaned', [
-                'cloudinary_id' => $media->cloudinary_id,
-                'media_id'      => $media->id,
-                'error'         => $e->getMessage(),
-            ]);
-            // Intentionally fall through: DB record is deleted regardless.
-        }
-
-        // ── 2. Always delete the DB record ──────────────────────────────────
-        $media->delete();
-
-        Log::info('MediaService: media deleted', ['media_id' => $media->id]);
-    }
-
-    /**
      * Reorder media items for a product.
      *
      * @param  int[]  $orderedIds  Media IDs in the desired display order.
@@ -249,5 +182,98 @@ class MediaService
             'product_id' => $product->id,
             'count'      => count($orderedIds),
         ]);
+    }
+
+    /**
+     * Upload a file to Cloudinary and persist a reusable library asset (no attachment).
+     *
+     * Decision: mirrors upload()'s transformation rules, but returns a bare
+     * MediaAsset — the caller decides separately whether/where to attach it
+     * (see attachToProduct()). This is what makes the asset "reusable".
+     *
+     * @throws MediaUploadException when the Cloudinary API call fails.
+     */
+    public function uploadToLibrary(\Illuminate\Http\UploadedFile $file, MediaType $type, ?string $alt = null): MediaAsset
+    {
+        $opts = $type === MediaType::Image
+            ? ['transformation' => [['quality' => 'auto', 'fetch_format' => 'auto']]]
+            : ['transformation' => [['quality' => 'auto']]];
+
+        try {
+            $result = $this->cloudinary->uploadApi()->upload($file->getRealPath(), array_merge([
+                'folder'        => config('cloudinary.folder'),
+                'resource_type' => 'auto',
+            ], $opts));
+        } catch (\Throwable $e) {
+            Log::error('MediaService: library upload failed', ['type' => $type->value, 'error' => $e->getMessage()]);
+            throw new MediaUploadException($e->getMessage());
+        }
+
+        return MediaAsset::create([
+            'cloudinary_id'     => $result['public_id'],
+            'url'               => $result['secure_url'],
+            'type'              => $type->value,
+            'alt_text'          => $alt,
+            'width'             => $result['width'] ?? null,
+            'height'            => $result['height'] ?? null,
+            'bytes'             => $result['bytes'] ?? null,
+            'original_filename' => $result['original_filename'] ?? $file->getClientOriginalName(),
+        ]);
+    }
+
+    /**
+     * Attach existing library assets to a product, appended after current max sort_order.
+     */
+    public function attachToProduct(Product $product, array $assetIds, ?int $variantId = null): void
+    {
+        DB::transaction(function () use ($product, $assetIds, $variantId) {
+            $next = ProductMedia::where('product_id', $product->id)->max('sort_order') ?? -1;
+            foreach ($assetIds as $assetId) {
+                ProductMedia::create([
+                    'product_id'     => $product->id,
+                    'media_asset_id' => (int) $assetId,
+                    'variant_id'     => $variantId,
+                    'sort_order'     => ++$next,
+                ]);
+            }
+        });
+    }
+
+    /**
+     * Detach: remove the attachment row only. Cloudinary + asset untouched.
+     */
+    public function detach(ProductMedia $attachment): void
+    {
+        $attachment->delete();
+    }
+
+    /** Number of places (product attachments + categories) referencing this asset. */
+    public function usageCount(MediaAsset $asset): int
+    {
+        return $asset->usageCount();
+    }
+
+    /**
+     * Hard-delete an asset: only when unused. Destroys the Cloudinary asset.
+     *
+     * @throws MediaInUseException when the asset is still referenced by at
+     *         least one product attachment or category.
+     */
+    public function deleteAsset(MediaAsset $asset): void
+    {
+        $count = $asset->usageCount();
+        if ($count > 0) {
+            throw new MediaInUseException($count);
+        }
+
+        try {
+            $this->cloudinary->uploadApi()->destroy($asset->cloudinary_id, ['resource_type' => 'auto']);
+        } catch (\Throwable $e) {
+            Log::warning('MediaService: asset Cloudinary delete failed — may be orphaned', [
+                'cloudinary_id' => $asset->cloudinary_id, 'error' => $e->getMessage(),
+            ]);
+        }
+
+        $asset->delete();
     }
 }

@@ -1,286 +1,260 @@
-# 10 — Deployment
+# 10 — Deployment & Migration Runbook
 
-> **Status:** Reference for MVP target. Scale plan noted inline.
-> **Last updated:** 2026-04-16
-
----
-
-## Target environment
-
-- **Cloud:** Azure.
-- **VM:** Ubuntu 22.04 LTS, size B2s or larger (2 vCPU, 4 GB RAM) for MVP.
-- **Topology:** single VM running all services as Docker containers. Scale out when CPU > 70% sustained.
+> **Status:** Hiện trạng thực tế (production đang chạy). Đây là doc vận hành —
+> deploy + chạy migration lên server.
+> **Last updated:** 2026-07-09
+>
+> **Setup lần đầu (VPS, GHCR, secrets, SSH key)** không lặp lại ở đây — xem
+> [`../deploy-step.md`](../deploy-step.md) mục 1–5. Doc này lo phần **deploy
+> thường lệ** và **release có migration**.
 
 ---
 
-## Production stack (Docker Compose)
+## 1. Hiện trạng hạ tầng (nguồn sự thật)
 
-File: `docker-compose.prod.yml` (override, not replacement, of dev `docker-compose.yml`).
+| Hạng mục | Giá trị thực tế |
+|---|---|
+| Cloud | **GCP Compute Engine** (1 VM, `e2-medium`, `asia-southeast1-a`) |
+| OS | Ubuntu/Debian Trixie |
+| Chạy app | Docker Compose (`docker-compose.yml` + `docker-compose.prod.yml`) tại `/opt/nestify` |
+| Registry | **GHCR** — `ghcr.io/lebao1309/nestify-app` (owner phải lowercase) |
+| Trigger deploy | Push/merge vào branch **`production`** → GitHub Actions |
+| DB | **PostgreSQL 16 + pgvector** (`pgvector/pgvector:pg16`), self-hosted trong container `db` |
+| Cache/session/queue-counter | Redis 7 (`redis:7-alpine`) |
+| Reverse proxy | nginx (port 80; TLS/DNS chưa làm — xem `deploy-step.md` §9) |
 
-Services:
+Stack service (từ `docker-compose.prod.yml`):
 
-| Container | Image | Purpose |
-|---|---|---|
-| `app` | built from `docker/php/Dockerfile` | PHP-FPM 8.4 |
-| `nginx` | `nginx:1.27-alpine` | Reverse proxy → PHP-FPM, TLS termination |
-| `db` | `pgvector/pgvector:pg16` | PostgreSQL 16 + pgvector |
-| `redis` | `redis:7-alpine` | Cache + session + daily token counter |
-| `queue` | same image as `app`, CMD = `php artisan queue:work` | Background jobs |
-| `scheduler` | same image as `app`, CMD = `while true; do php artisan schedule:run; sleep 60; done` | Cron |
-
-### Prod-specific overrides
-
-```yaml
-# docker-compose.prod.yml (excerpt)
-services:
-  app:
-    environment:
-      APP_ENV: production
-      APP_DEBUG: "false"
-    volumes:
-      # NO source mount; code baked into image
-      - ./storage:/var/www/storage
-    restart: unless-stopped
-
-  nginx:
-    ports:
-      - "80:80"
-      - "443:443"
-    volumes:
-      - ./docker/nginx/prod.conf:/etc/nginx/conf.d/default.conf:ro
-      - /etc/letsencrypt:/etc/letsencrypt:ro
-```
-
-Disable dev conveniences:
-- `opcache.validate_timestamps=0`
-- No source-code bind mount (app code lives inside the image).
-- No exposed DB port to host (only internal network).
+| Container | Vai trò |
+|---|---|
+| `app` | PHP-FPM 8.4 (code baked vào image, KHÔNG mount `./src` ở prod) |
+| `nginx` | Reverse proxy → PHP-FPM |
+| `db` | PostgreSQL 16 + pgvector (volume riêng, KHÔNG bị deploy đụng) |
+| `redis` | Cache + session + daily token counter |
+| `queue` | `php artisan queue:work` |
+| `scheduler` | vòng lặp `php artisan schedule:run` mỗi 60s |
 
 ---
 
-## TLS
+> **`.env` production:** file điền-sẵn (có secret live) nằm ở **workspace root**
+> `../../PROD-ENV-nestify.md` — nơi KHÔNG phải git repo nên không commit được. Nó
+> chứa sẵn lệnh `cat > /opt/nestify/.env <<'EOF' …` để dán 1 phát lên VPS. **Tuyệt
+> đối không copy secret thật vào bất kỳ file nào trong repo này.** Cấu trúc biến +
+> giải thích: `../deploy-step.md` §4.3.
 
-**Caddy recommended** (auto-HTTPS, simpler than certbot).
+---
 
-Replace `nginx` service with:
+## 2. Deploy thường lệ (không có migration mới)
 
-```yaml
-caddy:
-  image: caddy:2-alpine
-  ports:
-    - "80:80"
-    - "443:443"
-  volumes:
-    - ./docker/caddy/Caddyfile:/etc/caddy/Caddyfile
-    - caddy_data:/data
-    - caddy_config:/config
+```bash
+git checkout production
+git merge dev            # hoặc merge nhánh feature đã review
+git push origin production
 ```
 
-`Caddyfile`:
+Push xong, theo dõi ở **GitHub repo → Actions**. Pipeline (`.github/workflows/deploy.yml`) chạy 3 job tuần tự:
 
+1. **test** — Postgres + Redis ephemeral, `migrate --env=testing --force`, `php artisan test`. **Fail test = không build, không deploy.**
+2. **build** — build `docker/php/Dockerfile.prod`, push GHCR 2 tag `:<sha>` + `:latest`.
+3. **deploy** — SSH vào VPS, chạy `bash /opt/nestify/scripts/deploy.sh <sha>`.
+
+`deploy.sh` làm 6 bước (KHÔNG downtime db/redis):
+
+| Bước | Hành động |
+|---|---|
+| [1/6] | `pull` image mới cho `app queue scheduler nginx` (KHÔNG pull db/redis) |
+| [2/6] | `up -d --no-deps --no-build` các container app (db/redis giữ nguyên) |
+| [3/6] | chờ tối đa 60s cho `app` phản hồi `php artisan --version` |
+| **[4/6]** | **`php artisan migrate --force --no-interaction` ← migration chạy TỰ ĐỘNG ở đây** |
+| [5/6] | `config:cache`, `route:cache`, `event:cache`, `storage:link --force`, `queue:restart` |
+| [6/6] | dọn image cũ, giữ 5 image gần nhất |
+
+> **Điểm mấu chốt:** migration **chạy tự động trong pipeline** ở bước [4/6]. Bạn
+> KHÔNG cần SSH chạy `migrate` tay cho deploy bình thường. Vì nó chạy **không có
+> người canh**, mọi migration phải idempotent + expand-contract (§5).
+
+---
+
+## 3. Runbook: deploy một RELEASE CÓ MIGRATION
+
+Dùng khi release chứa migration đổi schema (như batch sắp tới ở §4). Làm theo thứ tự.
+
+### 3.1 Trước khi push (local)
+
+- [ ] **Review từng migration** trong `src/database/migrations/` chưa deploy: có idempotent không? có `MODIFY`/`UNSIGNED` (cú pháp MySQL) lọt vào không? — Postgres sẽ nổ. (Đây chính là bug đã bắt được ở batch này, xem §4.)
+- [ ] **Chạy full test BE** dưới sqlite Docker cho xanh (lệnh ở `docs/07-testing.md`). CI cũng chặn, nhưng bắt sớm ở local đỡ tốn vòng pipeline.
+- [ ] Migration đổi cột theo kiểu **expand-contract** (§5): release này chỉ *thêm* (nullable) hoặc *backfill*, chưa drop cột mà code cũ còn đọc.
+
+### 3.2 Backup DB (BẮT BUỘC với release đổi schema)
+
+SSH vào VPS bằng key deploy, rồi:
+
+```bash
+cd /opt/nestify
+# đọc user/db từ .env (tránh hardcode tên custom)
+export $(grep -E '^(DB_USERNAME|DB_DATABASE)=' .env | xargs)
+docker compose -f docker-compose.yml -f docker-compose.prod.yml exec -T db \
+  pg_dump -U "$DB_USERNAME" -Fc "$DB_DATABASE" \
+  > ~/nestify-backup-$(date +%F-%H%M).dump
+ls -lh ~/nestify-backup-*.dump      # xác nhận file có dung lượng > 0
 ```
-api.nestify.vn {
-    reverse_proxy app:9000 {
-        transport fastcgi {
-            root /var/www/public
-        }
-    }
+
+Giữ file `.dump` này cho tới khi xác minh release ổn (§3.4). Đây là đường lùi nếu migration làm hỏng dữ liệu.
+
+### 3.3 Deploy
+
+```bash
+git checkout production && git merge dev && git push origin production
+```
+
+Migration chạy tự động ở `deploy.sh [4/6]`. Mở **Actions → job `deploy`** xem log:
+- Log `→ [4/6] Running migrations...` phải kết thúc bằng danh sách `Migrating/Migrated` **không có dòng lỗi**.
+- Nếu bước [4/6] fail: pipeline dừng, app đã restart bằng image mới nhưng schema chưa xong → **xử lý ngay theo §6 (rollback)**.
+
+### 3.4 Xác minh sau deploy
+
+```bash
+# trên VPS
+cd /opt/nestify
+CC="docker compose -f docker-compose.yml -f docker-compose.prod.yml"
+$CC exec -T app php artisan migrate:status | tail -20   # tất cả [Ran]
+$CC ps                                                  # app/queue/scheduler/nginx Up
+$CC logs --tail=50 app                                  # không có stacktrace
+```
+
+- [ ] `migrate:status`: các migration của release ở trạng thái **Ran**.
+- [ ] Smoke test qua FE/đường public: trang admin ảnh, gán ảnh sản phẩm, category, giỏ hàng từ Room Planner (các luồng batch này đụng tới).
+- [ ] Xong & ổn định → có thể xoá file backup cũ.
+
+### 3.5 (Tuỳ chọn) chạy migration THỦ CÔNG thay vì tự động
+
+Nếu muốn kiểm soát chặt (deploy code trước, xem xét, rồi mới migrate), tạm thời bỏ bước [4/6] khỏi lần deploy đó rồi tự chạy:
+
+```bash
+cd /opt/nestify
+CC="docker compose -f docker-compose.yml -f docker-compose.prod.yml"
+$CC exec -T app php artisan migrate --force --no-interaction --pretend  # xem SQL trước, KHÔNG ghi
+$CC exec -T app php artisan migrate --force --no-interaction            # chạy thật
+```
+
+`--pretend` in ra SQL sẽ chạy mà không đụng DB — cách an toàn để soi trước một release đổi schema lớn.
+
+---
+
+## 4. Batch migration sắp tới (release hiện tại)
+
+5 migration chưa deploy, chạy **theo thứ tự tên file**. Tất cả là additive/backfill — an toàn expand-contract với dữ liệu đang có.
+
+| # | File | Làm gì | An toàn dữ liệu |
+|---|---|---|---|
+| 1 | `2026_07_08_000000_add_variant_id_to_product_media_table` | Thêm cột `variant_id` nullable vào `product_media` (ảnh theo từng biến thể). | NULL = ảnh dùng chung mọi biến thể → **mọi row cũ vẫn hợp lệ**. `nullOnDelete` (xoá biến thể → ảnh về dùng-chung, không mất ảnh). |
+| 2 | `2026_07_08_000001_add_room_scene_id_to_cart_items_table` | Thêm `room_scene_id` nullable vào `cart_items` (item đến từ Room Planner). | NULL = item ngoài ngữ cảnh phòng (mặc định hôm nay). `nullOnDelete`. |
+| 3 | `2026_07_09_000000_create_media_assets_table` | Tạo bảng `media_assets` (asset ảnh tái dùng — Media Library). | Bảng mới, không đụng dữ liệu cũ. |
+| 4 | `2026_07_09_000001_add_media_asset_id_to_product_media_and_categories` | Thêm FK `media_asset_id` **nullable** vào `product_media` (restrictOnDelete) + `categories` (nullOnDelete). | Nullable ở bước này → chưa ràng buộc row cũ; #5 mới backfill + siết. |
+| 5 | `2026_07_09_000002_backfill_media_assets` | **Data migration:** mỗi row `product_media`/`categories` có ảnh → tạo `media_assets` tương ứng, gán `media_asset_id`; rồi **drop** cột `cloudinary_id/url/type/alt_text` khỏi `product_media` và siết `media_asset_id` NOT NULL. | Có guard `whereNull('media_asset_id')` → **chạy lại được** (idempotent phần backfill). Đây là migration nặng nhất — backup ở §3.2 chính là để phòng nó. |
+
+### ⚠️ Bug đã bắt & vá trong batch này
+
+Migration #5 ban đầu siết NOT NULL bằng:
+
+```php
+DB::statement('ALTER TABLE product_media MODIFY media_asset_id BIGINT UNSIGNED NOT NULL');
+```
+
+`MODIFY` và `UNSIGNED` là **cú pháp MySQL** — Postgres (prod) không có → migration sẽ **nổ syntax error giữa chừng** ở bước [4/6], để lại schema nửa vời. **Đã vá** thành nhánh theo driver:
+
+```php
+$driver = DB::getDriverName();
+if ($driver === 'pgsql') {
+    DB::statement('ALTER TABLE product_media ALTER COLUMN media_asset_id SET NOT NULL');
+} elseif ($driver === 'mysql' || $driver === 'mariadb') {
+    DB::statement('ALTER TABLE product_media MODIFY media_asset_id BIGINT UNSIGNED NOT NULL');
 }
+// sqlite (test): bỏ qua — không ALTER cột tại chỗ được
 ```
 
-If stuck with nginx: run `certbot` on host, mount `/etc/letsencrypt` into nginx container.
+> **Bài học chung:** mọi `DB::statement()` DDL thô trong migration phải đúng
+> phương ngữ Postgres cho prod. Đừng tin cú pháp MySQL mặc định. Ưu tiên dùng
+> Schema builder của Laravel; khi buộc phải raw thì branch theo `getDriverName()`.
 
----
-
-## Secrets management
-
-- Secrets stored in **Azure Key Vault** (`nestify-prod-kv`).
-- Boot-time init script on VM reads Key Vault → writes `.env` (chmod 600).
-- Example `fetch-secrets.sh`:
+Sau deploy, kiểm nhanh migration #5 đã hoàn tất đúng:
 
 ```bash
-#!/usr/bin/env bash
-set -euo pipefail
-
-VAULT=nestify-prod-kv
-ENV_FILE=/opt/nestify/.env
-
-umask 077
-{
-  for key in APP_KEY DB_PASSWORD GEMINI_API_KEY PAYOS_API_KEY PAYOS_CHECKSUM_KEY \
-             CLOUDINARY_API_SECRET SENTRY_LARAVEL_DSN; do
-    value=$(az keyvault secret show --vault-name "$VAULT" --name "$key" --query value -o tsv)
-    echo "${key}=${value}"
-  done
-  # non-secret config
-  cat /opt/nestify/.env.public
-} > "$ENV_FILE"
+CC="docker compose -f docker-compose.yml -f docker-compose.prod.yml"
+# cột cũ đã bị drop, media_asset_id NOT NULL:
+$CC exec -T db psql -U "$DB_USERNAME" -d "$DB_DATABASE" -c "\d product_media"
 ```
 
-Run via systemd unit `nestify-env-refresh.service` before `docker compose up`.
+---
 
-**Never** bake secrets into the image.
+## 5. Quy tắc migration an toàn (expand-contract)
+
+Vì migration chạy **không người canh** ngay sau khi image mới lên (bước [2/6] restart app *trước* [4/6] migrate), schema và code phải tương thích cả hai chiều trong khoảnh khắc chuyển giao:
+
+- **Chỉ thêm, đừng đổi/xoá trong 1 release.** Muốn đổi/xoá cột → tách 2 release:
+  1. Release N: thêm cột mới (nullable) + code ghi cả 2 (dual-write).
+  2. Release N+1: đọc từ cột mới, rồi mới drop cột cũ.
+- **Migration forward-only.** `down()` có thể có để test local, nhưng prod **không rollback bằng `migrate:rollback`** — đường lùi là restore backup (§6).
+- **Idempotent.** Data-backfill phải lọc row chưa xử lý (`whereNull(...)`) để chạy lại được nếu đứt giữa chừng.
+- **Cột NOT NULL thêm mới** phải có default hoặc được backfill trong cùng migration trước khi siết — nếu không, code cũ (đang chạy ở khe [2/6]→[4/6]) insert sẽ lỗi.
 
 ---
 
-## Database hosting
+## 6. Rollback
 
-### MVP
-
-Self-hosted Postgres in Docker container on the VM. Cost-save for graduation project scale.
-
-### Scale plan
-
-Migrate to **Azure Database for PostgreSQL Flexible Server** before:
-
-- Data > 50 GB
-- Connection count > 80% of local pool
-- Recovery time after VM failure unacceptable
-
-Flexible Server supports pgvector natively (PG 16).
-
----
-
-## Backup
-
-### MVP
-
-- Nightly `pg_dump --format=c --blobs` → Azure Blob Storage (`nestifyprodbackups/db/YYYY-MM-DD.dump`).
-- Retention: 7 daily, 4 weekly.
-- Cron on host:
-
-```cron
-0 2 * * * docker compose exec -T db pg_dump -U furniture furniture \
-    | gzip | az storage blob upload --data @- \
-    --account-name nestifyprodbackups --container-name db \
-    --name "db-$(date +\%F).sql.gz"
-```
-
-### Managed (future)
-
-PITR (point-in-time recovery) via WAL archive + daily base backup. Azure Flexible Server handles this automatically.
-
-### Restore drill
-
-Run **quarterly**: restore latest dump to a scratch DB, verify row counts, run a query for known-good order. Document runbook in `docs/runbooks/restore.md` (TBD, create on first drill).
-
----
-
-## Deploy flow
-
-### Version tagging
-
-Git tags `vYYYY.MM.DD-N` (e.g., `v2026.04.20-1`). Annotated tags only:
+**Code (không đụng schema):** trỏ lại image tag cũ và deploy lại.
 
 ```bash
-git tag -a v2026.04.20-1 -m "Release: orders + payment"
-git push origin v2026.04.20-1
+cd /opt/nestify
+CC="docker compose -f docker-compose.yml -f docker-compose.prod.yml"
+export IMAGE_TAG=<sha-cũ-đã-chạy-ổn>     # xem GHCR hoặc lịch sử Actions
+$CC pull app queue scheduler nginx
+$CC up -d --no-deps --no-build app queue scheduler nginx
+$CC exec -T app php artisan config:cache && $CC exec -T app php artisan queue:restart
 ```
 
-### GitHub Actions
+**Schema hỏng (migration nửa vời / mất dữ liệu):** restore từ backup §3.2.
 
-File: `.github/workflows/deploy.yml` (create when ready to automate):
-
-```yaml
-name: deploy
-on:
-  workflow_dispatch:    # MVP: manual trigger
-    inputs:
-      ref:
-        description: 'Tag or SHA'
-        required: true
-
-jobs:
-  test:
-    runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: pgvector/pgvector:pg16
-        env:
-          POSTGRES_PASSWORD: secret
-          POSTGRES_DB: furniture_test
-        ports: [5432:5432]
-      redis:
-        image: redis:7-alpine
-        ports: [6379:6379]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: shivammathur/setup-php@v2
-        with:
-          php-version: '8.4'
-          extensions: pdo_pgsql, redis, zip
-      - run: composer install --no-interaction --prefer-dist
-      - run: php artisan migrate --env=testing
-      - run: ./vendor/bin/pint --test
-      - run: php artisan test --coverage --min=80
-
-  build:
-    needs: test
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: azure/docker-login@v1
-        with:
-          login-server: nestify.azurecr.io
-          username: ${{ secrets.ACR_USER }}
-          password: ${{ secrets.ACR_PASS }}
-      - run: docker build -f docker/php/Dockerfile -t nestify.azurecr.io/app:${{ inputs.ref }} .
-      - run: docker push nestify.azurecr.io/app:${{ inputs.ref }}
-
-  deploy:
-    needs: build
-    runs-on: ubuntu-latest
-    steps:
-      - name: SSH deploy
-        uses: appleboy/ssh-action@v1
-        with:
-          host: ${{ secrets.VM_HOST }}
-          username: ${{ secrets.VM_USER }}
-          key: ${{ secrets.VM_SSH_KEY }}
-          script: |
-            cd /opt/nestify
-            export IMAGE_TAG=${{ inputs.ref }}
-            docker compose -f docker-compose.yml -f docker-compose.prod.yml pull
-            docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --no-deps app queue scheduler
-            docker compose exec -T app php artisan migrate --force
-            docker compose exec -T app php artisan config:cache
-            docker compose exec -T app php artisan route:cache
-            docker compose exec -T app php artisan queue:restart
+```bash
+cd /opt/nestify
+CC="docker compose -f docker-compose.yml -f docker-compose.prod.yml"
+export $(grep -E '^(DB_USERNAME|DB_DATABASE)=' .env | xargs)
+# CẢNH BÁO: xoá sạch DB hiện tại rồi nạp lại từ dump. Chỉ làm khi chắc chắn.
+$CC exec -T db dropdb -U "$DB_USERNAME" "$DB_DATABASE"
+$CC exec -T db createdb -U "$DB_USERNAME" "$DB_DATABASE"
+$CC exec -T db pg_restore -U "$DB_USERNAME" -d "$DB_DATABASE" < ~/nestify-backup-<timestamp>.dump
 ```
 
-**Deploy is manual for MVP** (`workflow_dispatch`). Switch to auto-on-tag once stability is proven.
+Sau restore: deploy lại image tag cũ (tương thích với schema cũ), rồi mới điều tra migration lỗi ở local.
 
 ---
 
-## Zero-downtime
+## 7. Backup định kỳ (khuyến nghị, chưa tự động hoá)
 
-- **Migrations must be expand-contract.** Never rename/drop in a single release — 2-release gap:
-  1. Release N: add new column, dual-write.
-  2. Release N+1: read from new column, drop old.
-- **php-fpm** graceful SIGTERM (finishes in-flight requests).
-- **nginx** `keepalive_requests 100`; reload (`nginx -s reload`) zero-drop.
-- **Queue worker**: `php artisan queue:restart` signals workers to exit after current job. New workers pick up new code.
-
----
-
-## Rollback
-
-- Retag previous image tag as `latest` (or pin `IMAGE_TAG` env to previous tag) + re-run deploy step.
-- **Migrations roll forward only.** Each migration MUST have a safe forward path that works with the rolled-back code. If a migration added a required column, the old code must tolerate it (default value, nullable).
-- For a schema disaster: restore from last backup to scratch DB, promote, then investigate.
-
----
-
-## Cron (host-side)
+Thêm cron trên host (VM) cho backup hằng đêm:
 
 ```cron
-* * * * * docker compose -f /opt/nestify/docker-compose.yml -f /opt/nestify/docker-compose.prod.yml exec -T app php artisan schedule:run >> /var/log/nestify/scheduler.log 2>&1
-0 2 * * * /opt/nestify/scripts/backup-db.sh
-0 3 * * 0 /opt/nestify/scripts/rotate-logs.sh
+0 19 * * * cd /opt/nestify && export $(grep -E '^(DB_USERNAME|DB_DATABASE)=' .env | xargs) && \
+  docker compose -f docker-compose.yml -f docker-compose.prod.yml exec -T db \
+  pg_dump -U "$DB_USERNAME" -Fc "$DB_DATABASE" | gzip \
+  > /opt/nestify/backups/db-$(date +\%F).dump.gz
 ```
+
+> `19:00 UTC ≈ 02:00 giờ VN`. Giữ 7 bản ngày + 4 bản tuần; dọn bằng `find ... -mtime +7 -delete`.
+> Đẩy lên GCS (`gsutil cp`) khi có bucket — hiện tại backup nằm ngay trên VM là single-point-of-failure.
 
 ---
 
-## Open questions
+## 8. TLS / DNS
 
-Đã close: Azure VM target, Caddy for TLS, manual-trigger CI. Còn open: staging env, blue-green vs rolling, CDN in front (Cloudflare) — xem [`decisions-pending.md`](decisions-pending.md).
+Chưa làm — API hiện chỉ truy cập qua IP ngoài của VM (`APP_URL=http://<VM_EXTERNAL_IP>`). Quy trình bật domain + HTTPS: xem `deploy-step.md` §9.
+
+---
+
+## Liên quan
+- One-time setup (VPS/GHCR/secret/SSH): [`../deploy-step.md`](../deploy-step.md)
+- Chạy test BE trước khi deploy: [`07-testing.md`](07-testing.md)
+- Code-path từng feature (gồm Media Library, per-variant image, planner→cart): [`14-workflows.md`](14-workflows.md)
+- Quyết định hạ tầng còn treo (staging, blue-green, CDN): [`decisions-pending.md`](decisions-pending.md)
+</content>
+</invoke>
