@@ -27,15 +27,16 @@ class CartService
     {
         $cart = $this->getOrCreate($user);
 
-        return $cart->load(['items.variant.product.media']);
+        return $cart->load(['items.variant.product.media', 'items.room']);
     }
 
-    public function addItem(User $user, int $variantId, int $quantity): Cart
+    public function addItem(User $user, int $variantId, int $quantity, ?int $roomSceneId = null): Cart
     {
         Log::info('[Cart] addItem', [
-            'user_id'    => $user->id,
-            'variant_id' => $variantId,
-            'quantity'   => $quantity,
+            'user_id'       => $user->id,
+            'variant_id'    => $variantId,
+            'quantity'      => $quantity,
+            'room_scene_id' => $roomSceneId,
         ]);
 
         $cart    = $this->getOrCreate($user);
@@ -51,15 +52,21 @@ class CartService
 
         if ($existingItem) {
             $existingItem->increment('quantity', $quantity);
+            // COALESCE tag rule: only a room-context add overwrites the tag; a plain add
+            // (null) leaves any existing room confirmation intact. Latest room wins.
+            if ($roomSceneId !== null) {
+                $existingItem->update(['room_scene_id' => $roomSceneId]);
+            }
         } else {
             $cart->items()->create([
                 'variant_id'          => $variantId,
+                'room_scene_id'       => $roomSceneId,
                 'quantity'            => $quantity,
                 'unit_price_snapshot' => $variant->price,
             ]);
         }
 
-        return $cart->load(['items.variant.product.media']);
+        return $cart->load(['items.variant.product.media', 'items.room']);
     }
 
     public function updateItem(int $cartItemId, int $quantity, User $user): Cart
@@ -81,7 +88,7 @@ class CartService
 
         $item->update(['quantity' => $quantity]);
 
-        return $item->cart->load(['items.variant.product.media']);
+        return $item->cart->load(['items.variant.product.media', 'items.room']);
     }
 
     public function removeItem(int $cartItemId, User $user): void

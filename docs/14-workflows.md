@@ -4,7 +4,7 @@
 > teammate đọc, hiểu hệ thống, và **phản biện** (trả lời câu hỏi hội đồng).
 > **Cách đọc mỗi mục:** *Actor → Entry point → Luồng qua các tầng → Side-effect/Event →
 > Lỗi → **Điểm phản biện*** (vì sao thiết kế thế, câu hỏi hay bị hỏi).
-> **Last updated:** 2026-07-01 · **See also:** [`03-architecture.md`](03-architecture.md), [`06-api.md`](06-api.md), [`04-database.md`](04-database.md), [`12-payment.md`](12-payment.md), [`11-ai-rag.md`](11-ai-rag.md).
+> **Last updated:** 2026-07-08 · **See also:** [`03-architecture.md`](03-architecture.md), [`06-api.md`](06-api.md), [`04-database.md`](04-database.md), [`12-payment.md`](12-payment.md), [`11-ai-rag.md`](11-ai-rag.md).
 
 ---
 
@@ -314,11 +314,38 @@ Admin bấm "Sinh cho SP thiếu SEO" (hoặc tick chọn tay ở list)
 
 ---
 
+## 10d. Media Library (thư viện ảnh dùng chung) — ĐÃ BUILD 2026-07-08
+
+**Actor:** Admin (perm `manage_products`). **Entry:** `admin/media` (thư viện), `admin/products/{id}/media*` (gắn ảnh vào SP), `admin/categories` (ảnh danh mục).
+
+**Vì sao đổi:** trước đây `product_media` **vừa là** ảnh vừa là lượt gắn — mỗi row giữ `cloudinary_id` riêng, xoá 1 row = xoá luôn file Cloudinary. Muốn **tái dùng** 1 ảnh cho nhiều SP/danh mục thì phải tách **asset** (file thật) khỏi **lượt gắn** (attachment). `product_media` được **tái cấu trúc thành bảng junction**; asset thật chuyển sang bảng mới `media_assets`.
+
+- **Upload vào thư viện:** `MediaLibraryController::store` → `UploadLibraryMediaRequest` (validate `type in:image,video`, `file` mimes/size theo type, `alt_text` optional) → `MediaService::uploadToLibrary(UploadedFile, MediaType, ?alt)` → Cloudinary `uploadApi()->upload(...)` (transformation ảnh/video như cũ) → `MediaAsset::create([...])` (lưu `cloudinary_id/url/type/alt_text/width/height/bytes/original_filename` lấy từ response Cloudinary) → trả `MediaAssetResource`. Cloudinary lỗi → `MediaUploadException` → controller bắt, trả `503 MEDIA_UPLOAD_FAILED` (không phải 500 — lỗi phụ thuộc ngoài, client nên thử lại).
+- **Danh sách thư viện:** `MediaLibraryController::index` — `withCount(['attachments','categories'])`, filter `type`/`search` (LIKE `original_filename`/`alt_text`)/`unused` (`whereDoesntHave` cả 2 quan hệ — **không** dùng `having()` trên cột đếm vì SQLite từ chối HAVING không gắn GROUP BY khi phân trang, `whereDoesntHave` portable cả 3 driver), offset pagination 24/trang, `usage_count = attachments_count + categories_count` gán tay vào từng item.
+- **Gắn vào sản phẩm (attach):** `ProductMediaController::attach` → `AttachMediaRequest` (`media_asset_ids.*` phải `exists:media_assets,id`; `variant_id` nếu có phải `exists:product_variants,id` **scope theo `product_id` của route**) → `MediaService::attachToProduct(Product, assetIds, ?variantId)` (trong `DB::transaction`, tạo hàng loạt `ProductMedia` nối tiếp `sort_order` sau giá trị max hiện tại) → controller trả `product->media()->orderBy('sort_order')->get()` (danh sách đầy đủ, đã eager-load `asset` qua Resource) dạng `[ProductMediaResource]`.
+- **Gỡ (detach) khỏi sản phẩm:** `ProductMediaController::destroy` — kiểm `media->product_id === product->id` (403 nếu không khớp, tự làm rõ ràng hơn route-model-binding ngầm) → `MediaService::detach(ProductMedia)` = **chỉ xoá row junction**, **không gọi Cloudinary**, asset vẫn sống (có thể đang gắn ở SP/variant/danh mục khác) → `204`.
+- **Upload trực tiếp cho SP (giữ nguyên endpoint cũ):** `POST .../products/{product}/media` (`ProductMediaController::store`) giờ **upload vào thư viện rồi tự attach luôn** (`MediaService::upload` gọi `uploadToLibrary` + tạo `ProductMedia`) — vẫn trả `ProductMediaResource` y hệt hợp đồng cũ, nhưng asset đó giờ cũng xuất hiện trong thư viện chung.
+- **Xoá cứng khỏi thư viện (có chặn):** `MediaLibraryController::destroy` → `MediaService::deleteAsset(MediaAsset)` → gọi `usageCount()` (= đếm `attachments()->count() + categories()->count()`, định nghĩa 1 chỗ trên `MediaAsset` model) → **>0** ném `MediaInUseException` (mang theo `usageCount`) → controller bắt, trả `409 MEDIA_IN_USE` kèm `error.details.usage_count`; **=0** → Cloudinary `destroy` + xoá row → `204`. DB `restrictOnDelete` trên FK `product_media.media_asset_id` là lớp chặn cuối (không cho xoá khi còn tham chiếu, kể cả nếu code check bị bỏ sót).
+- **Ảnh danh mục qua thư viện:** `CategoryController::store/update` nhận thêm `media_asset_id` (nullable, `exists:media_assets,id`) bên cạnh `image_url`/`image_public_id` cũ (giữ để **backward-compat** — đường upload trực tiếp qua `uploadRaw` KHÔNG bị gỡ, vì có `UploadController` khác đang dùng chung) → `CategoryResource.image_url = asset?->url ?? image_url` (ưu tiên asset, fallback cột cũ) → `CategoryResource` có thêm field `media_asset_id`.
+
+**Data model:**
+- **`media_assets` (bảng mới):** asset thật — `cloudinary_id` (unique, **không bao giờ** lộ ra API), `url`, `type` (enum `MediaType`), `alt_text`, `width`/`height`/`bytes` (nullable, lấy từ Cloudinary response), `original_filename`.
+- **`product_media` (tái cấu trúc thành junction):** giữ `id, product_id (cascadeOnDelete), variant_id (nullable), sort_order`; **thêm** `media_asset_id` FK → `media_assets` **`restrictOnDelete`**; **bỏ** `cloudinary_id/url/type/alt_text` (chuyển hết sang asset).
+- **`categories`:** thêm `media_asset_id` FK → `media_assets`, nullable, `nullOnDelete`. `image_url`/`image_public_id` giữ lại (đọc/ghi backward-compat), không bị xoá.
+- **3 migration theo thứ tự** (chạy tuần tự, migration sau phụ thuộc migration trước):
+  1. `2026_07_09_000000_create_media_assets_table` — tạo bảng mới, không đụng bảng cũ.
+  2. `2026_07_09_000001_add_media_asset_id_to_product_media_and_categories` — thêm cột FK **nullable** vào cả 2 bảng (chưa ràng buộc, để backfill chạy được).
+  3. `2026_07_09_000002_backfill_media_assets` — **idempotent** (mọi thao tác đều `WHERE media_asset_id IS NULL`, chạy lại không tạo trùng): với mỗi `product_media` chưa có asset → tạo 1 `media_assets` row từ 4 cột cũ + gán `media_asset_id`; tương tự cho `categories` có ảnh (`image_public_id` không null); sau đó **drop 4 cột cũ khỏi `product_media`** (`cloudinary_id/url/type/alt_text`) + cố **tighten `media_asset_id` NOT NULL** — nhưng **SQLite không ALTER COLUMN NOT NULL tại chỗ được**, nên bước tighten bị `if (DB::getDriverName() !== 'sqlite')` bỏ qua khi test (SQLite); MySQL/Postgres (prod) vẫn siết non-null bình thường.
+
+> **Phản biện:** (1) Vì sao repurpose `product_media` thành junction thay vì bảng mới song song? Giữ nguyên `product.media()`, `ProductMediaResource`, và toàn bộ route media hiện có — chỉ đổi **nguồn** của `url`/`type`/`alt_text` sang asset, tránh viết lại logic đã test kỹ. (2) Vì sao detach ≠ delete? Reuse là mục tiêu chính — gỡ khỏi 1 SP không được phép xoá ảnh nếu SP/danh mục khác còn dùng; xoá cứng chỉ cho phép khi `usage_count=0`, có `restrictOnDelete` ở DB làm lớp chặn cuối. (3) Vì sao `whereDoesntHave` thay vì `having()` cho filter `unused`? SQLite (môi trường test) từ chối HAVING không gắn GROUP BY trên query con của pagination — `whereDoesntHave` chạy đúng trên cả SQLite/MySQL/Postgres. (4) Vì sao SQLite bỏ qua bước tighten NOT NULL? Giới hạn kỹ thuật của SQLite (không ALTER COLUMN tại chỗ) — chấp nhận nullable ở môi trường test, prod (MySQL/Postgres) vẫn siết đúng.
+
+---
+
 ## 11. Khu vực Admin
 
 **Actor:** Admin (mỗi nhóm 1 permission). **Entry:** prefix `/admin/*`.
 
-- **Catalog:** `apiResource products` (CRUD + `show` cho trang edit), `categories` (CRUD, không `show`), `variants`, media upload (`POST /admin/products/{id}/media`).
+- **Catalog:** `apiResource products` (CRUD + `show` cho trang edit), `categories` (CRUD, không `show`), `variants`, media upload (`POST /admin/products/{id}/media`) + **Media Library dùng chung** (§10d).
 - **Order:** list + `PATCH /admin/orders/{id}/status` (state machine: Paid→Processing→Shipped→Delivered…).
 - **Voucher:** `apiResource vouchers`.
 - **Review moderation:** approve/reject (§8).
@@ -510,4 +537,5 @@ Chia **không đều có chủ đích**: phần khó/chí mạng (transaction, w
 | SEO AI (1 SP) | `ProductDescriptionGenerator`, `ProductAiController` | `ProductSeoTest` |
 | SEO sinh hàng loạt | `GenerateSeoDraftJob`, `BulkSeoController`, `ProductSeoDraft` | `ProductSeoBulkTest` |
 | Tồn kho (4 Action) | `ReserveInventory`/`CommitInventory`/`ReleaseInventory`/`RestockInventory`, `ReleaseExpiredReservations` | `OrderServiceTest`, `CreateOrderTest`, `PayosWebhookTest` |
+| Media Library | `MediaService` (`uploadToLibrary`/`attachToProduct`/`detach`/`deleteAsset`/`usageCount`), `MediaLibraryController`, `ProductMediaController::attach` | `MediaLibraryTest`, `AdminMediaAttachTest`, `AdminCategoryMediaTest`, `MediaServiceLibraryTest`, `BackfillMediaAssetsTest` |
 | Admin dashboard | `DashboardController` | `AdminDashboardTest` |

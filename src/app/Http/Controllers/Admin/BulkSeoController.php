@@ -59,14 +59,14 @@ class BulkSeoController extends Controller
             : 'pending';
 
         $drafts = ProductSeoDraft::where('status', $status)
-            ->with(['product:id,name,slug', 'product.media' => fn ($q) => $q->where('type', MediaType::Image)->limit(1)])
+            ->with(['product:id,name,slug', 'product.media' => fn ($q) => $q->whereHas('asset', fn ($a) => $a->where('type', MediaType::Image))->with('asset')->limit(1)])
             ->latest('generated_at')
             ->paginate(20)
             ->through(fn (ProductSeoDraft $draft) => [
                 'id' => $draft->id,
                 'product_id' => $draft->product_id,
                 'product_name' => $draft->product?->name,
-                'thumbnail' => $draft->product?->media->first()?->url,
+                'thumbnail' => $draft->product?->media->first()?->asset?->url,
                 'status' => $draft->status,
                 'description' => $draft->description,
                 'meta_title' => $draft->meta_title,

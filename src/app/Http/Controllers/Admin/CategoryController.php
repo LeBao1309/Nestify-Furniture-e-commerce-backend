@@ -35,6 +35,7 @@ class CategoryController extends Controller
             'parent_id' => ['nullable', 'integer', 'exists:categories,id'],
             'image_url' => ['nullable', 'string', 'url', 'max:500'],
             'image_public_id' => ['nullable', 'string', 'max:255'],
+            'media_asset_id' => ['nullable', 'integer', 'exists:media_assets,id'],
         ]);
 
         try {
@@ -61,6 +62,7 @@ class CategoryController extends Controller
             'parent_id' => ['nullable', 'integer', 'exists:categories,id'],
             'image_url' => ['nullable', 'string', 'url', 'max:500'],
             'image_public_id' => ['nullable', 'string', 'max:255'],
+            'media_asset_id' => ['nullable', 'integer', 'exists:media_assets,id'],
         ]);
 
         try {

@@ -22,6 +22,7 @@ final readonly class MediaUploadDTO
         public int          $productId,
         public UploadedFile $file,
         public MediaType    $type,
+        public ?int         $variantId = null, // null = agnostic (all variants)
     ) {}
 
     /**
@@ -32,10 +33,13 @@ final readonly class MediaUploadDTO
      */
     public static function fromRequest(UploadMediaRequest $request, int $productId): self
     {
+        $variantId = $request->validated('variant_id');
+
         return new self(
             productId: $productId,
             file:      $request->validated('file'),
             type:      MediaType::from($request->validated('type')),
+            variantId: $variantId !== null ? (int) $variantId : null,
         );
     }
 }

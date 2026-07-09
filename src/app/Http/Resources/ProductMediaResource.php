@@ -19,13 +19,15 @@ class ProductMediaResource extends JsonResource
     public function toArray(Request $request): array
     {
         return [
-            'id'         => $this->id,
-            'product_id' => $this->product_id,
-            'url'        => $this->url,
-            'type'       => $this->type instanceof \App\Enums\MediaType
-                                ? $this->type->value
-                                : $this->type,
-            'sort_order' => $this->sort_order,
+            'id'             => $this->id,
+            'product_id'     => $this->product_id,
+            'variant_id'     => $this->variant_id, // null = agnostic (applies to all variants)
+            'media_asset_id' => $this->media_asset_id,
+            'url'            => $this->asset?->url,
+            'type'           => $this->asset?->type instanceof \App\Enums\MediaType
+                                ? $this->asset->type->value
+                                : $this->asset?->type,
+            'sort_order'     => $this->sort_order,
         ];
     }
 }

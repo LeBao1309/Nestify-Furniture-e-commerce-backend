@@ -32,10 +32,13 @@ class CartController extends Controller
     public function addItem(AddCartItemRequest $request): JsonResponse
     {
         try {
+            $roomSceneId = $request->validated('room_scene_id');
+
             $cart = $this->service->addItem(
                 $request->user(),
                 (int) $request->validated('variant_id'),
                 (int) $request->validated('quantity'),
+                $roomSceneId !== null ? (int) $roomSceneId : null,
             );
 
             return response()->json(['data' => new CartResource($cart)], 200, [], JSON_PRESERVE_ZERO_FRACTION | JSON_UNESCAPED_SLASHES);

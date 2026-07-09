@@ -93,8 +93,9 @@ class GenerateSeoDraftJob implements ShouldQueue
             'attributes' => $product->attributes ?? [],
             'description' => $product->description,
             'image_urls' => $product->media
-                ->where('type', MediaType::Image)
-                ->pluck('url')
+                ->filter(fn ($m) => $m->asset?->type === MediaType::Image)
+                ->map(fn ($m) => $m->asset?->url)
+                ->filter()
                 ->take(4)
                 ->values()
                 ->all(),

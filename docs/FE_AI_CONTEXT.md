@@ -132,7 +132,7 @@ Error responses use `{ "error": { "code", "message", "details"? } }`. See
 #### `GET /api/products/{slug}` — Product detail with variants
 - **Auth:** none
 - **Request:** none
-- **Response:** `200` `{ "data": ProductResource }` (incl. `meta_title`, `meta_description`, `focus_keyword`, `variant_options`) with `variants: [ProductVariantResource]` and `media: [ProductMediaResource]` populated. `ProductVariantResource`: `id, sku, name, attributes, price, available_stock, model_3d_url, is_active`. `ProductMediaResource`: `id, product_id, url, type ("image"|"video"), sort_order`
+- **Response:** `200` `{ "data": ProductResource }` (incl. `meta_title`, `meta_description`, `focus_keyword`, `variant_options`) with `variants: [ProductVariantResource]` and `media: [ProductMediaResource]` populated. `ProductVariantResource`: `id, sku, name, attributes, price, available_stock, model_3d_url, is_active`. `ProductMediaResource`: `id, product_id, variant_id, media_asset_id, url, type ("image"|"video"), sort_order` — `url`/`type` are sourced from the underlying reusable `MediaAsset` (see Media Library below); `cloudinary_id` is never exposed
   - `variant_options` (Shopify-style option definitions, default `[]`): `[{ name: string, type: "text"|"color", values: [{ label: string, hex?: string }] }]` — `hex` required when `type=color` (`/^#([0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})$/`). Each `variant.attributes` maps `{ optionName: label }` (e.g. `{"Màu sắc":"Đỏ","Kích thước":"S"}`); the variant `name` is auto-derived from those labels joined `" / "` in option order. Legacy products keep `variant_options: []` and free-form variant names (storefront falls back to a flat variant button list).
 - **Errors:** `404 NOT_FOUND`
 
@@ -148,13 +148,13 @@ Error responses use `{ "error": { "code", "message", "details"? } }`. See
 #### `GET /api/cart` — Current user's cart
 - **Auth:** Sanctum + verified
 - **Request:** none
-- **Response:** `200` `{ "data": CartResource }` — `CartResource`: `id, items: [CartItemResource], total`. `CartItemResource`: `id, variant: ProductVariantResource, quantity, unit_price_snapshot, subtotal`. In cart/wishlist responses the nested `ProductVariantResource` additionally carries `product_name`, `product_slug`, and `thumbnail` (first product image URL, or `null`) so line items can render a thumbnail + link to `/p/{product_slug}`. These three fields are only present when the variant's parent product is eager-loaded (cart + wishlist); they are absent in the product-detail `variants` array.
+- **Response:** `200` `{ "data": CartResource }` — `CartResource`: `id, items: [CartItemResource], total`. `CartItemResource`: `id, variant: ProductVariantResource, room, quantity, unit_price_snapshot, subtotal`. `room` is `{ id, name }` **only** when the line item was added from a saved Room Planner scene (via the scene→cart handoff), else absent — the storefront shows an "imagined" room-fit callback for room-tagged items and neutral copy otherwise. In cart/wishlist responses the nested `ProductVariantResource` additionally carries `product_name`, `product_slug`, and `thumbnail` (first product image URL, or `null`) so line items can render a thumbnail + link to `/p/{product_slug}`. These three fields are only present when the variant's parent product is eager-loaded (cart + wishlist); they are absent in the product-detail `variants` array.
 
 #### `POST /api/cart/items` — Add a variant to the cart
 - **Auth:** Sanctum + verified
-- **Request:** `variant_id: integer, required, exists:product_variants,id` · `quantity: integer, required, min:1, max:100`
+- **Request:** `variant_id: integer, required, exists:product_variants,id` · `quantity: integer, required, min:1, max:100` · `room_scene_id: integer, nullable` (must be a room scene owned by the caller; tags the line item with that room so the cart can show its "confirmed fit" callback). On merge into an existing line, a non-null `room_scene_id` overwrites the tag (latest room wins); a null/omitted value leaves any existing tag intact.
 - **Response:** `200` `{ "data": CartResource }`
-- **Errors:** `404 PRODUCT_NOT_FOUND` · `409 INSUFFICIENT_STOCK` (`details: {variant_id, requested, available}`)
+- **Errors:** `404 PRODUCT_NOT_FOUND` · `409 INSUFFICIENT_STOCK` (`details: {variant_id, requested, available}`) · `422 VALIDATION_FAILED` (e.g. `room_scene_id` not owned by the caller)
 
 #### `PATCH /api/cart/items/{id}` — Update line-item quantity
 - **Auth:** Sanctum + verified (own)
@@ -323,10 +323,12 @@ voucher-listing endpoint; voucher CRUD is admin-only (see Admin/Vouchers).
 ### Room Scenes (3D design)
 
 > **FE consumption status (Room Planner MVP):** the FE 3D editor (`/room-planner`, `features/roomPlanner`) consumes
-> **`GET /room-scenes/{id}`**, **`POST /room-scenes`** and **`PATCH /room-scenes/{id}`** only. On `PATCH`, sending `items`
+> **`GET /room-scenes/{id}`**, **`POST /room-scenes`**, **`PATCH /room-scenes/{id}`** and **`POST /room-scenes/{id}/add-to-cart`**.
+> On `PATCH`, sending `items`
 > **replaces** all placed items (delete + recreate) — the editor state is the source of truth, no per-item diff. Which products
 > are placeable is driven by **`model_3d_url`** on `ProductVariantResource`: only variants with a real `.glb` show in the catalog
-> tray (`GET /products` already eager-loads active variants). **List**, **share** (`/share`, `share/{token}`) and
+> tray (`GET /products` already eager-loads active variants). The planner's **"Thêm vào giỏ"** saves the scene then calls
+> **add-to-cart** (Planner→Cart handoff). **List**, **share** (`/share`, `share/{token}`) and
 > **convert-to-order** exist on the BE but are **not yet consumed by the FE** (deferred past MVP).
 
 #### `GET /api/room-scenes` — List the user's own scenes (offset pagination)
@@ -375,6 +377,12 @@ voucher-listing endpoint; voucher CRUD is admin-only (see Admin/Vouchers).
 - **Response:** `201` `{ "data": OrderResource }` — replaces the user's cart with the scene's items before creating the order (`source: "scene"`)
 - **Errors:** `404 NOT_FOUND` · `409 INSUFFICIENT_STOCK` · `422 VALIDATION_FAILED`
 
+#### `POST /api/room-scenes/{id}/add-to-cart` — Add a saved scene's placed items to the cart (Planner→Cart handoff)
+- **Auth:** Sanctum + verified (own)
+- **Request:** none
+- **Response:** `200` `{ "data": CartResource, "meta": { "skipped": string[] } }` — adds each placed item (aggregating duplicate placements into `quantity` by variant) tagged with this scene so each line's `room` field is populated. Does **not** clear the cart (unlike convert-to-order). **Best-effort:** items whose stock is insufficient are skipped and their product names returned in `meta.skipped` (the rest still go in); `meta.skipped: []` means everything was added.
+- **Errors:** `404 NOT_FOUND` (scene missing or not owned)
+
 ---
 
 ### AI Chat
@@ -402,12 +410,13 @@ voucher-listing endpoint; voucher CRUD is admin-only (see Admin/Vouchers).
 Requires `auth:sanctum` + permission `manage_categories`.
 
 #### `GET /api/admin/categories` — List categories
-- **Response:** `200` `{ "data": [CategoryResource] }`
+- **Response:** `200` `{ "data": [CategoryResource] }` — `CategoryResource` now also includes `media_asset_id` (nullable, the linked library asset's id, if any).
 
 #### `POST /api/admin/categories` — Create a category
-- **Request:** `name: string, required, max:255` · `slug: string, required, max:255, alpha_dash, unique` · `parent_id: integer, optional, exists:categories,id` · `image_url: string, optional, url, max:500`
+- **Request:** `name: string, required, max:255` · `slug: string, required, max:255, alpha_dash, unique` · `parent_id: integer, optional, exists:categories,id` · `image_url: string, optional, url, max:500` · `image_public_id: string, optional, max:255` · `media_asset_id: integer, optional, nullable, exists:media_assets,id`
 - **Response:** `201` `{ "data": CategoryResource }`
 - **Errors:** `422 VALIDATION_FAILED`
+- **Note (Media Library):** `media_asset_id` points the category image at a library asset (`null` detaches it). `CategoryResource.image_url` reads through the linked asset first, falling back to the legacy `image_url` column when no asset is set — the storefront contract is unchanged. The legacy `image_url`/`image_public_id` fields are still accepted for backward compat (the direct-upload category path was not retired).
 
 #### `PATCH /api/admin/categories/{id}` — Update a category
 - **Request:** same fields, all optional
@@ -484,21 +493,54 @@ Sinh mô tả + meta SEO cho nhiều SP cùng lúc **qua queue**; kết quả đ
 - **Response:** `200` `{ "data": ProductVariantResource }`
 - **Errors:** `404 NOT_FOUND` (variant) · `422 VALIDATION_FAILED`
 
-#### `POST /api/admin/products/{product}/media` — Upload product media
+#### `POST /api/admin/products/{product}/media` — Upload product media (upload-and-attach)
 - **Request:** multipart — `type: string, required, in:image,video` · `file: file, required` (images: `jpg,jpeg,png,webp` max 5MB; video: `mp4,mov,webm` max 100MB)
 - **Response:** `201` `{ "data": ProductMediaResource }`
 - **Errors:** `404 NOT_FOUND` (product) · `422 VALIDATION_FAILED`
+- **Note:** since the Media Library, this now uploads to the library first (creating a `MediaAsset`) then attaches it to the product — the asset also becomes reusable/visible in the library.
+
+#### `POST /api/admin/products/{product}/media/attach` — Attach existing library assets
+- **Request:** `{ "media_asset_ids": int[] (required, each exists:media_assets,id), "variant_id"?: int|null (must belong to this product) }`
+- **Response:** `200` `{ "data": [ProductMediaResource] }` — the product's full ordered media list, with the newly attached assets appended after the current max `sort_order`.
+- **Errors:** `404 NOT_FOUND` (product) · `422 VALIDATION_FAILED` (unknown `media_asset_id` or `variant_id` belonging to another product)
 
 #### `PATCH /api/admin/products/{product}/media/reorder` — Reorder product media
 - **Request:** `media_order: array` of `{ id, sort_order }`
 - **Response:** `200` `{ "data": [ProductMediaResource] }`
 - **Errors:** `404 NOT_FOUND` · `422 VALIDATION_FAILED`
 
-#### `DELETE /api/admin/products/{product}/media/{media}` — Remove product media
+#### `DELETE /api/admin/products/{product}/media/{media}` — Detach product media
 - **Response:** `204 No Content`
 - **Errors:** `404 NOT_FOUND`
+- **Note:** since the Media Library, this **detaches only** — it deletes the `product_media` attachment row and leaves the reusable `MediaAsset` (and its Cloudinary file) intact, since it may still be referenced elsewhere (another product/variant, a category).
 
 > Note: `GET /api/admin/products/{id}` **is** implemented (returns the product with `category`, `variants`, `media`) — used by the admin edit page on deep-link/refresh. `GET /api/admin/categories/{id}` is intentionally **not** registered (`apiResource(...)->except(['show'])`); the FE never needs it.
+
+---
+
+### Admin / Media Library
+
+Requires `auth:sanctum` + permission `manage_products`. Reusable, site-wide asset store — the
+same uploaded image/video can be attached to many products/variants/categories instead of
+uploading a fresh copy each time. `MediaAssetResource`: `id, url, type ("image"|"video"), alt_text, width, height, bytes, original_filename, usage_count, created_at` — `cloudinary_id` is never exposed.
+
+#### `GET /api/admin/media` — List library assets (offset pagination)
+- **Query:** `type: string, optional, in:image,video` · `search: string, optional` (matches `original_filename` or `alt_text`) · `unused: bool, optional` (`1`/`true` → only assets with `usage_count === 0`) · `page: integer, optional`
+- **Response:** `200` `{ "data": [MediaAssetResource], "meta": { "pagination": { "total", "page", "last_page", "per_page" } } }` — 24/page, newest first.
+
+#### `POST /api/admin/media` — Upload a new asset to the library
+- **Request:** multipart — `type: string, required, in:image,video` · `file: file, required` (images: `jpg,jpeg,png,webp` max 5MB; video: `mp4,mov,webm` max 100MB) · `alt_text: string, optional, max:255`
+- **Response:** `201` `{ "data": MediaAssetResource }`
+- **Errors:** `422 VALIDATION_FAILED` · `503 MEDIA_UPLOAD_FAILED` (Cloudinary down)
+
+#### `PATCH /api/admin/media/{asset}` — Update an asset's alt text
+- **Request:** `alt_text: string, present, nullable, max:255`
+- **Response:** `200` `{ "data": MediaAssetResource }`
+- **Errors:** `404 NOT_FOUND` · `422 VALIDATION_FAILED`
+
+#### `DELETE /api/admin/media/{asset}` — Hard-delete an asset
+- **Response:** `204 No Content` when unused (Cloudinary file + row deleted)
+- **Errors:** `404 NOT_FOUND` · `409 MEDIA_IN_USE` with `error.details.usage_count` when the asset is still referenced by any product attachment or category (delete is blocked — detach it from all usages first)
 
 ---
 

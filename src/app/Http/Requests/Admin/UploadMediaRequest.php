@@ -35,6 +35,13 @@ final class UploadMediaRequest extends FormRequest
         return [
             'type' => ['required', 'string', Rule::in(['image', 'video'])],
             'file' => $this->fileRulesForType($this->input('type')),
+            // Optional variant tag. NULL/absent = agnostic. When present it must be
+            // a variant of THIS product (route-bound) — never another product's.
+            'variant_id' => [
+                'nullable',
+                'integer',
+                Rule::exists('product_variants', 'id')->where('product_id', $this->route('product')?->id),
+            ],
         ];
     }
 
@@ -62,6 +69,7 @@ final class UploadMediaRequest extends FormRequest
             'file.file'      => 'Dữ liệu gửi lên phải là file.',
             'file.mimes'     => 'Định dạng file không được hỗ trợ.',
             'file.max'       => 'File vượt quá kích thước cho phép.',
+            'variant_id.exists' => 'Phiên bản không thuộc sản phẩm này.',
         ];
     }
 }

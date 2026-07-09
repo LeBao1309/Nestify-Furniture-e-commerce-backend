@@ -101,6 +101,7 @@ Route::middleware(['auth:sanctum', 'verified'])->group(function () {
     Route::get('room-scenes/{id}', [RoomSceneController::class, 'show']);
     Route::post('room-scenes/{id}/share', [RoomSceneController::class, 'share']);
     Route::post('room-scenes/{id}/convert-to-order', [RoomSceneController::class, 'convertToOrder']);
+    Route::post('room-scenes/{id}/add-to-cart', [RoomSceneController::class, 'addToCart']);
 
     Route::post('ai/chat', [ChatbotController::class, 'chat'])->middleware('throttle:ai');
     Route::post('media/sign', [PaymentWebhookController::class, 'signMedia']);
@@ -147,7 +148,16 @@ Route::prefix('admin')->middleware(['auth:sanctum'])->group(function () {
         // the literal segment "reorder" is matched first and not treated as a media ID.
         Route::post('products/{product}/media', [ProductMediaController::class, 'store']);
         Route::patch('products/{product}/media/reorder', [ProductMediaController::class, 'reorder']);
+        Route::post('products/{product}/media/attach', [ProductMediaController::class, 'attach']);
+        // {media} wildcard PATCH declared AFTER reorder so "reorder" isn't matched as an ID.
+        Route::patch('products/{product}/media/{media}', [ProductMediaController::class, 'update']);
         Route::delete('products/{product}/media/{media}', [ProductMediaController::class, 'destroy']);
+
+        // ── Media Library (reusable assets, standalone from product attachments) ──
+        Route::get('media', [\App\Http\Controllers\Admin\MediaLibraryController::class, 'index']);
+        Route::post('media', [\App\Http\Controllers\Admin\MediaLibraryController::class, 'store']);
+        Route::patch('media/{asset}', [\App\Http\Controllers\Admin\MediaLibraryController::class, 'update']);
+        Route::delete('media/{asset}', [\App\Http\Controllers\Admin\MediaLibraryController::class, 'destroy']);
     });
     Route::middleware('check.permission:manage_orders')->group(function () {
         Route::get('orders', [AdminOrderController::class, 'index']);

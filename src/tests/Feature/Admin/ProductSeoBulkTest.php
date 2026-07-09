@@ -6,6 +6,7 @@ namespace Tests\Feature\Admin;
 
 use App\Enums\ProductStatus;
 use App\Jobs\GenerateSeoDraftJob;
+use App\Models\MediaAsset;
 use App\Models\Product;
 use App\Models\ProductMedia;
 use App\Models\ProductSeoDraft;
@@ -99,11 +100,13 @@ class ProductSeoBulkTest extends TestCase
         $this->fakeGeminiSuccess();
 
         $product = Product::factory()->create(['name' => 'Bàn gỗ sồi']);
+        $asset = MediaAsset::factory()->create([
+            'type' => 'image',
+            'url' => 'https://res.cloudinary.com/demo/image/upload/ban.jpg',
+        ]);
         ProductMedia::create([
             'product_id' => $product->id,
-            'cloudinary_id' => 'nestify/ban',
-            'url' => 'https://res.cloudinary.com/demo/image/upload/ban.jpg',
-            'type' => 'image',
+            'media_asset_id' => $asset->id,
             'sort_order' => 0,
         ]);
 

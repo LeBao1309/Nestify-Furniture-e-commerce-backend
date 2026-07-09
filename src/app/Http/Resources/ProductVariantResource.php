@@ -26,7 +26,7 @@ class ProductVariantResource extends JsonResource
             'thumbnail'       => $this->whenLoaded(
                 'product',
                 fn () => $this->product?->relationLoaded('media')
-                    ? $this->product->media->first()?->url
+                    ? $this->product->media->first()?->asset?->url
                     : null,
             ),
         ];
