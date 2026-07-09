@@ -50,7 +50,8 @@ class ListRoomScenesTest extends TestCase
         $this->actingAs($user)
             ->getJson('/api/room-scenes')
             ->assertOk()
-            ->assertJsonPath('data.0.items.0.variant.price', 750000.0)
+            // Whole-VND price serializes to a JSON integer (see ShowRoomSceneTest).
+            ->assertJsonPath('data.0.items.0.variant.price', 750000)
             ->assertJsonStructure([
                 'data' => [['items' => [['variant' => ['id', 'sku', 'name', 'price', 'model_3d_url']]]]],
             ]);

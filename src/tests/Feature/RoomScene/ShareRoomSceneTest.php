@@ -92,7 +92,8 @@ class ShareRoomSceneTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.id', $scene->id)
             // Shared scene items carry price too (unblocks the shared-page list).
-            ->assertJsonPath('data.items.0.variant.price', 900000.0);
+            // Whole-VND price serializes to a JSON integer (see ShowRoomSceneTest).
+            ->assertJsonPath('data.items.0.variant.price', 900000);
     }
 
     public function test_unknown_share_token_returns_not_found(): void

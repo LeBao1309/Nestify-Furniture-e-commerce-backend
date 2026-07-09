@@ -38,7 +38,9 @@ class ShowRoomSceneTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.id', $scene->id)
             // Scene items now carry name + price (bill-of-materials needs them).
-            ->assertJsonPath('data.items.0.variant.price', 500000.0)
+            // Whole-VND prices serialize to a JSON integer (json_encode drops the
+            // trailing .0), so assert an int to match the wire — same as CreateOrderTest.
+            ->assertJsonPath('data.items.0.variant.price', 500000)
             ->assertJsonStructure([
                 'data' => [
                     'id', 'name', 'description', 'width', 'depth', 'height', 'is_public', 'share_token',
