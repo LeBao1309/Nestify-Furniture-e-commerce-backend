@@ -9,6 +9,7 @@ use App\DTOs\UpdateRoomSceneDTO;
 use App\Http\Requests\RoomScene\ConvertToOrderRequest;
 use App\Http\Requests\RoomScene\StoreRoomSceneRequest;
 use App\Http\Requests\RoomScene\UpdateRoomSceneRequest;
+use App\Http\Requests\RoomScene\UploadScenePreviewRequest;
 use App\Http\Resources\CartResource;
 use App\Http\Resources\OrderResource;
 use App\Http\Resources\RoomSceneResource;
@@ -86,6 +87,21 @@ class RoomSceneController extends Controller
         $this->service->delete($scene);
 
         return response()->json(null, 204);
+    }
+
+    public function uploadPreview(UploadScenePreviewRequest $request, int $id): JsonResponse
+    {
+        $scene = $request->user()->roomScenes()->find($id);
+
+        if (! $scene) {
+            return response()->json([
+                'error' => ['code' => 'NOT_FOUND', 'message' => 'Phòng thiết kế không tồn tại.'],
+            ], 404);
+        }
+
+        $scene = $this->service->attachPreview($scene, $request->file('image'));
+
+        return response()->json(['data' => new RoomSceneResource($scene)]);
     }
 
     public function showByToken(string $token): JsonResponse

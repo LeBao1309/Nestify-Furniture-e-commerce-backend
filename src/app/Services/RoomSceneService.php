@@ -22,6 +22,7 @@ class RoomSceneService
     public function __construct(
         private readonly CartService $cartService,
         private readonly OrderService $orderService,
+        private readonly MediaService $mediaService,
     ) {}
 
     /**
@@ -110,10 +111,32 @@ class RoomSceneService
     }
 
     /**
-     * Delete a room scene and its placed items (cascades via FK).
+     * Upload/replace the scene's preview image on Cloudinary. Old asset is
+     * destroyed so we never orphan previews. Caller treats this as best-effort.
+     */
+    public function attachPreview(RoomScene $scene, \Illuminate\Http\UploadedFile $file): RoomScene
+    {
+        $result = $this->mediaService->uploadRaw($file, 'image');
+        if ($scene->preview_public_id) {
+            $this->mediaService->destroyRaw($scene->preview_public_id);
+        }
+        $scene->update([
+            'preview_url'       => $result['url'],
+            'preview_public_id' => $result['public_id'],
+        ]);
+
+        return $scene;
+    }
+
+    /**
+     * Delete a room scene and its placed items (cascades via FK). Any Cloudinary
+     * preview is cleaned up first (best-effort — a failed delete never blocks).
      */
     public function delete(RoomScene $scene): void
     {
+        if ($scene->preview_public_id) {
+            $this->mediaService->destroyRaw($scene->preview_public_id);
+        }
         $scene->delete();
     }
 

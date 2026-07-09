@@ -6,7 +6,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 class RoomScene extends Model
 {
     use HasFactory;
-    protected $fillable = ['user_id','name','description','width','depth','height','share_token','is_public'];
+    protected $fillable = ['user_id','name','description','width','depth','height','share_token','is_public','preview_url','preview_public_id'];
     protected $casts    = ['is_public' => 'boolean', 'width' => 'decimal:2', 'depth' => 'decimal:2', 'height' => 'decimal:2'];
 
     public function user()  { return $this->belongsTo(User::class); }

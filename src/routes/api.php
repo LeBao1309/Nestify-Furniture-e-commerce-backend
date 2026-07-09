@@ -102,6 +102,7 @@ Route::middleware(['auth:sanctum', 'verified'])->group(function () {
     Route::post('room-scenes/{id}/share', [RoomSceneController::class, 'share']);
     Route::post('room-scenes/{id}/convert-to-order', [RoomSceneController::class, 'convertToOrder']);
     Route::post('room-scenes/{id}/add-to-cart', [RoomSceneController::class, 'addToCart']);
+    Route::post('room-scenes/{id}/preview', [RoomSceneController::class, 'uploadPreview']);
 
     Route::post('ai/chat', [ChatbotController::class, 'chat'])->middleware('throttle:ai');
     Route::post('media/sign', [PaymentWebhookController::class, 'signMedia']);

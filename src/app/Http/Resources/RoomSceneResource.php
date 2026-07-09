@@ -20,6 +20,8 @@ class RoomSceneResource extends JsonResource
             'height'      => $this->height,
             'is_public'   => $this->is_public,
             'share_token' => $this->share_token,
+            // Ảnh phối cảnh phòng (Cloudinary). preview_public_id KHÔNG serialize (guardrail cloudinary_id).
+            'preview_url' => $this->preview_url,
             'items'       => RoomSceneItemResource::collection($this->whenLoaded('items')),
             'created_at'  => $this->created_at?->toIso8601String(),
         ];
