@@ -25,7 +25,7 @@ final class LoginController extends Controller
             return response()->json([
                 'data' => [
                     'token' => $token,
-                    'user'  => new UserResource($user->load('roles')),
+                    'user'  => new UserResource($user->load('roles.permissions')),
                 ],
             ]);
 
@@ -44,7 +44,7 @@ final class LoginController extends Controller
     public function me(Request $request): JsonResponse
     {
         return response()->json([
-            'data' => new UserResource($request->user()->load('roles')),
+            'data' => new UserResource($request->user()->load('roles.permissions')),
         ]);
     }
 }

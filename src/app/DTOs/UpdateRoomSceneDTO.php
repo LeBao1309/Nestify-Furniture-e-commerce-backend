@@ -17,7 +17,7 @@ final readonly class UpdateRoomSceneDTO
     {
         $validated = $request->validated();
 
-        $attributes = array_intersect_key($validated, array_flip(['name', 'description', 'width', 'depth', 'height']));
+        $attributes = array_intersect_key($validated, array_flip(['name', 'description', 'width', 'depth', 'height', 'wall_back', 'wall_left', 'wall_right']));
 
         $items = array_key_exists('items', $validated)
             ? array_map(CreateRoomSceneDTO::flattenItem(...), $validated['items'])

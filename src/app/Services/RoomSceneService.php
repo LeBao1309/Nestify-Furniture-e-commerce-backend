@@ -48,6 +48,9 @@ class RoomSceneService
                 'width'       => $dto->width,
                 'depth'       => $dto->depth,
                 'height'      => $dto->height,
+                'wall_back'   => $dto->wallBack,
+                'wall_left'   => $dto->wallLeft,
+                'wall_right'  => $dto->wallRight,
                 'is_public'   => false,
                 'share_token' => null,
             ]);

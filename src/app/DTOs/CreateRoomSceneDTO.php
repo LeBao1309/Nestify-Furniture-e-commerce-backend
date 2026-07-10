@@ -14,6 +14,9 @@ final readonly class CreateRoomSceneDTO
         public float $width,
         public float $depth,
         public float $height,
+        public bool $wallBack = true,
+        public bool $wallLeft = true,
+        public bool $wallRight = true,
         public array $items = [],
     ) {}
 
@@ -25,6 +28,9 @@ final readonly class CreateRoomSceneDTO
             width:       (float) $request->validated('width'),
             depth:       (float) $request->validated('depth'),
             height:      (float) $request->validated('height'),
+            wallBack:    (bool) $request->validated('wall_back', true),
+            wallLeft:    (bool) $request->validated('wall_left', true),
+            wallRight:   (bool) $request->validated('wall_right', true),
             items:       array_map(self::flattenItem(...), $request->validated('items') ?? []),
         );
     }
