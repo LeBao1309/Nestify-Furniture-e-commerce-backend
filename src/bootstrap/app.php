@@ -15,6 +15,7 @@ use App\Exceptions\OrderAlreadyPaidException;
 use App\Exceptions\PaymentNotFoundException;
 use App\Exceptions\PaymentSignatureInvalidException;
 use App\Exceptions\RefundExceedsPaymentException;
+use App\Exceptions\RoleInUseException;
 use App\Exceptions\StaffCannotPurchaseException;
 use App\Exceptions\VoucherExhaustedException;
 use App\Exceptions\VoucherNotApplicableException;
@@ -86,6 +87,9 @@ return Application::configure(basePath: dirname(__DIR__))
         });
         $exceptions->render(function (RefundExceedsPaymentException $e): JsonResponse {
             return response()->json(['error' => ['code' => 'REFUND_EXCEEDS_PAYMENT', 'message' => $e->getMessage()]], 409);
+        });
+        $exceptions->render(function (RoleInUseException $e): JsonResponse {
+            return response()->json(['error' => ['code' => 'ROLE_IN_USE', 'message' => 'Không thể xoá vai trò đang được gán. Hãy gỡ vai trò khỏi tất cả nhân viên trước.', 'details' => ['users_count' => $e->usageCount]]], 409);
         });
         $exceptions->render(function (AiTokenBudgetExceededException $e): JsonResponse {
             return response()->json(['error' => ['code' => 'AI_TOKEN_BUDGET_EXCEEDED', 'message' => $e->getMessage()]], 429);

@@ -17,6 +17,10 @@ final class RoleResource extends JsonResource
             'id'           => $this->id,
             'name'         => $this->name,
             'display_name' => $this->display_name,
+            // Structural roles the code keys on by name — never editable/deletable.
+            'locked'       => in_array($this->name, ['super_admin', 'customer'], true),
+            'permissions'  => $this->whenLoaded('permissions', fn () => $this->permissions->pluck('slug')),
+            'users_count'  => $this->whenCounted('users'),
         ];
     }
 }

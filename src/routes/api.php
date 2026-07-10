@@ -7,6 +7,7 @@ use App\Http\Controllers\Admin\DashboardController;
 use App\Http\Controllers\Admin\HealthController;
 use App\Http\Controllers\Admin\OrderController as AdminOrderController;
 use App\Http\Controllers\Admin\BulkSeoController;
+use App\Http\Controllers\Admin\PermissionController;
 use App\Http\Controllers\Admin\ProductAiController;
 use App\Http\Controllers\Admin\ProductController as AdminProductController;
 use App\Http\Controllers\Admin\ProductMediaController;
@@ -178,6 +179,10 @@ Route::prefix('admin')->middleware(['auth:sanctum'])->group(function () {
     Route::middleware('check.permission:manage_users')->group(function () {
         Route::get('users', [UserController::class, 'index']);
         Route::get('roles', [RoleController::class, 'index']);
+        Route::post('roles', [RoleController::class, 'store']);
+        Route::patch('roles/{role}', [RoleController::class, 'update']);
+        Route::delete('roles/{role}', [RoleController::class, 'destroy']);
+        Route::get('permissions', [PermissionController::class, 'index']);
         Route::patch('users/{id}/roles', [UserController::class, 'assignRoles']);
         Route::patch('users/{id}/status', [UserController::class, 'setStatus']);
     });

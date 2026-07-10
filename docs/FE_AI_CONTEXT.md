@@ -628,11 +628,67 @@ Requires `auth:sanctum` + permission `manage_users`.
 
 ---
 
+### Admin / Roles & Permissions (RBAC Sub-project 2 — dynamic role management)
+
+Requires `auth:sanctum` + permission `manage_users` (reused, no new permission slug). No migration —
+uses the existing `roles`/`role_permission`/`user_role` tables.
+
+#### `GET /api/admin/permissions` — Full permission catalogue
+- **Response:** `200` `{ "data": [PermissionResource] }` — `PermissionResource`: `{ slug, display_name }`,
+  ordered by `slug`. Used to render the role editor's permission checkbox matrix.
+
+#### `GET /api/admin/roles` — List every role (expanded)
+- **Response:** `200` `{ "data": [RoleResource] }` — `RoleResource` now returns:
+  `id, name, display_name, locked: bool, permissions: string[], users_count: int`.
+  - `locked` = `true` for `super_admin` and `customer` only (derived from `name`, not a DB column) —
+    these two are structural and **cannot be edited or deleted**.
+  - `permissions` is the role's permission slugs; `users_count` is the number of users currently holding it.
+
+#### `POST /api/admin/roles` — Create a custom role
+- **Request:** `display_name: string, required, max:255` · `permissions: array, optional` ·
+  `permissions.*: string, exists:permissions,slug`
+- `name` (the immutable machine key) is **server-derived**: `Str::slug(display_name, '_')` — not sent by
+  the client. Uniqueness is enforced on the derived `name`.
+- **Response:** `201` `{ "data": RoleResource }`
+- **Errors:** `422 VALIDATION_FAILED` (missing `display_name`, or derived `name` collides with an
+  existing role — e.g. two different display names that slugify to the same value) · `401` · `403`
+
+#### `PATCH /api/admin/roles/{role}` — Update display name + permission set
+- **Request:** `display_name: string, required, max:255` · `permissions: array, optional` ·
+  `permissions.*: string, exists:permissions,slug`
+- `name` **cannot be changed** (not accepted by this endpoint — code keys behavior on role `name`).
+- **Response:** `200` `{ "data": RoleResource }`
+- **Errors:** `403 FORBIDDEN` if `role.locked` (i.e. `super_admin`/`customer`) · `422 VALIDATION_FAILED` ·
+  `404` (role not found) · `401`
+
+#### `DELETE /api/admin/roles/{role}` — Delete a custom role
+- **Response:** `204 No Content`
+- **Errors:** `403 FORBIDDEN` if `role.locked` · `409 ROLE_IN_USE` `{ "error": { "code": "ROLE_IN_USE",
+  "message": "...", "details": { "users_count": <int> } } }` if the role is still assigned to ≥1 user
+  (must be unassigned first — no silent cascade) · `404` (role not found) · `401`
+
+> **Note for FE:** re-running `RolePermissionSeeder` on deploy no longer overwrites a job role's
+> permission set once it has been created — the seeder only seeds permissions on first creation, so
+> admin edits made through `/admin/roles` survive future deploys.
+
+---
+
 ### Admin / Audit & Health
 
 #### `GET /api/admin/audit-logs` — Paginated audit log (offset pagination)
 - **Auth:** permission `view_audit`
+- **Query:** `entity_type: string, optional` · `action: string, optional` (RBAC Sub-project 4) — both filter
+  independently and compose with AND; omit either to keep the previous behavior (all admin-facing actions,
+  i.e. everything except the behavioral `product_viewed` action, latest first, 50/page).
 - **Response:** `200` `{ "data": [AuditLogResource], "meta": { "pagination": { "total", "page", "last_page", "per_page" } } }` — `AuditLogResource`: `id, user: UserResource, action, entity_type, entity_id, old_values, new_values, ip_address, created_at`
+- **`action = "access.denied"` rows (RBAC Sub-project 4):** written automatically by the `check.permission`
+  middleware whenever an **authenticated** user is denied (403) for lacking a permission — accountability
+  trail for blocked attempts. `entity_type`/`entity_id` are `null` for these rows; `new_values` holds
+  `{ "permission": "<slug>", "method": "<HTTP verb>", "path": "<request path>" }` — the permission slug that
+  was denied and the route the user attempted. Not written for unauthenticated (401) requests, and never
+  written for `super_admin` (bypasses the permission check entirely, so it never reaches the denial branch).
+  Writing this log entry can never fail the request — a logging error is swallowed and the 403 is still
+  returned unchanged.
 
 #### `GET /api/admin/health/deep` — DB/Redis dependency health check
 - **Auth:** permission `view_health`

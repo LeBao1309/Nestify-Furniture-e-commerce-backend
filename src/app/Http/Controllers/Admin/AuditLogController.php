@@ -16,7 +16,10 @@ class AuditLogController extends Controller
 
     public function index(Request $request): JsonResponse
     {
-        $logs = $this->service->list($request->query('entity_type'));
+        $logs = $this->service->list(
+            $request->query('entity_type'),
+            $request->query('action'),
+        );
 
         return response()->json([
             'data' => AuditLogResource::collection($logs->items()),

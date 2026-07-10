@@ -31,9 +31,10 @@ class RolePermissionSeeder extends Seeder
         Role::firstOrCreate(['name' => 'customer'], ['display_name' => 'Customer']);
 
         // Preset job-based staff roles: each bundles a sensible permission set so an
-        // admin assigns roles without reasoning about individual permissions. Seeded
-        // with firstOrCreate + sync so re-running on prod is idempotent and keeps each
-        // role's permission set in lock-step with this definition.
+        // admin assigns roles without reasoning about individual permissions. The
+        // permission set is seeded ONLY on first creation (see wasRecentlyCreated
+        // below) — after that the admin UI (RBAC SP2) owns each job role's permissions,
+        // so re-running the seeder on deploy stays idempotent WITHOUT clobbering edits.
         $staffRoles = [
             'admin' => [
                 'display_name' => 'Quản trị viên',
@@ -65,7 +66,13 @@ class RolePermissionSeeder extends Seeder
 
         foreach ($staffRoles as $name => $definition) {
             $role = Role::firstOrCreate(['name' => $name], ['display_name' => $definition['display_name']]);
-            $role->permissions()->sync(Permission::whereIn('slug', $definition['permissions'])->pluck('id'));
+
+            // Only seed the permission set on first creation. After that the admin UI
+            // (SP2) owns each job role's permissions — re-running the seeder on deploy
+            // must NOT clobber changes made through the UI.
+            if ($role->wasRecentlyCreated) {
+                $role->permissions()->sync(Permission::whereIn('slug', $definition['permissions'])->pluck('id'));
+            }
         }
     }
 }
