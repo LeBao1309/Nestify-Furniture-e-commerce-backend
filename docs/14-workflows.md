@@ -4,7 +4,7 @@
 > teammate đọc, hiểu hệ thống, và **phản biện** (trả lời câu hỏi hội đồng).
 > **Cách đọc mỗi mục:** *Actor → Entry point → Luồng qua các tầng → Side-effect/Event →
 > Lỗi → **Điểm phản biện*** (vì sao thiết kế thế, câu hỏi hay bị hỏi).
-> **Last updated:** 2026-07-08 · **See also:** [`03-architecture.md`](03-architecture.md), [`06-api.md`](06-api.md), [`04-database.md`](04-database.md), [`12-payment.md`](12-payment.md), [`11-ai-rag.md`](11-ai-rag.md).
+> **Last updated:** 2026-07-10 · **See also:** [`03-architecture.md`](03-architecture.md), [`06-api.md`](06-api.md), [`04-database.md`](04-database.md), [`12-payment.md`](12-payment.md), [`11-ai-rag.md`](11-ai-rag.md).
 
 ---
 
@@ -346,15 +346,16 @@ Admin bấm "Sinh cho SP thiếu SEO" (hoặc tick chọn tay ở list)
 **Actor:** Admin (mỗi nhóm 1 permission). **Entry:** prefix `/admin/*`.
 
 - **Catalog:** `apiResource products` (CRUD + `show` cho trang edit), `categories` (CRUD, không `show`), `variants`, media upload (`POST /admin/products/{id}/media`) + **Media Library dùng chung** (§10d).
-- **Order:** list + `PATCH /admin/orders/{id}/status` (state machine: Paid→Processing→Shipped→Delivered…).
+- **Order:** list + detail (`GET /admin/orders/{id}`) + `PATCH /admin/orders/{id}/status` (state machine: Paid→Processing→Shipped→Delivered…).
 - **Voucher:** `apiResource vouchers`.
 - **Review moderation:** approve/reject (§8).
 - **SEO AI:** sinh mô tả/meta 1 SP + **sinh hàng loạt qua queue + màn duyệt** (§10c).
 - **Người dùng:** gán role (§12), **khóa/mở khóa tài khoản** (§13b).
 - **Dashboard:** `GET /admin/dashboard` (perm `view_dashboard`) — đếm đơn theo trạng thái, doanh thu, catalog, khách, review chờ duyệt.
-- **Users/roles:** gán role; **Audit log:** `GET /admin/audit-logs`.
+- **Users/roles:** gán role cho user; **quản lý role động** (tạo/sửa/xoá role + tập permission — §12b);
+  **Audit log:** `GET /admin/audit-logs`.
 
-> **Phản biện:** Order status là **state machine** (`OrderService::transition` chỉ cho phép chuyển hợp lệ) → chống đổi trạng thái lung tung. Media upload hiện đi **server-side** qua Laravel (endpoint ký Cloudinary direct-upload có sẵn nhưng FE chưa dùng — divergence đã ghi nhận).
+> **Phản biện:** Order status là **state machine** (`OrderService::transition` chỉ cho phép chuyển hợp lệ) → chống đổi trạng thái lung tung. Chuyển trạng thái admin sang `cancelled` hoàn kho/nhả voucher nhưng **không** tự chuyển hay ghi nhận tiền hoàn; đơn PayOS cần hoàn tiền dùng endpoint `/refund` riêng. Media upload hiện đi **server-side** qua Laravel (endpoint ký Cloudinary direct-upload có sẵn nhưng FE chưa dùng — divergence đã ghi nhận).
 
 ---
 
@@ -372,6 +373,106 @@ Mỗi lớp đều có thể từ chối:
 > **Phản biện:** Vì sao tự implement RBAC (không `spatie/laravel-permission`)? Phụ thuộc ít, đủ cho scope. Vì sao `Gate::before` cho super_admin? Tránh trường hợp seed thiếu 1 slug làm khoá cả admin. *Nợ đã biết:* các Policy class tồn tại nhưng ownership hiện check ad-hoc bằng query-scoping (`$user->roomScenes()->find()`), chưa gọi `$this->authorize()` — xem `internal/AI_CONTEXT.md`.
 
 > ⚠️ **Vận hành:** sau khi thêm/sửa role-permission phải **seed lại** trên prod: `docker exec nestify_app php artisan db:seed --class=RolePermissionSeeder` (idempotent).
+
+---
+
+## 12b. Quản lý role động (RBAC Sub-project 2)
+
+**Actor:** Admin (perm `manage_users` — tái dùng, KHÔNG thêm permission mới). **Entry:** `/api/admin/roles`,
+`/api/admin/permissions`. Nối tiếp §12 (SP1 mới có `GET /admin/roles` + gán role cho user); SP2 cho phép
+admin **tạo/sửa/xoá role và tinh chỉnh tập permission ngay trên UI**, không cần sửa `RolePermissionSeeder`
++ deploy lại. **Không có migration** — dùng nguyên bảng `roles`/`role_permission`/`user_role` sẵn có.
+
+- **`GET /admin/permissions`** → `PermissionController::index` → `Permission::orderBy('slug')->get()` →
+  `PermissionResource` (mới, `$wrap = null`): chỉ `{slug, display_name}` — toàn bộ catalogue permission
+  cho ma trận tick ở FE.
+- **`RoleResource` mở rộng** (dùng chung cho index/store/update): thêm `locked` (bool = `in_array($this->name,
+  ['super_admin','customer'], true)` — suy từ tên, **không thêm cột**), `permissions` (mảng slug qua
+  `whenLoaded('permissions', fn() => $this->permissions->pluck('slug'))`), `users_count` (qua
+  `whenCounted('users')`). `RoleController::index` đổi sang `Role::withCount('users')->with('permissions')->orderBy('id')->get()`
+  để nạp đủ 2 quan hệ này trong 1 lượt.
+- **`RoleController::store/update/destroy`** (mới) — logic tách sang **`RoleService`** (mới, pattern giống
+  `UserService`), mỗi thao tác bọc `DB::transaction` + ghi `AuditLog` (`role.create`/`role.update`/`role.delete`,
+  `entity_type='role'`):
+  - **`POST /admin/roles`** (`StoreRoleRequest`): `display_name` bắt buộc; `name` **tự sinh** trong
+    `prepareForValidation()` = `Str::slug($display_name, '_')` rồi validate `unique:roles,name` qua `rules()`
+    bình thường (tránh antipattern `withValidator`/`addRules` — xem [[be-upload-validation-bug]]); trùng tên
+    → `422 VALIDATION_FAILED`. `permissions` (mảng slug, mỗi phần tử `exists:permissions,slug`, optional).
+    `RoleService::create` → `Role::create` + `permissions()->sync(id theo slug)` + audit → trả
+    `RoleResource` (201) đã `loadCount('users')`.
+  - **`PATCH /admin/roles/{role}`** (`UpdateRoleRequest`): chỉ `display_name` + `permissions` — **`name` bất
+    biến** sau khi tạo (không có trong rules, code phụ thuộc tên role để key `locked`/`super_admin` bypass).
+    `RoleService::update` → `assertMutable($role)` trước (xem dưới), rồi update + re-sync permission + audit
+    → trả `RoleResource`.
+  - **`DELETE /admin/roles/{role}`**: `RoleService::delete` → `assertMutable($role)` trước; sau đó
+    `$role->users()->count()` — nếu > 0 → ném **`RoleInUseException(usageCount)`** (mới, mirror
+    `MediaInUseException`/`VoucherExhaustedException`) → render toàn cục ở `bootstrap/app.php` thành
+    **409** `{error:{code:'ROLE_IN_USE', message, details:{users_count}}}`; nếu = 0 → xoá + audit `role.delete`
+    (pivot `role_permission` tự dọn qua cascade) → `204 No Content`.
+  - **`assertMutable`** (private, dùng chung cho update + delete): nếu `$role->name ∈ {super_admin, customer}`
+    → `ForbiddenException` (403) `"Không thể sửa hoặc xoá vai trò hệ thống."`. `super_admin` bypass mọi
+    `check.permission` qua `Gate::before` nên không cần guard xoá riêng như "last super_admin" ở §13b.
+- **Route:** cả 4 endpoint (`GET permissions`, `POST/PATCH/DELETE roles`) nằm trong nhóm
+  `Route::middleware('check.permission:manage_users')` sẵn có ở `routes/api.php`, cạnh `GET roles` cũ.
+- **Hoà giải seeder:** `RolePermissionSeeder` — vòng lặp 5 role nghề đổi từ `firstOrCreate(...) + sync(...)`
+  **mỗi lần chạy** sang **chỉ `sync()` khi `$role->wasRecentlyCreated`**. Kết quả: chạy lại seeder trên prod
+  (sau khi thêm role/permission mới ở code) **không ghi đè** permission-set mà admin đã tinh chỉnh qua UI —
+  UI trở thành nguồn chân lý cho role nghề sau lần seed đầu tiên.
+
+> **Phản biện:** (1) Vì sao `locked` suy từ `name` thay vì thêm cột `is_locked`? Hai role này đã là "đặc biệt"
+> theo tên trong code (`Gate::before` so `name==='super_admin'`, `isStaff` so `!== 'customer'`) — thêm cột là
+> state trùng lặp không cần thiết (YAGNI), đơn giản hơn khi migration = 0. (2) Vì sao xoá role đang gán trả
+> 409 thay vì cascade âm thầm gỡ role khỏi user? Tránh mất quyền truy cập ngoài ý muốn của nhân viên đang
+> giữ role đó — bắt admin chủ động gỡ trước (đối xứng với 409 `MEDIA_IN_USE`/`ROLE_IN_USE` pattern chung của
+> hệ thống). (3) Vì sao seeder đổi sang "chỉ sync khi vừa tạo"? Trước SP2 seeder là nguồn chân lý duy nhất;
+> giờ UI ghi trực tiếp bảng — nếu seeder tiếp tục `sync()` mỗi lần thì mọi lần deploy sẽ xoá sạch tinh chỉnh
+> của admin. *Đã làm thêm:* ma trận Role×Permission trực quan (SP3, **thuần FE**, không đổi BE contract — xem
+> FE `FE-TEAM-WORKFLOW.md` §10a-ii); ghi log truy cập bị chặn + lọc audit theo hành động (SP4, §12c dưới đây).
+> *Chưa làm (SP5):* "xem với vai trò" (role preview).
+
+---
+
+## 12c. Ghi log truy cập bị chặn + lọc audit theo hành động (RBAC Sub-project 4)
+
+**Actor:** hệ thống (ghi tự động, không actor người dùng chủ động gọi). **Entry:** bất kỳ route nào bọc
+`check.permission:<slug>` — khi user **đã đăng nhập nhưng thiếu quyền**. Nối tiếp §12 (middleware
+`CheckPermission`) + §14 (audit log): trước SP4, middleware chỉ trả 403 rồi thôi — không để lại dấu vết ai
+đã thử làm gì mà bị chặn. **Không migration, không endpoint mới** — tái dùng nguyên bảng `audit_logs` +
+`AuditLogService::list` + `AuditLogController::index`, chỉ **mở rộng filter**.
+
+- **`CheckPermission::handle`** (`app/Http/Middleware/CheckPermission.php`) — ở nhánh từ chối
+  (`$user` tồn tại nhưng `!$user->can($permission)`), gọi `logDenied($request, $user, $permission)`
+  **trước khi** trả JSON 403. `logDenied` (private) tạo `AuditLog::create([...])`:
+  - `user_id` = user đang đăng nhập; `action = 'access.denied'`; `entity_type = null`, `entity_id = null`
+    (không gắn thực thể cụ thể); `old_values = null`; `new_values = { permission, method: $request->method(),
+    path: $request->path() }`; `ip_address`, `user_agent` từ request.
+  - **Bọc `try/catch`**: nếu `AuditLog::create` ném lỗi (DB down, v.v.) → `Log::warning(...)`, **nuốt lỗi**,
+    method vẫn tiếp tục trả response 403 như cũ. Audit là phụ trợ — ghi log lỗi **không bao giờ** được đổi
+    hành vi bảo mật (403 vẫn phải ra, dù ghi audit thất bại).
+  - Nhánh **chưa đăng nhập (401, `!$user`)** giữ nguyên, **KHÔNG** gọi `logDenied` — tránh spam audit log
+    từ request vô danh/bot dò route.
+  - `super_admin` bypass qua `Gate::before` → `$user->can($permission)` luôn `true` → **không bao giờ** vào
+    nhánh từ chối → không có bản ghi `access.denied` cho super_admin (đúng kỳ vọng).
+- **Filter `action` trên trang Nhật ký** — `AuditLogService::list(?string $entityType, ?string $action = null,
+  int $perPage = 50)` thêm `->when($action, fn ($q) => $q->where('action', $action))`, ghép **AND** với
+  `->when($entityType, ...)` sẵn có; vẫn giữ `whereNotIn('action', self::BEHAVIORAL_ACTIONS)` (loại
+  `product_viewed` — xem §10b) trước khi áp 2 filter trên. `access.denied` **không** nằm trong
+  `BEHAVIORAL_ACTIONS` → hiển thị bình thường như mọi audit action khác.
+  `AuditLogController::index` đọc thêm `$request->query('action')`, truyền theo đúng thứ tự
+  `list($request->query('entity_type'), $request->query('action'))`. Response giữ nguyên hình dạng
+  `{ data, meta.pagination }` — không đổi `AuditLogResource`.
+
+> **Phản biện:** (1) Vì sao chỉ `CheckPermission` ghi denial, không ghi ở tầng Policy/Action (§12 lớp 2/3)?
+> SP4 nhắm đúng "bị chặn do thiếu quyền thô" (lớp 1) — lớp Policy/ownership và lớp business-rule có ngữ nghĩa
+> lỗi khác (404 ẩn danh, 422 nghiệp vụ), gộp chung sẽ làm audit log nhiễu và khó đọc; mở rộng lớp nào cần
+> ghi thêm để lại cho SP sau. (2) Vì sao không ghi 401 vô danh? Request chưa đăng nhập có thể đến từ bot dò
+> route hàng loạt — ghi sẽ làm `audit_logs` phình vô ích và không quy trách nhiệm được cho ai. (3) Vì sao
+> `try/catch` quanh riêng lệnh ghi audit thay vì để lỗi tự nổi? Audit là accountability phụ trợ; bảo mật
+> (trả đúng 403 đúng lúc) là hợp đồng chính — lỗi hạ tầng ghi log không được phép hạ luôn hợp đồng chính.
+> (4) Vì sao không thêm endpoint/resource mới cho denial log? Nó vẫn là 1 audit action như mọi action khác
+> (`role.create`, `order.cancel`…) — chỉ cần filter theo `action` là đủ phân biệt, tái dùng hạ tầng có sẵn
+> đúng tinh thần YAGNI. (5) Volume: denial chỉ ghi ở nhánh ngoại lệ (thực sự bị chặn), không phải hot-path
+> — chi phí ghi thấp.
 
 ---
 
@@ -499,6 +600,10 @@ if ($order->voucher_id) ReleaseVoucher(...);  // luôn hoàn lượt dùng vouch
 ## 14. Audit log (xuyên suốt)
 
 - Ghi thao tác quan trọng: ai (`user_id` nullable cho system job/webhook), làm gì, lúc nào, IP nào. Không log PII (email/phone/token).
+- **`GET /admin/audit-logs`** (`AuditLogController::index`, quyền `view_audit`) lọc được theo **`entity_type`**
+  (sẵn có) **và `action`** (SP4 — xem §12c để biết chữ ký `AuditLogService::list` và nguồn ghi
+  `action='access.denied'` khi middleware chặn 403 thiếu quyền). Hai filter ghép **AND**, không truyền thì
+  giữ hành vi cũ (loại `BEHAVIORAL_ACTIONS`, phân trang 50/trang).
 
 > **Phản biện:** `user_id` nullable để cover hành động hệ thống (cron release reservation, webhook) không có user context.
 

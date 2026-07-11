@@ -21,6 +21,9 @@ class UpdateRoomSceneRequest extends FormRequest
             'width'       => ['sometimes', 'numeric', 'min:0.01', 'max:999999.99'],
             'depth'       => ['sometimes', 'numeric', 'min:0.01', 'max:999999.99'],
             'height'      => ['sometimes', 'numeric', 'min:0.01', 'max:999999.99'],
+            'wall_back'   => ['sometimes', 'boolean'],
+            'wall_left'   => ['sometimes', 'boolean'],
+            'wall_right'  => ['sometimes', 'boolean'],
 
             'items'                    => ['sometimes', 'array'],
             'items.*.variant_id'       => ['required', 'integer', 'exists:product_variants,id'],

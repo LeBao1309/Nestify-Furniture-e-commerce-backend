@@ -7,6 +7,7 @@ use App\Http\Controllers\Admin\DashboardController;
 use App\Http\Controllers\Admin\HealthController;
 use App\Http\Controllers\Admin\OrderController as AdminOrderController;
 use App\Http\Controllers\Admin\BulkSeoController;
+use App\Http\Controllers\Admin\PermissionController;
 use App\Http\Controllers\Admin\ProductAiController;
 use App\Http\Controllers\Admin\ProductController as AdminProductController;
 use App\Http\Controllers\Admin\ProductMediaController;
@@ -102,6 +103,7 @@ Route::middleware(['auth:sanctum', 'verified'])->group(function () {
     Route::post('room-scenes/{id}/share', [RoomSceneController::class, 'share']);
     Route::post('room-scenes/{id}/convert-to-order', [RoomSceneController::class, 'convertToOrder']);
     Route::post('room-scenes/{id}/add-to-cart', [RoomSceneController::class, 'addToCart']);
+    Route::post('room-scenes/{id}/preview', [RoomSceneController::class, 'uploadPreview']);
 
     Route::post('ai/chat', [ChatbotController::class, 'chat'])->middleware('throttle:ai');
     Route::post('media/sign', [PaymentWebhookController::class, 'signMedia']);
@@ -161,6 +163,7 @@ Route::prefix('admin')->middleware(['auth:sanctum'])->group(function () {
     });
     Route::middleware('check.permission:manage_orders')->group(function () {
         Route::get('orders', [AdminOrderController::class, 'index']);
+        Route::get('orders/{id}', [AdminOrderController::class, 'show']);
         Route::patch('orders/{id}/status', [AdminOrderController::class, 'updateStatus']);
     });
     Route::middleware('check.permission:refund')->group(function () {
@@ -177,6 +180,10 @@ Route::prefix('admin')->middleware(['auth:sanctum'])->group(function () {
     Route::middleware('check.permission:manage_users')->group(function () {
         Route::get('users', [UserController::class, 'index']);
         Route::get('roles', [RoleController::class, 'index']);
+        Route::post('roles', [RoleController::class, 'store']);
+        Route::patch('roles/{role}', [RoleController::class, 'update']);
+        Route::delete('roles/{role}', [RoleController::class, 'destroy']);
+        Route::get('permissions', [PermissionController::class, 'index']);
         Route::patch('users/{id}/roles', [UserController::class, 'assignRoles']);
         Route::patch('users/{id}/status', [UserController::class, 'setStatus']);
     });

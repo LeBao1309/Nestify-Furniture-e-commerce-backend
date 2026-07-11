@@ -21,6 +21,9 @@ class StoreRoomSceneRequest extends FormRequest
             'width'       => ['required', 'numeric', 'min:0.01', 'max:999999.99'],
             'depth'       => ['required', 'numeric', 'min:0.01', 'max:999999.99'],
             'height'      => ['required', 'numeric', 'min:0.01', 'max:999999.99'],
+            'wall_back'   => ['sometimes', 'boolean'],
+            'wall_left'   => ['sometimes', 'boolean'],
+            'wall_right'  => ['sometimes', 'boolean'],
 
             'items'                    => ['nullable', 'array'],
             'items.*.variant_id'       => ['required', 'integer', 'exists:product_variants,id'],

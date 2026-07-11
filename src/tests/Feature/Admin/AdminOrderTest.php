@@ -7,6 +7,8 @@ namespace Tests\Feature\Admin;
 use App\Enums\OrderStatus;
 use App\Enums\PaymentStatus;
 use App\Models\Order;
+use App\Models\OrderItem;
+use App\Models\OrderShippingAddress;
 use App\Models\Payment;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -53,6 +55,37 @@ class AdminOrderTest extends TestCase
             ->assertOk()
             ->assertJsonCount(1, 'data')
             ->assertJsonPath('data.0.status', 'paid');
+    }
+
+    public function test_admin_can_show_order_detail(): void
+    {
+        $order = Order::factory()->paid()->create([
+            'user_id'        => $this->customer->id,
+            'payment_method' => 'payos',
+        ]);
+        OrderItem::factory()->create(['order_id' => $order->id]);
+        OrderShippingAddress::create([
+            'order_id'       => $order->id,
+            'recipient_name' => 'Bao Le',
+            'phone'          => '0901234567',
+            'address_line1'  => '123 Nguyen Hue',
+            'address_line2'  => null,
+            'city'           => 'Quan 1',
+            'province'       => 'TP. Ho Chi Minh',
+            'postal_code'    => '700000',
+        ]);
+
+        $this->actingAs($this->admin)
+            ->getJson("/api/admin/orders/{$order->id}")
+            ->assertOk()
+            ->assertJsonPath('data.id', $order->id)
+            ->assertJsonPath('data.status', 'paid')
+            ->assertJsonPath('data.payment_method', 'payos')
+            ->assertJsonPath('data.user.id', $this->customer->id)
+            ->assertJsonPath('data.user.name', $this->customer->name)
+            ->assertJsonCount(1, 'data.items')
+            ->assertJsonPath('data.shipping_address.recipient_name', 'Bao Le')
+            ->assertJsonPath('data.shipping_address.address_line1', '123 Nguyen Hue');
     }
 
     public function test_admin_can_update_order_status(): void
@@ -142,6 +175,14 @@ class AdminOrderTest extends TestCase
         $this->getJson('/api/admin/orders')->assertUnauthorized();
     }
 
+    public function test_guest_cannot_show_order_detail(): void
+    {
+        $order = Order::factory()->create();
+
+        $this->getJson("/api/admin/orders/{$order->id}")
+            ->assertUnauthorized();
+    }
+
     public function test_guest_cannot_update_order_status(): void
     {
         $order = Order::factory()->paid()->create();
@@ -164,6 +205,15 @@ class AdminOrderTest extends TestCase
     {
         $this->actingAs($this->customer)
             ->getJson('/api/admin/orders')
+            ->assertForbidden();
+    }
+
+    public function test_customer_without_permission_cannot_show_order_detail(): void
+    {
+        $order = Order::factory()->create();
+
+        $this->actingAs($this->customer)
+            ->getJson("/api/admin/orders/{$order->id}")
             ->assertForbidden();
     }
 
@@ -255,6 +305,13 @@ class AdminOrderTest extends TestCase
     {
         $this->actingAs($this->admin)
             ->patchJson('/api/admin/orders/999999/status', ['status' => 'processing'])
+            ->assertNotFound();
+    }
+
+    public function test_show_order_not_found(): void
+    {
+        $this->actingAs($this->admin)
+            ->getJson('/api/admin/orders/999999')
             ->assertNotFound();
     }
 
