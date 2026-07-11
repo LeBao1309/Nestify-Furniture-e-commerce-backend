@@ -33,15 +33,15 @@ class CreateOrderTest extends TestCase
 
     public function test_staff_cannot_create_order(): void
     {
-        $staff   = $this->makeSuperAdmin(User::factory()->verified()->create());
+        $staff = $this->makeSuperAdmin(User::factory()->verified()->create());
         $address = Address::factory()->create(['user_id' => $staff->id]);
         $variant = ProductVariant::factory()->create(['price' => 500000, 'stock_quantity' => 10]);
 
         $cart = Cart::create(['user_id' => $staff->id]);
         CartItem::create([
-            'cart_id'             => $cart->id,
-            'variant_id'          => $variant->id,
-            'quantity'            => 1,
+            'cart_id' => $cart->id,
+            'variant_id' => $variant->id,
+            'quantity' => 1,
             'unit_price_snapshot' => $variant->price,
         ]);
 
@@ -57,26 +57,26 @@ class CreateOrderTest extends TestCase
 
     public function test_user_can_create_order_from_cart(): void
     {
-        $user    = User::factory()->verified()->create();
+        $user = User::factory()->verified()->create();
         $address = Address::factory()->create(['user_id' => $user->id]);
         $variant = ProductVariant::factory()->create([
-            'price'          => 500000,
+            'price' => 500000,
             'stock_quantity' => 10,
         ]);
 
         // Add item to cart
         $cart = Cart::create(['user_id' => $user->id]);
         CartItem::create([
-            'cart_id'             => $cart->id,
-            'variant_id'          => $variant->id,
-            'quantity'            => 2,
+            'cart_id' => $cart->id,
+            'variant_id' => $variant->id,
+            'quantity' => 2,
             'unit_price_snapshot' => $variant->price,
         ]);
 
         $this->actingAs($user)
             ->postJson('/api/orders', [
                 'address_id' => $address->id,
-                'source'     => 'cart',
+                'source' => 'cart',
             ])
             ->assertCreated()
             ->assertJsonStructure([
@@ -87,8 +87,8 @@ class CreateOrderTest extends TestCase
 
         $this->assertDatabaseHas('orders', [
             'user_id' => $user->id,
-            'status'  => 'pending_payment',
-            'total'   => '1000000.00',
+            'status' => 'pending_payment',
+            'total' => '1000000.00',
         ]);
 
         // Cart should be cleared after checkout
@@ -97,15 +97,15 @@ class CreateOrderTest extends TestCase
 
     public function test_order_gets_a_human_friendly_order_number(): void
     {
-        $user    = User::factory()->verified()->create();
+        $user = User::factory()->verified()->create();
         $address = Address::factory()->create(['user_id' => $user->id]);
         $variant = ProductVariant::factory()->create(['price' => 500000, 'stock_quantity' => 10]);
 
         $cart = Cart::create(['user_id' => $user->id]);
         CartItem::create([
-            'cart_id'             => $cart->id,
-            'variant_id'          => $variant->id,
-            'quantity'            => 1,
+            'cart_id' => $cart->id,
+            'variant_id' => $variant->id,
+            'quantity' => 1,
             'unit_price_snapshot' => $variant->price,
         ]);
 
@@ -120,18 +120,18 @@ class CreateOrderTest extends TestCase
 
     public function test_order_creates_variant_snapshot(): void
     {
-        $user    = User::factory()->verified()->create();
+        $user = User::factory()->verified()->create();
         $address = Address::factory()->create(['user_id' => $user->id]);
         $variant = ProductVariant::factory()->create([
-            'price'          => 300000,
+            'price' => 300000,
             'stock_quantity' => 5,
         ]);
 
         $cart = Cart::create(['user_id' => $user->id]);
         CartItem::create([
-            'cart_id'             => $cart->id,
-            'variant_id'          => $variant->id,
-            'quantity'            => 1,
+            'cart_id' => $cart->id,
+            'variant_id' => $variant->id,
+            'quantity' => 1,
             'unit_price_snapshot' => $variant->price,
         ]);
 
@@ -146,19 +146,19 @@ class CreateOrderTest extends TestCase
 
     public function test_order_creates_shipping_address_snapshot(): void
     {
-        $user    = User::factory()->verified()->create();
+        $user = User::factory()->verified()->create();
         $address = Address::factory()->create([
-            'user_id'        => $user->id,
+            'user_id' => $user->id,
             'recipient_name' => 'Nguyen Van A',
-            'city'           => 'Hồ Chí Minh',
+            'city' => 'Hồ Chí Minh',
         ]);
         $variant = ProductVariant::factory()->create(['stock_quantity' => 5, 'price' => 100000]);
 
         $cart = Cart::create(['user_id' => $user->id]);
         CartItem::create([
-            'cart_id'             => $cart->id,
-            'variant_id'          => $variant->id,
-            'quantity'            => 1,
+            'cart_id' => $cart->id,
+            'variant_id' => $variant->id,
+            'quantity' => 1,
             'unit_price_snapshot' => $variant->price,
         ]);
 
@@ -168,25 +168,25 @@ class CreateOrderTest extends TestCase
 
         $this->assertDatabaseHas('order_shipping_addresses', [
             'recipient_name' => 'Nguyen Van A',
-            'city'           => 'Hồ Chí Minh',
+            'city' => 'Hồ Chí Minh',
         ]);
     }
 
     public function test_order_reserves_inventory(): void
     {
-        $user    = User::factory()->verified()->create();
+        $user = User::factory()->verified()->create();
         $address = Address::factory()->create(['user_id' => $user->id]);
         $variant = ProductVariant::factory()->create([
-            'stock_quantity'    => 10,
+            'stock_quantity' => 10,
             'reserved_quantity' => 0,
-            'price'             => 200000,
+            'price' => 200000,
         ]);
 
         $cart = Cart::create(['user_id' => $user->id]);
         CartItem::create([
-            'cart_id'             => $cart->id,
-            'variant_id'          => $variant->id,
-            'quantity'            => 3,
+            'cart_id' => $cart->id,
+            'variant_id' => $variant->id,
+            'quantity' => 3,
             'unit_price_snapshot' => $variant->price,
         ]);
 
@@ -196,32 +196,32 @@ class CreateOrderTest extends TestCase
 
         // Reserved quantity should be incremented
         $this->assertDatabaseHas('product_variants', [
-            'id'                => $variant->id,
+            'id' => $variant->id,
             'reserved_quantity' => 3,
         ]);
     }
 
     public function test_same_idempotency_key_and_payload_replays_the_existing_order_once(): void
     {
-        $user    = User::factory()->verified()->create();
+        $user = User::factory()->verified()->create();
         $address = Address::factory()->create(['user_id' => $user->id]);
         $variant = ProductVariant::factory()->create([
-            'stock_quantity'    => 10,
+            'stock_quantity' => 10,
             'reserved_quantity' => 0,
-            'price'             => 200000,
+            'price' => 200000,
         ]);
 
         $cart = Cart::create(['user_id' => $user->id]);
         CartItem::create([
-            'cart_id'             => $cart->id,
-            'variant_id'          => $variant->id,
-            'quantity'            => 2,
+            'cart_id' => $cart->id,
+            'variant_id' => $variant->id,
+            'quantity' => 2,
             'unit_price_snapshot' => $variant->price,
         ]);
 
         $payload = [
-            'address_id'     => $address->id,
-            'source'         => 'cart',
+            'address_id' => $address->id,
+            'source' => 'cart',
             'payment_method' => 'payos',
         ];
 
@@ -240,35 +240,35 @@ class CreateOrderTest extends TestCase
         $this->assertDatabaseCount('order_items', 1);
         $this->assertDatabaseMissing('cart_items', ['cart_id' => $cart->id]);
         $this->assertDatabaseHas('product_variants', [
-            'id'                => $variant->id,
-            'stock_quantity'    => 10,
+            'id' => $variant->id,
+            'stock_quantity' => 10,
             'reserved_quantity' => 2,
         ]);
     }
 
     public function test_same_idempotency_key_with_different_payload_is_rejected(): void
     {
-        $user    = User::factory()->verified()->create();
+        $user = User::factory()->verified()->create();
         $address = Address::factory()->create(['user_id' => $user->id]);
         $variant = ProductVariant::factory()->create([
-            'stock_quantity'    => 10,
+            'stock_quantity' => 10,
             'reserved_quantity' => 0,
-            'price'             => 200000,
+            'price' => 200000,
         ]);
 
         $cart = Cart::create(['user_id' => $user->id]);
         CartItem::create([
-            'cart_id'             => $cart->id,
-            'variant_id'          => $variant->id,
-            'quantity'            => 2,
+            'cart_id' => $cart->id,
+            'variant_id' => $variant->id,
+            'quantity' => 2,
             'unit_price_snapshot' => $variant->price,
         ]);
 
         $first = $this->actingAs($user)
             ->withHeader('Idempotency-Key', 'checkout-attempt-2')
             ->postJson('/api/orders', [
-                'address_id'     => $address->id,
-                'source'         => 'cart',
+                'address_id' => $address->id,
+                'source' => 'cart',
                 'payment_method' => 'payos',
             ])
             ->assertCreated();
@@ -276,8 +276,8 @@ class CreateOrderTest extends TestCase
         $this->actingAs($user)
             ->withHeader('Idempotency-Key', 'checkout-attempt-2')
             ->postJson('/api/orders', [
-                'address_id'     => $address->id,
-                'source'         => 'cart',
+                'address_id' => $address->id,
+                'source' => 'cart',
                 'payment_method' => 'cod',
             ])
             ->assertStatus(409)
@@ -286,8 +286,8 @@ class CreateOrderTest extends TestCase
 
         $this->assertDatabaseCount('orders', 1);
         $this->assertDatabaseHas('product_variants', [
-            'id'                => $variant->id,
-            'stock_quantity'    => 10,
+            'id' => $variant->id,
+            'stock_quantity' => 10,
             'reserved_quantity' => 2,
         ]);
     }
@@ -296,7 +296,7 @@ class CreateOrderTest extends TestCase
 
     public function test_order_fails_with_empty_cart(): void
     {
-        $user    = User::factory()->verified()->create();
+        $user = User::factory()->verified()->create();
         $address = Address::factory()->create(['user_id' => $user->id]);
 
         $this->actingAs($user)
@@ -306,15 +306,15 @@ class CreateOrderTest extends TestCase
 
     public function test_order_fails_with_insufficient_stock(): void
     {
-        $user    = User::factory()->verified()->create();
+        $user = User::factory()->verified()->create();
         $address = Address::factory()->create(['user_id' => $user->id]);
         $variant = ProductVariant::factory()->outOfStock()->create(['price' => 100000]);
 
         $cart = Cart::create(['user_id' => $user->id]);
         CartItem::create([
-            'cart_id'             => $cart->id,
-            'variant_id'          => $variant->id,
-            'quantity'            => 1,
+            'cart_id' => $cart->id,
+            'variant_id' => $variant->id,
+            'quantity' => 1,
             'unit_price_snapshot' => $variant->price,
         ]);
 
@@ -326,16 +326,16 @@ class CreateOrderTest extends TestCase
 
     public function test_order_fails_with_address_of_another_user(): void
     {
-        $user      = User::factory()->verified()->create();
+        $user = User::factory()->verified()->create();
         $otherUser = User::factory()->verified()->create();
-        $address   = Address::factory()->create(['user_id' => $otherUser->id]);
-        $variant   = ProductVariant::factory()->create(['stock_quantity' => 10, 'price' => 100000]);
+        $address = Address::factory()->create(['user_id' => $otherUser->id]);
+        $variant = ProductVariant::factory()->create(['stock_quantity' => 10, 'price' => 100000]);
 
         $cart = Cart::create(['user_id' => $user->id]);
         CartItem::create([
-            'cart_id'             => $cart->id,
-            'variant_id'          => $variant->id,
-            'quantity'            => 1,
+            'cart_id' => $cart->id,
+            'variant_id' => $variant->id,
+            'quantity' => 1,
             'unit_price_snapshot' => $variant->price,
         ]);
 
@@ -357,7 +357,7 @@ class CreateOrderTest extends TestCase
 
     public function test_validation_fails_without_source(): void
     {
-        $user    = User::factory()->verified()->create();
+        $user = User::factory()->verified()->create();
         $address = Address::factory()->create(['user_id' => $user->id]);
 
         $this->actingAs($user)
@@ -367,7 +367,7 @@ class CreateOrderTest extends TestCase
 
     public function test_validation_fails_with_invalid_source(): void
     {
-        $user    = User::factory()->verified()->create();
+        $user = User::factory()->verified()->create();
         $address = Address::factory()->create(['user_id' => $user->id]);
 
         $this->actingAs($user)
@@ -377,13 +377,13 @@ class CreateOrderTest extends TestCase
 
     public function test_validation_fails_with_invalid_payment_method(): void
     {
-        $user    = User::factory()->verified()->create();
+        $user = User::factory()->verified()->create();
         $address = Address::factory()->create(['user_id' => $user->id]);
 
         $this->actingAs($user)
             ->postJson('/api/orders', [
-                'address_id'     => $address->id,
-                'source'         => 'cart',
+                'address_id' => $address->id,
+                'source' => 'cart',
                 'payment_method' => 'bitcoin',
             ])
             ->assertUnprocessable();
@@ -391,14 +391,14 @@ class CreateOrderTest extends TestCase
 
     public function test_validation_fails_with_an_overlong_idempotency_key(): void
     {
-        $user    = User::factory()->verified()->create();
+        $user = User::factory()->verified()->create();
         $address = Address::factory()->create(['user_id' => $user->id]);
 
         $this->actingAs($user)
             ->withHeader('Idempotency-Key', str_repeat('x', 129))
             ->postJson('/api/orders', [
                 'address_id' => $address->id,
-                'source'     => 'cart',
+                'source' => 'cart',
             ])
             ->assertUnprocessable()
             ->assertJsonPath('error.code', 'VALIDATION_FAILED')
@@ -409,15 +409,15 @@ class CreateOrderTest extends TestCase
 
     public function test_default_payment_method_is_payos(): void
     {
-        $user    = User::factory()->verified()->create();
+        $user = User::factory()->verified()->create();
         $address = Address::factory()->create(['user_id' => $user->id]);
         $variant = ProductVariant::factory()->create(['stock_quantity' => 5, 'price' => 100000]);
 
         $cart = Cart::create(['user_id' => $user->id]);
         CartItem::create([
-            'cart_id'             => $cart->id,
-            'variant_id'          => $variant->id,
-            'quantity'            => 1,
+            'cart_id' => $cart->id,
+            'variant_id' => $variant->id,
+            'quantity' => 1,
             'unit_price_snapshot' => $variant->price,
         ]);
 
@@ -430,26 +430,26 @@ class CreateOrderTest extends TestCase
 
     public function test_cod_order_is_confirmed_and_commits_inventory(): void
     {
-        $user    = User::factory()->verified()->create();
+        $user = User::factory()->verified()->create();
         $address = Address::factory()->create(['user_id' => $user->id]);
         $variant = ProductVariant::factory()->create([
-            'stock_quantity'    => 10,
+            'stock_quantity' => 10,
             'reserved_quantity' => 0,
-            'price'             => 200000,
+            'price' => 200000,
         ]);
 
         $cart = Cart::create(['user_id' => $user->id]);
         CartItem::create([
-            'cart_id'             => $cart->id,
-            'variant_id'          => $variant->id,
-            'quantity'            => 2,
+            'cart_id' => $cart->id,
+            'variant_id' => $variant->id,
+            'quantity' => 2,
             'unit_price_snapshot' => $variant->price,
         ]);
 
         $this->actingAs($user)
             ->postJson('/api/orders', [
-                'address_id'     => $address->id,
-                'source'         => 'cart',
+                'address_id' => $address->id,
+                'source' => 'cart',
                 'payment_method' => 'cod',
             ])
             ->assertCreated()
@@ -458,8 +458,8 @@ class CreateOrderTest extends TestCase
 
         // COD commits inventory at placement: stock drops, reservation released.
         $this->assertDatabaseHas('product_variants', [
-            'id'                => $variant->id,
-            'stock_quantity'    => 8,
+            'id' => $variant->id,
+            'stock_quantity' => 8,
             'reserved_quantity' => 0,
         ]);
     }
@@ -468,15 +468,15 @@ class CreateOrderTest extends TestCase
 
     public function test_create_order_does_not_leak_internal_fields(): void
     {
-        $user    = User::factory()->verified()->create();
+        $user = User::factory()->verified()->create();
         $address = Address::factory()->create(['user_id' => $user->id]);
         $variant = ProductVariant::factory()->create(['stock_quantity' => 5, 'price' => 100000]);
 
         $cart = Cart::create(['user_id' => $user->id]);
         CartItem::create([
-            'cart_id'             => $cart->id,
-            'variant_id'          => $variant->id,
-            'quantity'            => 1,
+            'cart_id' => $cart->id,
+            'variant_id' => $variant->id,
+            'quantity' => 1,
             'unit_price_snapshot' => $variant->price,
         ]);
 

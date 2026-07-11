@@ -43,7 +43,7 @@ class PayOsGatewayCreateSessionTest extends TestCase
         $customer = User::factory()->verified()->create();
         $this->order = Order::factory()->create([
             'user_id' => $customer->id,
-            'total'   => '500000.00',
+            'total' => '500000.00',
         ]);
     }
 
@@ -58,17 +58,17 @@ class PayOsGatewayCreateSessionTest extends TestCase
         ]);
 
         $returnUrl = 'https://example.com/checkout/return?order_id='.$this->order->id;
-        $result = (new PayOsGateway())->createSession($this->order, $returnUrl);
+        $result = (new PayOsGateway)->createSession($this->order, $returnUrl);
 
         $this->assertSame('https://pay.payos.vn/web/abc123', $result['payment_url']);
 
-        $amount    = (int) $this->order->total;
+        $amount = (int) $this->order->total;
         $orderCode = $this->order->id;
         // payOS appends its documented `cancel`/`status` return parameters. Passing
         // the original URL preserves the existing order_id query parameter instead
         // of producing `?order_id=1?status=cancelled`.
         $cancelUrl = $returnUrl;
-        $desc      = "Don hang #{$orderCode}";
+        $desc = "Don hang #{$orderCode}";
 
         // PayOS create-link signature: the 5 required fields, alphabetically ordered.
         $signedString = "amount={$amount}&cancelUrl={$cancelUrl}&description={$desc}"
@@ -98,7 +98,7 @@ class PayOsGatewayCreateSessionTest extends TestCase
 
         $this->expectException(GatewayUnavailableException::class);
 
-        (new PayOsGateway())->createSession($this->order, 'https://example.com/return');
+        (new PayOsGateway)->createSession($this->order, 'https://example.com/return');
     }
 
     public function test_throws_when_checkout_url_missing(): void
@@ -113,7 +113,7 @@ class PayOsGatewayCreateSessionTest extends TestCase
 
         $this->expectException(GatewayUnavailableException::class);
 
-        (new PayOsGateway())->createSession($this->order, 'https://example.com/return');
+        (new PayOsGateway)->createSession($this->order, 'https://example.com/return');
     }
 
     public function test_throws_on_http_failure(): void
@@ -124,7 +124,7 @@ class PayOsGatewayCreateSessionTest extends TestCase
 
         $this->expectException(GatewayUnavailableException::class);
 
-        (new PayOsGateway())->createSession($this->order, 'https://example.com/return');
+        (new PayOsGateway)->createSession($this->order, 'https://example.com/return');
     }
 
     public function test_converts_a_transport_connection_failure_to_gateway_unavailable(): void
@@ -135,6 +135,6 @@ class PayOsGatewayCreateSessionTest extends TestCase
 
         $this->expectException(GatewayUnavailableException::class);
 
-        (new PayOsGateway())->createSession($this->order, 'https://example.com/return');
+        (new PayOsGateway)->createSession($this->order, 'https://example.com/return');
     }
 }

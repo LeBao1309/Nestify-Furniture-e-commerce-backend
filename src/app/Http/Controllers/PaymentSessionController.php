@@ -16,7 +16,7 @@ class PaymentSessionController extends Controller
 {
     public function __construct(
         private readonly PaymentService $paymentService,
-        private readonly OrderService   $orderService,
+        private readonly OrderService $orderService,
     ) {}
 
     /**
@@ -29,8 +29,8 @@ class PaymentSessionController extends Controller
      */
     public function store(CreatePaymentSessionRequest $request, int $id): JsonResponse
     {
-        $order   = $this->orderService->show($id, $request->user());
-        $dto     = PaymentSessionDTO::fromRequest($request, $id);
+        $order = $this->orderService->show($id, $request->user());
+        $dto = PaymentSessionDTO::fromRequest($request, $id);
         $session = $this->paymentService->createSession($order, $dto);
 
         return response()->json(['data' => $session]);
@@ -44,7 +44,7 @@ class PaymentSessionController extends Controller
      */
     public function reconcile(Request $request, int $id): JsonResponse
     {
-        $order  = $this->orderService->show($id, $request->user());
+        $order = $this->orderService->show($id, $request->user());
         $result = $this->paymentService->reconcile($order);
 
         return response()->json([

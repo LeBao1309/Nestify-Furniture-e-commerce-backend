@@ -40,11 +40,11 @@ class PaymentReconcileTest extends TestCase
         config()->set('payment.payos.api_key', 'api-test');
         config()->set('payment.payos.checksum_key', 'checksum-secret');
 
-        $this->user  = User::factory()->verified()->create();
+        $this->user = User::factory()->verified()->create();
         $this->order = Order::factory()->create([
             'user_id' => $this->user->id,
-            'status'  => OrderStatus::PendingPayment,
-            'total'   => '500000.00',
+            'status' => OrderStatus::PendingPayment,
+            'total' => '500000.00',
         ]);
     }
 
@@ -55,13 +55,13 @@ class PaymentReconcileTest extends TestCase
                 'code' => '00',
                 'desc' => 'success',
                 'data' => [
-                    'id'              => 'link123',
-                    'orderCode'       => $this->order->id,
-                    'amount'          => 500000,
-                    'amountPaid'      => $status === 'PAID' ? 500000 : 0,
+                    'id' => 'link123',
+                    'orderCode' => $this->order->id,
+                    'amount' => 500000,
+                    'amountPaid' => $status === 'PAID' ? 500000 : 0,
                     'amountRemaining' => $status === 'PAID' ? 0 : 500000,
-                    'status'          => $status,
-                    'transactions'    => [],
+                    'status' => $status,
+                    'transactions' => [],
                 ],
             ], 200),
         ]);
@@ -83,26 +83,26 @@ class PaymentReconcileTest extends TestCase
             ->assertJsonPath('meta.payment_status', 'success');
 
         $this->assertDatabaseHas('orders', [
-            'id'     => $this->order->id,
+            'id' => $this->order->id,
             'status' => OrderStatus::Paid->value,
         ]);
         $this->assertDatabaseHas('payments', [
             'order_id' => $this->order->id,
-            'gateway'  => 'payos',
-            'status'   => PaymentStatus::Success->value,
+            'gateway' => 'payos',
+            'status' => PaymentStatus::Success->value,
         ]);
     }
 
     public function test_reconcile_commits_reserved_inventory_on_paid(): void
     {
         $variant = ProductVariant::factory()->create([
-            'stock_quantity'    => 10,
+            'stock_quantity' => 10,
             'reserved_quantity' => 3,
         ]);
         OrderItem::factory()->create([
-            'order_id'   => $this->order->id,
+            'order_id' => $this->order->id,
             'variant_id' => $variant->id,
-            'quantity'   => 3,
+            'quantity' => 3,
         ]);
         $this->fakePayosStatus('PAID');
 
@@ -136,7 +136,7 @@ class PaymentReconcileTest extends TestCase
 
         $this->assertDatabaseCount('payments', 0);
         $this->assertDatabaseHas('orders', [
-            'id'     => $this->order->id,
+            'id' => $this->order->id,
             'status' => OrderStatus::PendingPayment->value,
         ]);
     }
@@ -144,12 +144,12 @@ class PaymentReconcileTest extends TestCase
     public function test_reconcile_is_idempotent_after_webhook_already_paid(): void
     {
         Payment::create([
-            'order_id'               => $this->order->id,
-            'gateway'                => 'payos',
+            'order_id' => $this->order->id,
+            'gateway' => 'payos',
             'gateway_transaction_id' => (string) $this->order->id,
-            'status'                 => PaymentStatus::Success->value,
-            'amount'                 => '500000',
-            'raw_response'           => [],
+            'status' => PaymentStatus::Success->value,
+            'amount' => '500000',
+            'raw_response' => [],
         ]);
         $this->order->update(['status' => OrderStatus::Paid]);
 

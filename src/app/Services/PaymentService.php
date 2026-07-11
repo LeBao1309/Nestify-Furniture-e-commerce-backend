@@ -43,7 +43,7 @@ class PaymentService
             $lockedOrder = Order::query()->whereKey($order->id)->lockForUpdate()->firstOrFail();
 
             if ($lockedOrder->status !== OrderStatus::PendingPayment) {
-                throw new OrderAlreadyPaidException();
+                throw new OrderAlreadyPaidException;
             }
 
             if (
@@ -52,15 +52,15 @@ class PaymentService
             ) {
                 return [
                     'payment_url' => $lockedOrder->payment_url,
-                    'gateway'     => $dto->gateway,
-                    'expires_at'  => $lockedOrder->payment_session_expires_at->toIso8601String(),
+                    'gateway' => $dto->gateway,
+                    'expires_at' => $lockedOrder->payment_session_expires_at->toIso8601String(),
                 ];
             }
 
             Log::info('[Payment] createSession', [
-                'user_id'  => $lockedOrder->user_id,
+                'user_id' => $lockedOrder->user_id,
                 'order_id' => $lockedOrder->id,
-                'gateway'  => $dto->gateway,
+                'gateway' => $dto->gateway,
             ]);
 
             $gateway = $this->registry->get($dto->gateway);
@@ -74,8 +74,8 @@ class PaymentService
 
             return [
                 'payment_url' => $session['payment_url'],
-                'gateway'     => $dto->gateway,
-                'expires_at'  => $expiresAt->toIso8601String(),
+                'gateway' => $dto->gateway,
+                'expires_at' => $expiresAt->toIso8601String(),
             ];
         });
     }
@@ -85,7 +85,7 @@ class PaymentService
         $gateway = $this->registry->get($gatewaySlug);
 
         if (! $gateway->verifyCallback($request)) {
-            throw new PaymentSignatureInvalidException();
+            throw new PaymentSignatureInvalidException;
         }
 
         $data = $gateway->extractTransactionData($request);
@@ -93,9 +93,9 @@ class PaymentService
         $eventOrder = $this->recordTransaction($gatewaySlug, $data, $request->all());
 
         Log::info('[Payment] handleCallback', [
-            'gateway'        => $gatewaySlug,
-            'order_id'       => $data['order_id'],
-            'status'         => $data['status'],
+            'gateway' => $gatewaySlug,
+            'order_id' => $data['order_id'],
+            'status' => $data['status'],
             'transaction_id' => $data['transaction_id'],
         ]);
 
@@ -124,7 +124,7 @@ class PaymentService
         }
 
         $gateway = $this->registry->get($gatewaySlug);
-        $data    = $gateway->fetchTransactionStatus($order);
+        $data = $gateway->fetchTransactionStatus($order);
 
         if ($data === null) {
             throw new GatewayUnavailableException($gatewaySlug);
@@ -150,8 +150,8 @@ class PaymentService
         $eventOrder = $this->recordTransaction($gatewaySlug, $data, ['source' => 'reconcile'] + $data);
 
         Log::info('[Payment] reconcile', [
-            'gateway'        => $gatewaySlug,
-            'order_id'       => $order->id,
+            'gateway' => $gatewaySlug,
+            'order_id' => $order->id,
             'transaction_id' => $data['transaction_id'],
         ]);
 
@@ -183,20 +183,21 @@ class PaymentService
         // Idempotency: skip if this transaction was already processed.
         if (Payment::where('gateway_transaction_id', $data['transaction_id'])->exists()) {
             Log::info('[Payment] duplicate transaction ignored', [
-                'gateway'        => $gatewaySlug,
+                'gateway' => $gatewaySlug,
                 'transaction_id' => $data['transaction_id'],
             ]);
+
             return null;
         }
 
         return DB::transaction(function () use ($data, $gatewaySlug, $rawResponse) {
             Payment::create([
-                'order_id'               => $data['order_id'],
-                'gateway'                => $gatewaySlug,
+                'order_id' => $data['order_id'],
+                'gateway' => $gatewaySlug,
                 'gateway_transaction_id' => $data['transaction_id'],
-                'status'                 => $data['status'],
-                'amount'                 => $data['amount'],
-                'raw_response'           => $rawResponse,
+                'status' => $data['status'],
+                'amount' => $data['amount'],
+                'raw_response' => $rawResponse,
             ]);
 
             if ($data['status'] === 'success') {
@@ -258,7 +259,7 @@ class PaymentService
             ->first();
 
         if (! $payment) {
-            throw new PaymentNotFoundException();
+            throw new PaymentNotFoundException;
         }
 
         $remaining = (float) $payment->amount - (float) $payment->refunded_amount;
@@ -273,24 +274,24 @@ class PaymentService
         // cancels the order, which restocks inventory + releases the voucher — this
         // is the single restock point (a partial refund touches money only).
         Log::info('[Payment] refund (recorded)', [
-            'order_id'   => $order->id,
+            'order_id' => $order->id,
             'payment_id' => $payment->id,
-            'amount'     => $amount,
+            'amount' => $amount,
         ]);
 
         return DB::transaction(function () use ($order, $payment, $amount, $reason) {
             $oldRefundedAmount = (float) $payment->refunded_amount;
-            $oldStatus         = $payment->status;
+            $oldStatus = $payment->status;
 
             $newRefundedAmount = $oldRefundedAmount + $amount;
-            $isFullRefund      = abs($newRefundedAmount - ((float) $payment->amount)) < 0.005;
-            $newStatus         = $isFullRefund
+            $isFullRefund = abs($newRefundedAmount - ((float) $payment->amount)) < 0.005;
+            $newStatus = $isFullRefund
                 ? PaymentStatus::Refunded
                 : PaymentStatus::PartiallyRefunded;
 
             $payment->update([
                 'refunded_amount' => $newRefundedAmount,
-                'status'          => $newStatus,
+                'status' => $newStatus,
             ]);
 
             // Full refund of a still-paid order ⇒ cancel it once, returning stock + voucher.
@@ -311,13 +312,13 @@ class PaymentService
             }
 
             AuditLog::create([
-                'user_id'     => auth()->id(),
-                'action'      => 'payment.refund',
+                'user_id' => auth()->id(),
+                'action' => 'payment.refund',
                 'entity_type' => 'payment',
-                'entity_id'   => $payment->id,
-                'old_values'  => ['refunded_amount' => $oldRefundedAmount, 'status' => $oldStatus->value],
-                'new_values'  => ['refunded_amount' => $newRefundedAmount, 'status' => $newStatus->value, 'reason' => $reason],
-                'ip_address'  => request()->ip(),
+                'entity_id' => $payment->id,
+                'old_values' => ['refunded_amount' => $oldRefundedAmount, 'status' => $oldStatus->value],
+                'new_values' => ['refunded_amount' => $newRefundedAmount, 'status' => $newStatus->value, 'reason' => $reason],
+                'ip_address' => request()->ip(),
             ]);
 
             return $payment->fresh();
@@ -350,26 +351,26 @@ class PaymentService
         }
 
         $oldRefundedAmount = (float) $payment->refunded_amount;
-        $oldStatus         = $payment->status;
+        $oldStatus = $payment->status;
 
         $payment->update([
             'refunded_amount' => (float) $payment->amount,
-            'status'          => PaymentStatus::Refunded,
+            'status' => PaymentStatus::Refunded,
         ]);
 
         AuditLog::create([
-            'user_id'     => auth()->id(),
-            'action'      => 'payment.refund',
+            'user_id' => auth()->id(),
+            'action' => 'payment.refund',
             'entity_type' => 'payment',
-            'entity_id'   => $payment->id,
-            'old_values'  => ['refunded_amount' => $oldRefundedAmount, 'status' => $oldStatus->value],
-            'new_values'  => [
+            'entity_id' => $payment->id,
+            'old_values' => ['refunded_amount' => $oldRefundedAmount, 'status' => $oldStatus->value],
+            'new_values' => [
                 'refunded_amount' => (float) $payment->amount,
-                'status'          => PaymentStatus::Refunded->value,
-                'reason'          => $reason ?? 'customer_cancellation',
-                'source'          => 'customer_cancellation',
+                'status' => PaymentStatus::Refunded->value,
+                'reason' => $reason ?? 'customer_cancellation',
+                'source' => 'customer_cancellation',
             ],
-            'ip_address'  => request()->ip(),
+            'ip_address' => request()->ip(),
         ]);
 
         return $payment->fresh();

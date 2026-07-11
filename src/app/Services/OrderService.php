@@ -62,7 +62,7 @@ class OrderService
         // creation (the cart checkout and the room-scene → order conversion both
         // funnel through here), so staff accounts are blocked on every path.
         if ($user->isStaff()) {
-            throw new StaffCannotPurchaseException();
+            throw new StaffCannotPurchaseException;
         }
 
         return DB::transaction(function () use ($dto, $user) {
@@ -205,13 +205,13 @@ class OrderService
             $order->update(['status' => OrderStatus::Cancelled]);
 
             AuditLog::create([
-                'user_id'     => $user->id,
-                'action'      => 'order.cancel',
+                'user_id' => $user->id,
+                'action' => 'order.cancel',
                 'entity_type' => 'order',
-                'entity_id'   => $order->id,
-                'old_values'  => ['status' => $previousStatus],
-                'new_values'  => ['status' => OrderStatus::Cancelled->value, 'reason' => $reason, 'refund_recorded' => $refund !== null],
-                'ip_address'  => request()->ip(),
+                'entity_id' => $order->id,
+                'old_values' => ['status' => $previousStatus],
+                'new_values' => ['status' => OrderStatus::Cancelled->value, 'reason' => $reason, 'refund_recorded' => $refund !== null],
+                'ip_address' => request()->ip(),
             ]);
 
             OrderCancelledByCustomer::dispatch($order, $refund !== null);
