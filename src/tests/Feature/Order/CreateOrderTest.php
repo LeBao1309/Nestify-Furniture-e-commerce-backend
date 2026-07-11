@@ -201,6 +201,97 @@ class CreateOrderTest extends TestCase
         ]);
     }
 
+    public function test_same_idempotency_key_and_payload_replays_the_existing_order_once(): void
+    {
+        $user    = User::factory()->verified()->create();
+        $address = Address::factory()->create(['user_id' => $user->id]);
+        $variant = ProductVariant::factory()->create([
+            'stock_quantity'    => 10,
+            'reserved_quantity' => 0,
+            'price'             => 200000,
+        ]);
+
+        $cart = Cart::create(['user_id' => $user->id]);
+        CartItem::create([
+            'cart_id'             => $cart->id,
+            'variant_id'          => $variant->id,
+            'quantity'            => 2,
+            'unit_price_snapshot' => $variant->price,
+        ]);
+
+        $payload = [
+            'address_id'     => $address->id,
+            'source'         => 'cart',
+            'payment_method' => 'payos',
+        ];
+
+        $first = $this->actingAs($user)
+            ->withHeader('Idempotency-Key', 'checkout-attempt-1')
+            ->postJson('/api/orders', $payload)
+            ->assertCreated();
+
+        $second = $this->actingAs($user)
+            ->withHeader('Idempotency-Key', 'checkout-attempt-1')
+            ->postJson('/api/orders', $payload)
+            ->assertCreated();
+
+        $this->assertSame($first->json('data.id'), $second->json('data.id'));
+        $this->assertDatabaseCount('orders', 1);
+        $this->assertDatabaseCount('order_items', 1);
+        $this->assertDatabaseMissing('cart_items', ['cart_id' => $cart->id]);
+        $this->assertDatabaseHas('product_variants', [
+            'id'                => $variant->id,
+            'stock_quantity'    => 10,
+            'reserved_quantity' => 2,
+        ]);
+    }
+
+    public function test_same_idempotency_key_with_different_payload_is_rejected(): void
+    {
+        $user    = User::factory()->verified()->create();
+        $address = Address::factory()->create(['user_id' => $user->id]);
+        $variant = ProductVariant::factory()->create([
+            'stock_quantity'    => 10,
+            'reserved_quantity' => 0,
+            'price'             => 200000,
+        ]);
+
+        $cart = Cart::create(['user_id' => $user->id]);
+        CartItem::create([
+            'cart_id'             => $cart->id,
+            'variant_id'          => $variant->id,
+            'quantity'            => 2,
+            'unit_price_snapshot' => $variant->price,
+        ]);
+
+        $first = $this->actingAs($user)
+            ->withHeader('Idempotency-Key', 'checkout-attempt-2')
+            ->postJson('/api/orders', [
+                'address_id'     => $address->id,
+                'source'         => 'cart',
+                'payment_method' => 'payos',
+            ])
+            ->assertCreated();
+
+        $this->actingAs($user)
+            ->withHeader('Idempotency-Key', 'checkout-attempt-2')
+            ->postJson('/api/orders', [
+                'address_id'     => $address->id,
+                'source'         => 'cart',
+                'payment_method' => 'cod',
+            ])
+            ->assertStatus(409)
+            ->assertJsonPath('error.code', 'DUPLICATE_IDEMPOTENCY_KEY')
+            ->assertJsonPath('error.details.order_id', $first->json('data.id'));
+
+        $this->assertDatabaseCount('orders', 1);
+        $this->assertDatabaseHas('product_variants', [
+            'id'                => $variant->id,
+            'stock_quantity'    => 10,
+            'reserved_quantity' => 2,
+        ]);
+    }
+
     // ─── Business Rules ──────────────────────────────────────────────────────
 
     public function test_order_fails_with_empty_cart(): void
@@ -298,6 +389,22 @@ class CreateOrderTest extends TestCase
             ->assertUnprocessable();
     }
 
+    public function test_validation_fails_with_an_overlong_idempotency_key(): void
+    {
+        $user    = User::factory()->verified()->create();
+        $address = Address::factory()->create(['user_id' => $user->id]);
+
+        $this->actingAs($user)
+            ->withHeader('Idempotency-Key', str_repeat('x', 129))
+            ->postJson('/api/orders', [
+                'address_id' => $address->id,
+                'source'     => 'cart',
+            ])
+            ->assertUnprocessable()
+            ->assertJsonPath('error.code', 'VALIDATION_FAILED')
+            ->assertJsonPath('error.details.fields.idempotency_key.0', 'Khóa chống trùng không được quá 128 ký tự.');
+    }
+
     // ─── Payment method ──────────────────────────────────────────────────────
 
     public function test_default_payment_method_is_payos(): void
@@ -377,6 +484,10 @@ class CreateOrderTest extends TestCase
             ->postJson('/api/orders', ['address_id' => $address->id, 'source' => 'cart'])
             ->assertCreated()
             ->assertJsonMissingPath('data.user_id')
-            ->assertJsonMissingPath('data.voucher_id');
+            ->assertJsonMissingPath('data.voucher_id')
+            ->assertJsonMissingPath('data.idempotency_key')
+            ->assertJsonMissingPath('data.idempotency_fingerprint')
+            ->assertJsonMissingPath('data.payment_url')
+            ->assertJsonMissingPath('data.payment_session_expires_at');
     }
 }

@@ -8,6 +8,7 @@ use App\Contracts\PaymentGateway;
 use App\Exceptions\GatewayUnavailableException;
 use App\Models\Order;
 use Illuminate\Http\Request;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
@@ -25,7 +26,10 @@ class PayOsGateway implements PaymentGateway
             'amount'      => (int) $order->total,
             'description' => "Don hang #{$order->id}",
             'returnUrl'   => $returnUrl,
-            'cancelUrl'   => $returnUrl . '?status=cancelled',
+            // payOS appends its own cancel/status query parameters on redirect.
+            // Reusing the return URL preserves an existing `?order_id=...` instead
+            // of producing a malformed second question mark.
+            'cancelUrl'   => $returnUrl,
         ];
 
         // PayOS rejects create-payment-link requests that arrive without a valid
@@ -33,12 +37,21 @@ class PayOsGateway implements PaymentGateway
         // Omitting it caused PayOS to return an error and a null checkoutUrl.
         $payload['signature'] = $this->signCreatePayload($payload);
 
-        $response = Http::timeout(10)
-            ->withHeaders([
-                'x-client-id' => config('payment.payos.client_id'),
-                'x-api-key'   => config('payment.payos.api_key'),
-            ])
-            ->post('https://api-merchant.payos.vn/v2/payment-requests', $payload);
+        try {
+            $response = Http::timeout(10)
+                ->withHeaders([
+                    'x-client-id' => config('payment.payos.client_id'),
+                    'x-api-key'   => config('payment.payos.api_key'),
+                ])
+                ->post('https://api-merchant.payos.vn/v2/payment-requests', $payload);
+        } catch (ConnectionException $e) {
+            Log::error('[Payment] PayOS createSession transport failure', [
+                'order_id' => $order->id,
+                'exception' => $e->getMessage(),
+            ]);
+
+            throw new GatewayUnavailableException('payos');
+        }
 
         // PayOS reports business failures with HTTP 200 and a non-"00" `code` in the
         // body, so checking the HTTP status alone let rejected requests through and
@@ -126,12 +139,21 @@ class PayOsGateway implements PaymentGateway
         // GET /v2/payment-requests/{orderCode} returns the authoritative link state:
         // data.status ∈ {PENDING, PROCESSING, PAID, CANCELLED, EXPIRED}. Used to
         // reconcile an order whose webhook was delayed or never delivered.
-        $response = Http::timeout(10)
-            ->withHeaders([
-                'x-client-id' => config('payment.payos.client_id'),
-                'x-api-key'   => config('payment.payos.api_key'),
-            ])
-            ->get("https://api-merchant.payos.vn/v2/payment-requests/{$order->id}");
+        try {
+            $response = Http::timeout(10)
+                ->withHeaders([
+                    'x-client-id' => config('payment.payos.client_id'),
+                    'x-api-key'   => config('payment.payos.api_key'),
+                ])
+                ->get("https://api-merchant.payos.vn/v2/payment-requests/{$order->id}");
+        } catch (ConnectionException $e) {
+            Log::warning('[Payment] PayOS fetchTransactionStatus transport failure', [
+                'order_id' => $order->id,
+                'exception' => $e->getMessage(),
+            ]);
+
+            return null;
+        }
 
         if ($response->failed() || $response->json('code') !== '00') {
             Log::warning('[Payment] PayOS fetchTransactionStatus failed', [

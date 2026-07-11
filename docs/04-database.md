@@ -210,6 +210,8 @@ Cart cleanup: cron job hàng ngày xóa `cart_items` của cart có `updated_at 
 - `status` — state machine: `pending_payment` → `paid` → `processing` → `shipped` → `delivered`, hoặc → `cancelled`.
 - `voucher_id` nullable — voucher có thể đã archived sau khi order tạo, dùng ON DELETE SET NULL.
 - `subtotal`, `discount_amount`, `total` — precomputed tại thời điểm đặt.
+- `idempotency_key` + `idempotency_fingerprint` nullable — browser checkout replay protection. UNIQUE(`user_id`, `idempotency_key`); fingerprint là SHA-256 payload nghiệp vụ đã normalize. Cùng key/payload trả lại order cũ trước khi đọc cart đã bị clear; khác payload trả 409.
+- `payment_url`, `payment_session_expires_at` nullable — cache nội bộ của phiên PayOS đang hoạt động để request retry sau mất response không tạo link lần hai. Các cột reliability này không serialize qua `OrderResource`.
 
 ### `order_items`
 

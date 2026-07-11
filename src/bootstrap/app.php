@@ -5,6 +5,7 @@ use App\Http\Middleware\EnsureEmailVerified;
 use App\Http\Middleware\ForceJsonResponse;
 use App\Exceptions\AiServiceUnavailableException;
 use App\Exceptions\AiTokenBudgetExceededException;
+use App\Exceptions\DuplicateIdempotencyKeyException;
 use App\Exceptions\DuplicateReviewException;
 use App\Exceptions\ForbiddenException;
 use App\Exceptions\GatewayUnavailableException;
@@ -69,6 +70,15 @@ return Application::configure(basePath: dirname(__DIR__))
         });
         $exceptions->render(function (DuplicateReviewException $e): JsonResponse {
             return response()->json(['error' => ['code' => 'DUPLICATE_REVIEW', 'message' => $e->getMessage()]], 409);
+        });
+        $exceptions->render(function (DuplicateIdempotencyKeyException $e): JsonResponse {
+            return response()->json([
+                'error' => [
+                    'code' => 'DUPLICATE_IDEMPOTENCY_KEY',
+                    'message' => $e->getMessage(),
+                    'details' => ['order_id' => $e->orderId],
+                ],
+            ], 409);
         });
         $exceptions->render(function (NotVerifiedPurchaseException $e): JsonResponse {
             return response()->json(['error' => ['code' => 'FORBIDDEN', 'message' => $e->getMessage()]], 403);

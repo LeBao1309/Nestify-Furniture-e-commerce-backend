@@ -8,6 +8,17 @@ use Illuminate\Foundation\Http\FormRequest;
 
 class CreateOrderRequest extends FormRequest
 {
+    protected function prepareForValidation(): void
+    {
+        $key = $this->header('Idempotency-Key');
+
+        // The header is the only source of truth. Do not accept a body field that
+        // could disagree with what intermediaries and clients use for replay.
+        $this->merge([
+            'idempotency_key' => is_string($key) ? trim($key) : null,
+        ]);
+    }
+
     public function authorize(): bool
     {
         // Auth is handled by 'auth:sanctum' middleware.
@@ -24,6 +35,7 @@ class CreateOrderRequest extends FormRequest
             'scene_id'     => ['required_if:source,scene', 'nullable', 'integer', 'exists:room_scenes,id'],
             'notes'        => ['nullable', 'string', 'max:500'],
             'payment_method' => ['nullable', 'in:payos,cod'],
+            'idempotency_key' => ['nullable', 'string', 'min:1', 'max:128'],
         ];
     }
 
@@ -39,6 +51,8 @@ class CreateOrderRequest extends FormRequest
             'voucher_code.max'      => 'Mã giảm giá không được quá 50 ký tự.',
             'notes.max'             => 'Ghi chú không được quá 500 ký tự.',
             'payment_method.in'     => 'Phương thức thanh toán không hợp lệ.',
+            'idempotency_key.min'   => 'Khóa chống trùng không được để trống.',
+            'idempotency_key.max'   => 'Khóa chống trùng không được quá 128 ký tự.',
         ];
     }
 }

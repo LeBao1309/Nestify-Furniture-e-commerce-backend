@@ -44,9 +44,12 @@ class PaymentSessionController extends Controller
      */
     public function reconcile(Request $request, int $id): JsonResponse
     {
-        $order = $this->orderService->show($id, $request->user());
-        $order = $this->paymentService->reconcile($order);
+        $order  = $this->orderService->show($id, $request->user());
+        $result = $this->paymentService->reconcile($order);
 
-        return response()->json(['data' => new OrderResource($order)]);
+        return response()->json([
+            'data' => new OrderResource($result['order']),
+            'meta' => ['payment_status' => $result['payment_status']],
+        ]);
     }
 }

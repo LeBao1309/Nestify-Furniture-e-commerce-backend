@@ -15,6 +15,7 @@ final readonly class OrderCreateDTO
         public ?int    $sceneId = null,
         public ?string $notes = null,
         public string  $paymentMethod = 'payos',
+        public ?string $idempotencyKey = null,
     ) {}
 
     public static function fromRequest(CreateOrderRequest $request): self
@@ -26,6 +27,23 @@ final readonly class OrderCreateDTO
             sceneId:       $request->validated('scene_id') ? (int) $request->validated('scene_id') : null,
             notes:         $request->validated('notes'),
             paymentMethod: $request->validated('payment_method') ?? 'payos',
+            idempotencyKey: $request->validated('idempotency_key'),
         );
+    }
+
+    /**
+     * Fingerprint the normalized business payload rather than the raw JSON bytes so
+     * harmless representation differences (e.g. numeric strings) replay safely.
+     */
+    public function idempotencyFingerprint(): string
+    {
+        return hash('sha256', (string) json_encode([
+            'address_id'     => $this->addressId,
+            'voucher_code'   => $this->voucherCode,
+            'source'         => $this->source,
+            'scene_id'       => $this->sceneId,
+            'notes'          => $this->notes,
+            'payment_method' => $this->paymentMethod,
+        ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION));
     }
 }

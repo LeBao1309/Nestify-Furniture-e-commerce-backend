@@ -176,7 +176,17 @@ Body: { "gateway": "payos", "return_url": "https://..." }
 
 - Caller: authenticated customer who owns the order.
 - Order must be in status `pending_payment` (else `409 ORDER_ALREADY_PAID`).
+- The active URL + expiry are stored internally on the order before the response is returned. A repeated request while that session is valid returns the same values without calling PayOS again; these fields are never serialized by `OrderResource`.
+- `return_url` is also supplied unchanged as PayOS `cancelUrl`; PayOS appends its own return parameters, so an existing `?order_id=...` is preserved.
 - The `payments` row is created later, when the gateway calls back (see Webhooks below) — not at session creation.
+
+## Reconcile endpoint
+
+`POST /api/orders/{id}/payment/reconcile` asks PayOS for the authoritative link
+state and returns the normal order plus `meta.payment_status` (`success`, `pending`,
+or `failed`). `CANCELLED`/`EXPIRED` maps to `failed` without recording a failed
+transaction or changing the order state. An unreachable gateway returns
+`503 GATEWAY_UNAVAILABLE`; it is never collapsed into a false pending response.
 
 ---
 

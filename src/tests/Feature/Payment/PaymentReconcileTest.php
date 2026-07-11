@@ -79,7 +79,8 @@ class PaymentReconcileTest extends TestCase
 
         $this->reconcile()
             ->assertOk()
-            ->assertJsonPath('data.status', OrderStatus::Paid->value);
+            ->assertJsonPath('data.status', OrderStatus::Paid->value)
+            ->assertJsonPath('meta.payment_status', 'success');
 
         $this->assertDatabaseHas('orders', [
             'id'     => $this->order->id,
@@ -118,9 +119,26 @@ class PaymentReconcileTest extends TestCase
 
         $this->reconcile()
             ->assertOk()
-            ->assertJsonPath('data.status', OrderStatus::PendingPayment->value);
+            ->assertJsonPath('data.status', OrderStatus::PendingPayment->value)
+            ->assertJsonPath('meta.payment_status', 'pending');
 
         $this->assertDatabaseCount('payments', 0);
+    }
+
+    public function test_reconcile_reports_a_terminal_failed_payment_without_cancelling_the_order(): void
+    {
+        $this->fakePayosStatus('CANCELLED');
+
+        $this->reconcile()
+            ->assertOk()
+            ->assertJsonPath('data.status', OrderStatus::PendingPayment->value)
+            ->assertJsonPath('meta.payment_status', 'failed');
+
+        $this->assertDatabaseCount('payments', 0);
+        $this->assertDatabaseHas('orders', [
+            'id'     => $this->order->id,
+            'status' => OrderStatus::PendingPayment->value,
+        ]);
     }
 
     public function test_reconcile_is_idempotent_after_webhook_already_paid(): void
@@ -137,22 +155,36 @@ class PaymentReconcileTest extends TestCase
 
         $this->reconcile()
             ->assertOk()
-            ->assertJsonPath('data.status', OrderStatus::Paid->value);
+            ->assertJsonPath('data.status', OrderStatus::Paid->value)
+            ->assertJsonPath('meta.payment_status', 'success');
 
         // Already settled ⇒ short-circuit, no PayOS call, no duplicate payment.
         $this->assertDatabaseCount('payments', 1);
         Http::assertNothingSent();
     }
 
-    public function test_reconcile_returns_pending_when_gateway_unreachable(): void
+    public function test_reconcile_reports_gateway_unavailable_instead_of_false_pending(): void
     {
         Http::fake([
             self::STATUS_ENDPOINT => Http::response(['desc' => 'down'], 500),
         ]);
 
         $this->reconcile()
-            ->assertOk()
-            ->assertJsonPath('data.status', OrderStatus::PendingPayment->value);
+            ->assertStatus(503)
+            ->assertJsonPath('error.code', 'GATEWAY_UNAVAILABLE');
+
+        $this->assertDatabaseCount('payments', 0);
+    }
+
+    public function test_reconcile_reports_gateway_unavailable_on_transport_failure(): void
+    {
+        Http::fake([
+            self::STATUS_ENDPOINT => Http::failedConnection('connection timed out'),
+        ]);
+
+        $this->reconcile()
+            ->assertStatus(503)
+            ->assertJsonPath('error.code', 'GATEWAY_UNAVAILABLE');
 
         $this->assertDatabaseCount('payments', 0);
     }

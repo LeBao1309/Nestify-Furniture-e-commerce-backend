@@ -120,11 +120,12 @@ sequenceDiagram
 **Actor:** Customer. **Entry:** `POST /orders` → `OrderService::create` (1 transaction).
 
 Luồng:
+0. Nếu có `Idempotency-Key`: lock user row, tìm `(user_id,key)` trước khi đọc cart. Cùng fingerprint → trả order cũ; khác fingerprint → `409 DUPLICATE_IDEMPOTENCY_KEY`. Unique DB index là invariant cuối cùng.
 1. Lấy cart, chặn nếu rỗng (422).
 2. Kiểm địa chỉ thuộc về user (`findOrFail` → 404/403).
 3. **Reserve tồn kho** từng item (`ReserveInventory`, atomic UPDATE) → thiếu hàng ném `InsufficientStockException`.
 4. Tính subtotal từ `unit_price_snapshot`; áp voucher nếu có (`ApplyVoucher`).
-5. Tạo `Order` status **PendingPayment**; `ConsumeVoucher` (trong transaction → vượt cap thì rollback cả đơn).
+5. Tạo `Order` status **PendingPayment** cùng idempotency fingerprint; `ConsumeVoucher` (trong transaction → vượt cap thì rollback cả đơn).
 6. **Snapshot** variant + địa chỉ giao hàng vào order (`SnapshotOrderData`) → bất biến.
 7. Clear cart.
 
@@ -161,14 +162,15 @@ sequenceDiagram
   API-->>API: dispatch OrderPaid / PaymentFailed (SAU commit)
 ```
 
-- **Tạo phiên:** `PaymentSessionController` → gateway PayOS thật (`Http::post`), throttle 10/phút.
+- **Tạo phiên:** `PaymentSessionController` → gateway PayOS thật (`Http::post`), throttle 10/phút. Order row được lock; URL + expiry được lưu trước response. Retry khi URL còn hạn trả cache, không gọi PayOS lần hai. `returnUrl` và `cancelUrl` cùng giữ nguyên URL có `order_id`; PayOS tự append trạng thái return.
+- **Reconcile:** `POST /orders/{id}/payment/reconcile` hỏi PayOS đồng bộ và trả `meta.payment_status=success|pending|failed`. Gateway không liên lạc được → `503 GATEWAY_UNAVAILABLE` (không giả thành pending). `CANCELLED`/`EXPIRED` → `failed`, xóa cache link cũ nhưng không tự đổi order state.
 - **Webhook:** `PaymentWebhookController@payos` → **verify HMAC** (sai → 400 `PAYMENT_SIGNATURE_INVALID`) → `PaymentService::handleCallback` trong transaction:
   - **Success:** cập nhật `Payment` + Order → **Paid** (chỉ khi đang PendingPayment, `$updated>0`), rồi **commit tồn kho** từng item (`CommitInventory`: trừ stock thật, nhả reserved). Dispatch `OrderPaid` **sau commit**.
   - **Failed:** dispatch `PaymentFailed` nếu đơn còn PendingPayment.
 - **Idempotency:** unique `gateway_transaction_id` + check `$updated>0` → callback trùng/đến trễ **không** trừ kho 2 lần.
 - `OrderPaid` → `SendOrderPaidNotification` (mail xác nhận); `PaymentFailed` → `SendPaymentFailedNotification` (mail + link retry). 1 đơn **retry thanh toán nhiều lần** được.
 
-> **Phản biện:** (1) Vì sao dispatch event **sau** commit? Tránh gửi mail "đã thanh toán" rồi transaction rollback. (2) Idempotency là điểm chí mạng của webhook — cổng có thể gọi lại nhiều lần. (3) Vì sao tách `reserved` và `commit`? Reserve giữ chỗ lúc đặt; commit trừ kho thật khi đã trả tiền → không double-count.
+> **Phản biện:** (1) Vì sao dispatch event **sau** commit? Tránh gửi mail "đã thanh toán" rồi transaction rollback. (2) Có hai lớp idempotency khác nhau: order key chống browser retry tạo đơn; `gateway_transaction_id` chống webhook/reconcile commit hai lần. (3) Vì sao tách `reserved` và `commit`? Reserve giữ chỗ lúc đặt; commit trừ kho thật khi đã trả tiền → không double-count.
 
 ---
 

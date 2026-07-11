@@ -58,6 +58,42 @@ class CreatePaymentSessionTest extends TestCase
             ->assertJsonPath('data.gateway', 'payos');
     }
 
+    public function test_repeated_request_reuses_the_active_session_without_calling_gateway_again(): void
+    {
+        $mockGateway = $this->createMock(PayOsGateway::class);
+        $mockGateway->method('slug')->willReturn('payos');
+        $mockGateway->expects($this->once())
+            ->method('createSession')
+            ->willReturn([
+                'payment_url'    => 'https://pay.payos.vn/web/retry-safe',
+                'transaction_id' => (string) $this->order->id,
+            ]);
+
+        $registry = new PaymentGatewayRegistry();
+        $registry->register($mockGateway);
+        $this->app->instance(PaymentGatewayRegistry::class, $registry);
+
+        $payload = [
+            'gateway'    => 'payos',
+            'return_url' => 'https://example.com/checkout/return?order_id='.$this->order->id,
+        ];
+
+        $first = $this->actingAs($this->customer)
+            ->postJson("/api/orders/{$this->order->id}/payment-session", $payload)
+            ->assertOk();
+
+        $second = $this->actingAs($this->customer)
+            ->postJson("/api/orders/{$this->order->id}/payment-session", $payload)
+            ->assertOk();
+
+        $this->assertSame($first->json('data.payment_url'), $second->json('data.payment_url'));
+        $this->assertSame($first->json('data.expires_at'), $second->json('data.expires_at'));
+        $this->assertDatabaseHas('orders', [
+            'id'          => $this->order->id,
+            'payment_url' => 'https://pay.payos.vn/web/retry-safe',
+        ]);
+    }
+
     // ── Authentication ────────────────────────────────────────────────────────
 
     public function test_guest_cannot_create_payment_session(): void
