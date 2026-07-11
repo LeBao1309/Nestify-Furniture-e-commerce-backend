@@ -14,6 +14,7 @@ use App\Models\Order;
 use App\Models\RoomScene;
 use App\Models\User;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -22,8 +23,20 @@ class RoomSceneService
     public function __construct(
         private readonly CartService $cartService,
         private readonly OrderService $orderService,
-        private readonly MediaService $mediaService,
     ) {}
+
+    /**
+     * Resolve MediaService lazily, only when a preview actually needs
+     * uploading/deleting. Constructor-injecting MediaService would force the
+     * Cloudinary client to be built on EVERY room-scene operation (list, show,
+     * create, update, share…), and that client throws "Invalid configuration"
+     * when CLOUDINARY_* env vars are absent (e.g. CI, local dev). Mirrors
+     * CategoryService::media().
+     */
+    private function media(): MediaService
+    {
+        return app(MediaService::class);
+    }
 
     /**
      * List the authenticated user's own room scenes, paginated.
@@ -43,15 +56,15 @@ class RoomSceneService
     {
         return DB::transaction(function () use ($dto, $user) {
             $scene = $user->roomScenes()->create([
-                'name'        => $dto->name,
+                'name' => $dto->name,
                 'description' => $dto->description,
-                'width'       => $dto->width,
-                'depth'       => $dto->depth,
-                'height'      => $dto->height,
-                'wall_back'   => $dto->wallBack,
-                'wall_left'   => $dto->wallLeft,
-                'wall_right'  => $dto->wallRight,
-                'is_public'   => false,
+                'width' => $dto->width,
+                'depth' => $dto->depth,
+                'height' => $dto->height,
+                'wall_back' => $dto->wallBack,
+                'wall_left' => $dto->wallLeft,
+                'wall_right' => $dto->wallRight,
+                'is_public' => false,
                 'share_token' => null,
             ]);
 
@@ -117,14 +130,14 @@ class RoomSceneService
      * Upload/replace the scene's preview image on Cloudinary. Old asset is
      * destroyed so we never orphan previews. Caller treats this as best-effort.
      */
-    public function attachPreview(RoomScene $scene, \Illuminate\Http\UploadedFile $file): RoomScene
+    public function attachPreview(RoomScene $scene, UploadedFile $file): RoomScene
     {
-        $result = $this->mediaService->uploadRaw($file, 'image');
+        $result = $this->media()->uploadRaw($file, 'image');
         if ($scene->preview_public_id) {
-            $this->mediaService->destroyRaw($scene->preview_public_id);
+            $this->media()->destroyRaw($scene->preview_public_id);
         }
         $scene->update([
-            'preview_url'       => $result['url'],
+            'preview_url' => $result['url'],
             'preview_public_id' => $result['public_id'],
         ]);
 
@@ -138,7 +151,7 @@ class RoomSceneService
     public function delete(RoomScene $scene): void
     {
         if ($scene->preview_public_id) {
-            $this->mediaService->destroyRaw($scene->preview_public_id);
+            $this->media()->destroyRaw($scene->preview_public_id);
         }
         $scene->delete();
     }
@@ -150,7 +163,7 @@ class RoomSceneService
     public function share(RoomScene $scene): RoomScene
     {
         $scene->update([
-            'is_public'   => true,
+            'is_public' => true,
             'share_token' => $scene->share_token ?? Str::random(32),
         ]);
 
@@ -179,10 +192,10 @@ class RoomSceneService
             }
 
             $dto = new OrderCreateDTO(
-                addressId:   $addressId,
+                addressId: $addressId,
                 voucherCode: null,
-                source:      'scene',
-                sceneId:     $scene->id,
+                source: 'scene',
+                sceneId: $scene->id,
             );
 
             return $this->orderService->create($dto, $user);
@@ -213,12 +226,12 @@ class RoomSceneService
             } catch (InsufficientStockException) {
                 // Dedupe by variant so a doubly-placed short item is named once.
                 $skipped[$item->variant_id] = $item->variant?->product?->name
-                    ?? ('Sản phẩm #' . $item->variant_id);
+                    ?? ('Sản phẩm #'.$item->variant_id);
             }
         }
 
         return [
-            'cart'    => $this->cartService->show($user),
+            'cart' => $this->cartService->show($user),
             'skipped' => array_values($skipped),
         ];
     }
