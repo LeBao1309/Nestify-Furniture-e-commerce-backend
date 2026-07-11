@@ -41,6 +41,14 @@ class OrderController extends Controller
         ]);
     }
 
+    public function show(int $id): JsonResponse
+    {
+        $order = Order::with(['user:id,name,email', 'items', 'shippingAddress'])
+            ->findOrFail($id);
+
+        return response()->json(['data' => new OrderResource($order)]);
+    }
+
     public function updateStatus(UpdateOrderStatusRequest $request, int $id): JsonResponse
     {
         $order = Order::findOrFail($id);

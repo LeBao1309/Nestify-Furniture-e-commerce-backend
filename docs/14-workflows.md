@@ -346,7 +346,7 @@ Admin bấm "Sinh cho SP thiếu SEO" (hoặc tick chọn tay ở list)
 **Actor:** Admin (mỗi nhóm 1 permission). **Entry:** prefix `/admin/*`.
 
 - **Catalog:** `apiResource products` (CRUD + `show` cho trang edit), `categories` (CRUD, không `show`), `variants`, media upload (`POST /admin/products/{id}/media`) + **Media Library dùng chung** (§10d).
-- **Order:** list + `PATCH /admin/orders/{id}/status` (state machine: Paid→Processing→Shipped→Delivered…).
+- **Order:** list + detail (`GET /admin/orders/{id}`) + `PATCH /admin/orders/{id}/status` (state machine: Paid→Processing→Shipped→Delivered…).
 - **Voucher:** `apiResource vouchers`.
 - **Review moderation:** approve/reject (§8).
 - **SEO AI:** sinh mô tả/meta 1 SP + **sinh hàng loạt qua queue + màn duyệt** (§10c).
@@ -355,7 +355,7 @@ Admin bấm "Sinh cho SP thiếu SEO" (hoặc tick chọn tay ở list)
 - **Users/roles:** gán role cho user; **quản lý role động** (tạo/sửa/xoá role + tập permission — §12b);
   **Audit log:** `GET /admin/audit-logs`.
 
-> **Phản biện:** Order status là **state machine** (`OrderService::transition` chỉ cho phép chuyển hợp lệ) → chống đổi trạng thái lung tung. Media upload hiện đi **server-side** qua Laravel (endpoint ký Cloudinary direct-upload có sẵn nhưng FE chưa dùng — divergence đã ghi nhận).
+> **Phản biện:** Order status là **state machine** (`OrderService::transition` chỉ cho phép chuyển hợp lệ) → chống đổi trạng thái lung tung. Chuyển trạng thái admin sang `cancelled` hoàn kho/nhả voucher nhưng **không** tự chuyển hay ghi nhận tiền hoàn; đơn PayOS cần hoàn tiền dùng endpoint `/refund` riêng. Media upload hiện đi **server-side** qua Laravel (endpoint ký Cloudinary direct-upload có sẵn nhưng FE chưa dùng — divergence đã ghi nhận).
 
 ---
 

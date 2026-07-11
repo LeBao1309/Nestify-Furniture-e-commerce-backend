@@ -163,6 +163,7 @@ Route::prefix('admin')->middleware(['auth:sanctum'])->group(function () {
     });
     Route::middleware('check.permission:manage_orders')->group(function () {
         Route::get('orders', [AdminOrderController::class, 'index']);
+        Route::get('orders/{id}', [AdminOrderController::class, 'show']);
         Route::patch('orders/{id}/status', [AdminOrderController::class, 'updateStatus']);
     });
     Route::middleware('check.permission:refund')->group(function () {

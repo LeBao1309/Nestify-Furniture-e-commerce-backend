@@ -551,6 +551,11 @@ Requires `auth:sanctum` + permission `manage_orders` (refund requires `refund`).
 #### `GET /api/admin/orders` — List all orders (offset pagination, optional `?status=` filter)
 - **Response:** `200` `{ "data": [Admin OrderResource], "meta": { "pagination": { "total", "page", "last_page", "per_page" } } }` — adds `user: {id, name, email}` to the standard `OrderResource` fields
 
+#### `GET /api/admin/orders/{id}` — Show one order
+- **Auth:** permission `manage_orders`
+- **Response:** `200` `{ "data": Admin OrderResource }` — includes `payment_method`, `user: {id, name, email}`, `items`, and `shipping_address`
+- **Errors:** `404 NOT_FOUND`
+
 #### `PATCH /api/admin/orders/{id}/status` — Transition order status
 - **Request:** `status: string, required, in:processing,shipped,delivered,cancelled`
 - **Response:** `200` `{ "data": Admin OrderResource }`
@@ -711,8 +716,8 @@ stateDiagram-v2
     paid --> processing: admin confirm
     processing --> shipped
     shipped --> delivered
-    paid --> cancelled: customer/admin cancel (refund recorded + restock)
-    processing --> cancelled: customer/admin cancel (restock; refund if paid online)
+    paid --> cancelled: customer cancel (refund recorded) / admin transition (restock only)
+    processing --> cancelled: customer cancel (refund if PayOS) / admin transition (restock only)
     cancelled --> [*]
     delivered --> [*]
 ```
@@ -723,6 +728,8 @@ online payment step. **Customer self-cancel is allowed before shipping** (`pendi
 `paid`, `processing`): it restocks inventory + releases the voucher, and for an order paid online
 it **records a full refund** (money returned manually by an admin via PayOS). `shipped`/`delivered`
 cannot be cancelled by the customer. An admin can also cancel via the status-transition endpoint.
+Admin cancellation reverses the inventory/voucher hold but does **not** transfer or record refund
+money; staff uses the separate refund endpoint when a paid PayOS order also needs a recorded refund.
 
 ### Payment
 
