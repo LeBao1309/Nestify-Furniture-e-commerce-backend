@@ -7,6 +7,7 @@ namespace App\Services\Payment;
 use App\Contracts\PaymentGateway;
 use App\Exceptions\GatewayUnavailableException;
 use App\Models\Order;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -21,11 +22,14 @@ class PayOsGateway implements PaymentGateway
     public function createSession(Order $order, string $returnUrl): array
     {
         $payload = [
-            'orderCode'   => $order->id,
-            'amount'      => (int) $order->total,
+            'orderCode' => $order->id,
+            'amount' => (int) $order->total,
             'description' => "Don hang #{$order->id}",
-            'returnUrl'   => $returnUrl,
-            'cancelUrl'   => $returnUrl . '?status=cancelled',
+            'returnUrl' => $returnUrl,
+            // payOS appends its own cancel/status query parameters on redirect.
+            // Reusing the return URL preserves an existing `?order_id=...` instead
+            // of producing a malformed second question mark.
+            'cancelUrl' => $returnUrl,
         ];
 
         // PayOS rejects create-payment-link requests that arrive without a valid
@@ -33,12 +37,21 @@ class PayOsGateway implements PaymentGateway
         // Omitting it caused PayOS to return an error and a null checkoutUrl.
         $payload['signature'] = $this->signCreatePayload($payload);
 
-        $response = Http::timeout(10)
-            ->withHeaders([
-                'x-client-id' => config('payment.payos.client_id'),
-                'x-api-key'   => config('payment.payos.api_key'),
-            ])
-            ->post('https://api-merchant.payos.vn/v2/payment-requests', $payload);
+        try {
+            $response = Http::timeout(10)
+                ->withHeaders([
+                    'x-client-id' => config('payment.payos.client_id'),
+                    'x-api-key' => config('payment.payos.api_key'),
+                ])
+                ->post('https://api-merchant.payos.vn/v2/payment-requests', $payload);
+        } catch (ConnectionException $e) {
+            Log::error('[Payment] PayOS createSession transport failure', [
+                'order_id' => $order->id,
+                'exception' => $e->getMessage(),
+            ]);
+
+            throw new GatewayUnavailableException('payos');
+        }
 
         // PayOS reports business failures with HTTP 200 and a non-"00" `code` in the
         // body, so checking the HTTP status alone let rejected requests through and
@@ -48,16 +61,16 @@ class PayOsGateway implements PaymentGateway
 
         if ($response->failed() || $response->json('code') !== '00' || empty($checkoutUrl)) {
             Log::error('[Payment] PayOS createSession failed', [
-                'order_id'    => $order->id,
+                'order_id' => $order->id,
                 'http_status' => $response->status(),
-                'code'        => $response->json('code'),
-                'message'     => $response->json('desc'),
+                'code' => $response->json('code'),
+                'message' => $response->json('desc'),
             ]);
             throw new GatewayUnavailableException('payos');
         }
 
         return [
-            'payment_url'    => $checkoutUrl,
+            'payment_url' => $checkoutUrl,
             'transaction_id' => (string) $order->id,
         ];
     }
@@ -72,11 +85,11 @@ class PayOsGateway implements PaymentGateway
     private function signCreatePayload(array $payload): string
     {
         $fields = [
-            'amount'      => $payload['amount'],
-            'cancelUrl'   => $payload['cancelUrl'],
+            'amount' => $payload['amount'],
+            'cancelUrl' => $payload['cancelUrl'],
             'description' => $payload['description'],
-            'orderCode'   => $payload['orderCode'],
-            'returnUrl'   => $payload['returnUrl'],
+            'orderCode' => $payload['orderCode'],
+            'returnUrl' => $payload['returnUrl'],
         ];
 
         ksort($fields);
@@ -93,14 +106,14 @@ class PayOsGateway implements PaymentGateway
         // the top level made every real callback fail verification (400), so paid orders
         // were never marked Paid and stayed pending_payment.
         $signature = (string) $request->input('signature', '');
-        $data      = $request->input('data');
+        $data = $request->input('data');
 
         if (! is_array($data) || $signature === '') {
             return false;
         }
 
         ksort($data);
-        $payload  = collect($data)->map(fn ($v, $k) => "{$k}=" . $this->stringifyForSignature($v))->implode('&');
+        $payload = collect($data)->map(fn ($v, $k) => "{$k}=".$this->stringifyForSignature($v))->implode('&');
         $expected = hash_hmac('sha256', $payload, (string) config('payment.payos.checksum_key'));
 
         return hash_equals($expected, $signature);
@@ -115,9 +128,9 @@ class PayOsGateway implements PaymentGateway
 
         return [
             'transaction_id' => (string) ($data['orderCode'] ?? ''),
-            'order_id'       => (int)    ($data['orderCode'] ?? 0),
-            'status'         => ($data['code'] ?? null) === '00' ? 'success' : 'failed',
-            'amount'         => (string) ($data['amount'] ?? ''),
+            'order_id' => (int) ($data['orderCode'] ?? 0),
+            'status' => ($data['code'] ?? null) === '00' ? 'success' : 'failed',
+            'amount' => (string) ($data['amount'] ?? ''),
         ];
     }
 
@@ -126,37 +139,46 @@ class PayOsGateway implements PaymentGateway
         // GET /v2/payment-requests/{orderCode} returns the authoritative link state:
         // data.status ∈ {PENDING, PROCESSING, PAID, CANCELLED, EXPIRED}. Used to
         // reconcile an order whose webhook was delayed or never delivered.
-        $response = Http::timeout(10)
-            ->withHeaders([
-                'x-client-id' => config('payment.payos.client_id'),
-                'x-api-key'   => config('payment.payos.api_key'),
-            ])
-            ->get("https://api-merchant.payos.vn/v2/payment-requests/{$order->id}");
-
-        if ($response->failed() || $response->json('code') !== '00') {
-            Log::warning('[Payment] PayOS fetchTransactionStatus failed', [
-                'order_id'    => $order->id,
-                'http_status' => $response->status(),
-                'code'        => $response->json('code'),
+        try {
+            $response = Http::timeout(10)
+                ->withHeaders([
+                    'x-client-id' => config('payment.payos.client_id'),
+                    'x-api-key' => config('payment.payos.api_key'),
+                ])
+                ->get("https://api-merchant.payos.vn/v2/payment-requests/{$order->id}");
+        } catch (ConnectionException $e) {
+            Log::warning('[Payment] PayOS fetchTransactionStatus transport failure', [
+                'order_id' => $order->id,
+                'exception' => $e->getMessage(),
             ]);
 
             return null;
         }
 
-        $data        = (array) $response->json('data');
+        if ($response->failed() || $response->json('code') !== '00') {
+            Log::warning('[Payment] PayOS fetchTransactionStatus failed', [
+                'order_id' => $order->id,
+                'http_status' => $response->status(),
+                'code' => $response->json('code'),
+            ]);
+
+            return null;
+        }
+
+        $data = (array) $response->json('data');
         $payosStatus = $data['status'] ?? null;
 
         $status = match ($payosStatus) {
-            'PAID'                 => 'success',
+            'PAID' => 'success',
             'CANCELLED', 'EXPIRED' => 'failed',
-            default                => 'pending',
+            default => 'pending',
         };
 
         return [
             'transaction_id' => (string) ($data['orderCode'] ?? $order->id),
-            'order_id'       => (int)    ($data['orderCode'] ?? $order->id),
-            'status'         => $status,
-            'amount'         => (string) ($data['amountPaid'] ?? $data['amount'] ?? $order->total),
+            'order_id' => (int) ($data['orderCode'] ?? $order->id),
+            'status' => $status,
+            'amount' => (string) ($data['amountPaid'] ?? $data['amount'] ?? $order->total),
         ];
     }
 
@@ -180,5 +202,4 @@ class PayOsGateway implements PaymentGateway
 
         return (string) $value;
     }
-
 }

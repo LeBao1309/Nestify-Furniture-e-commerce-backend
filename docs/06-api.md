@@ -157,12 +157,18 @@ Details: see [`08-security.md`](08-security.md).
 
 ## Idempotency
 
-`Idempotency-Key` header accepted on:
+`Idempotency-Key` is accepted on `POST /api/orders` (optional, non-empty string,
+maximum 128 characters). The order stores `(user_id, key, SHA-256 normalized-payload
+fingerprint)` in the same database transaction as inventory/voucher/cart side effects;
+`(user_id, key)` is unique.
 
-- `POST /api/orders` — prevent double-submit
-- `POST /api/webhooks/payment/*` — gateway callback retries
+- Same user + key + payload → return the existing order with `201`; no side effect is repeated.
+- Same user + key + different payload → `409 DUPLICATE_IDEMPOTENCY_KEY` with
+  `error.details.order_id` pointing to the existing order.
 
-Server stores `(key, user_id, response)` in Redis for 24h. Duplicate key with same payload → return cached response. Different payload with same key → `409 DUPLICATE_IDEMPOTENCY_KEY`.
+Payment webhooks use a separate invariant: `payments.gateway_transaction_id` is unique,
+so gateway callback retries cannot record or commit the same transaction twice. They do
+not depend on the browser's `Idempotency-Key`.
 
 ---
 
@@ -215,6 +221,7 @@ Server stores `(key, user_id, response)` in Redis for 24h. Duplicate key with sa
 | `POST` | `/api/orders` | — | Create (from cart or scene) |
 | `GET` | `/api/orders/{id}` | own | Detail |
 | `POST` | `/api/orders/{id}/payment-session` | own | Create payment redirect |
+| `POST` | `/api/orders/{id}/payment/reconcile` | own | Reconcile PayOS status |
 | `POST` | `/api/orders/{id}/cancel` | own | Cancel while `pending_payment` |
 | `POST` | `/api/products/{id}/reviews` | verified_purchase | Submit review |
 | `POST` | `/api/reviews/{id}/comments` | — | Add a comment to a review |

@@ -12,6 +12,7 @@ use App\Enums\OrderStatus;
 use App\Enums\PaymentStatus;
 use App\Events\OrderPaid;
 use App\Events\PaymentFailed;
+use App\Exceptions\GatewayUnavailableException;
 use App\Exceptions\OrderAlreadyPaidException;
 use App\Exceptions\PaymentNotFoundException;
 use App\Exceptions\PaymentSignatureInvalidException;
@@ -35,24 +36,48 @@ class PaymentService
 
     public function createSession(Order $order, PaymentSessionDTO $dto): array
     {
-        if ($order->status !== OrderStatus::PendingPayment) {
-            throw new OrderAlreadyPaidException();
-        }
+        return DB::transaction(function () use ($order, $dto) {
+            // A response can be lost after PayOS creates the link. Lock and persist
+            // the active URL before responding so a retry returns it instead of
+            // attempting to create a second link for the same orderCode.
+            $lockedOrder = Order::query()->whereKey($order->id)->lockForUpdate()->firstOrFail();
 
-        Log::info('[Payment] createSession', [
-            'user_id'  => $order->user_id,
-            'order_id' => $order->id,
-            'gateway'  => $dto->gateway,
-        ]);
+            if ($lockedOrder->status !== OrderStatus::PendingPayment) {
+                throw new OrderAlreadyPaidException;
+            }
 
-        $gateway = $this->registry->get($dto->gateway);
-        $session = $gateway->createSession($order, $dto->returnUrl);
+            if (
+                $lockedOrder->payment_url
+                && $lockedOrder->payment_session_expires_at?->isFuture()
+            ) {
+                return [
+                    'payment_url' => $lockedOrder->payment_url,
+                    'gateway' => $dto->gateway,
+                    'expires_at' => $lockedOrder->payment_session_expires_at->toIso8601String(),
+                ];
+            }
 
-        return [
-            'payment_url' => $session['payment_url'],
-            'gateway'     => $dto->gateway,
-            'expires_at'  => now()->addMinutes(30)->toIso8601String(),
-        ];
+            Log::info('[Payment] createSession', [
+                'user_id' => $lockedOrder->user_id,
+                'order_id' => $lockedOrder->id,
+                'gateway' => $dto->gateway,
+            ]);
+
+            $gateway = $this->registry->get($dto->gateway);
+            $session = $gateway->createSession($lockedOrder, $dto->returnUrl);
+            $expiresAt = now()->addMinutes(30);
+
+            $lockedOrder->update([
+                'payment_url' => $session['payment_url'],
+                'payment_session_expires_at' => $expiresAt,
+            ]);
+
+            return [
+                'payment_url' => $session['payment_url'],
+                'gateway' => $dto->gateway,
+                'expires_at' => $expiresAt->toIso8601String(),
+            ];
+        });
     }
 
     public function handleCallback(string $gatewaySlug, Request $request): void
@@ -60,7 +85,7 @@ class PaymentService
         $gateway = $this->registry->get($gatewaySlug);
 
         if (! $gateway->verifyCallback($request)) {
-            throw new PaymentSignatureInvalidException();
+            throw new PaymentSignatureInvalidException;
         }
 
         $data = $gateway->extractTransactionData($request);
@@ -68,9 +93,9 @@ class PaymentService
         $eventOrder = $this->recordTransaction($gatewaySlug, $data, $request->all());
 
         Log::info('[Payment] handleCallback', [
-            'gateway'        => $gatewaySlug,
-            'order_id'       => $data['order_id'],
-            'status'         => $data['status'],
+            'gateway' => $gatewaySlug,
+            'order_id' => $data['order_id'],
+            'status' => $data['status'],
             'transaction_id' => $data['transaction_id'],
         ]);
 
@@ -83,35 +108,65 @@ class PaymentService
      * if — and only if — the gateway reports success. This is what stops a delayed or
      * undelivered webhook from leaving a genuinely-paid order stuck in pending_payment.
      *
-     * Safe to call repeatedly: it no-ops once the order is settled, leaves the order
-     * untouched when the gateway is unreachable or still reports pending, and only acts
-     * on success so it never records a failed payment that would poison the idempotency
-     * key for a later retry.
+     * Safe to call repeatedly: it no-ops once the order is settled, reports pending and
+     * failed gateway states distinctly, and only records a transaction on success so a
+     * failed link does not poison a later retry.
+     *
+     * @return array{order: Order, payment_status: 'success'|'pending'|'failed'}
      */
-    public function reconcile(Order $order, string $gatewaySlug = 'payos'): Order
+    public function reconcile(Order $order, string $gatewaySlug = 'payos'): array
     {
         if ($order->status !== OrderStatus::PendingPayment) {
-            return $order;
+            return [
+                'order' => $order,
+                'payment_status' => $order->status === OrderStatus::Cancelled ? 'failed' : 'success',
+            ];
         }
 
         $gateway = $this->registry->get($gatewaySlug);
-        $data    = $gateway->fetchTransactionStatus($order);
+        $data = $gateway->fetchTransactionStatus($order);
 
-        if ($data === null || $data['status'] !== 'success') {
-            return $order;
+        if ($data === null) {
+            throw new GatewayUnavailableException($gatewaySlug);
+        }
+
+        if ($data['status'] === 'pending') {
+            return ['order' => $order, 'payment_status' => 'pending'];
+        }
+
+        if ($data['status'] === 'failed') {
+            // Do not hand a cancelled/expired cached link back from a later retry.
+            $order->update([
+                'payment_url' => null,
+                'payment_session_expires_at' => null,
+            ]);
+
+            return [
+                'order' => $order->fresh(['items', 'shippingAddress']),
+                'payment_status' => 'failed',
+            ];
         }
 
         $eventOrder = $this->recordTransaction($gatewaySlug, $data, ['source' => 'reconcile'] + $data);
 
         Log::info('[Payment] reconcile', [
-            'gateway'        => $gatewaySlug,
-            'order_id'       => $order->id,
+            'gateway' => $gatewaySlug,
+            'order_id' => $order->id,
             'transaction_id' => $data['transaction_id'],
         ]);
 
         $this->dispatchPaymentEvent($eventOrder, $data['status']);
 
-        return $order->fresh();
+        $freshOrder = $order->fresh();
+        $freshOrder->update([
+            'payment_url' => null,
+            'payment_session_expires_at' => null,
+        ]);
+
+        return [
+            'order' => $freshOrder->fresh(['items', 'shippingAddress']),
+            'payment_status' => 'success',
+        ];
     }
 
     /**
@@ -128,20 +183,21 @@ class PaymentService
         // Idempotency: skip if this transaction was already processed.
         if (Payment::where('gateway_transaction_id', $data['transaction_id'])->exists()) {
             Log::info('[Payment] duplicate transaction ignored', [
-                'gateway'        => $gatewaySlug,
+                'gateway' => $gatewaySlug,
                 'transaction_id' => $data['transaction_id'],
             ]);
+
             return null;
         }
 
         return DB::transaction(function () use ($data, $gatewaySlug, $rawResponse) {
             Payment::create([
-                'order_id'               => $data['order_id'],
-                'gateway'                => $gatewaySlug,
+                'order_id' => $data['order_id'],
+                'gateway' => $gatewaySlug,
                 'gateway_transaction_id' => $data['transaction_id'],
-                'status'                 => $data['status'],
-                'amount'                 => $data['amount'],
-                'raw_response'           => $rawResponse,
+                'status' => $data['status'],
+                'amount' => $data['amount'],
+                'raw_response' => $rawResponse,
             ]);
 
             if ($data['status'] === 'success') {
@@ -203,7 +259,7 @@ class PaymentService
             ->first();
 
         if (! $payment) {
-            throw new PaymentNotFoundException();
+            throw new PaymentNotFoundException;
         }
 
         $remaining = (float) $payment->amount - (float) $payment->refunded_amount;
@@ -218,24 +274,24 @@ class PaymentService
         // cancels the order, which restocks inventory + releases the voucher — this
         // is the single restock point (a partial refund touches money only).
         Log::info('[Payment] refund (recorded)', [
-            'order_id'   => $order->id,
+            'order_id' => $order->id,
             'payment_id' => $payment->id,
-            'amount'     => $amount,
+            'amount' => $amount,
         ]);
 
         return DB::transaction(function () use ($order, $payment, $amount, $reason) {
             $oldRefundedAmount = (float) $payment->refunded_amount;
-            $oldStatus         = $payment->status;
+            $oldStatus = $payment->status;
 
             $newRefundedAmount = $oldRefundedAmount + $amount;
-            $isFullRefund      = abs($newRefundedAmount - ((float) $payment->amount)) < 0.005;
-            $newStatus         = $isFullRefund
+            $isFullRefund = abs($newRefundedAmount - ((float) $payment->amount)) < 0.005;
+            $newStatus = $isFullRefund
                 ? PaymentStatus::Refunded
                 : PaymentStatus::PartiallyRefunded;
 
             $payment->update([
                 'refunded_amount' => $newRefundedAmount,
-                'status'          => $newStatus,
+                'status' => $newStatus,
             ]);
 
             // Full refund of a still-paid order ⇒ cancel it once, returning stock + voucher.
@@ -256,13 +312,13 @@ class PaymentService
             }
 
             AuditLog::create([
-                'user_id'     => auth()->id(),
-                'action'      => 'payment.refund',
+                'user_id' => auth()->id(),
+                'action' => 'payment.refund',
                 'entity_type' => 'payment',
-                'entity_id'   => $payment->id,
-                'old_values'  => ['refunded_amount' => $oldRefundedAmount, 'status' => $oldStatus->value],
-                'new_values'  => ['refunded_amount' => $newRefundedAmount, 'status' => $newStatus->value, 'reason' => $reason],
-                'ip_address'  => request()->ip(),
+                'entity_id' => $payment->id,
+                'old_values' => ['refunded_amount' => $oldRefundedAmount, 'status' => $oldStatus->value],
+                'new_values' => ['refunded_amount' => $newRefundedAmount, 'status' => $newStatus->value, 'reason' => $reason],
+                'ip_address' => request()->ip(),
             ]);
 
             return $payment->fresh();
@@ -295,26 +351,26 @@ class PaymentService
         }
 
         $oldRefundedAmount = (float) $payment->refunded_amount;
-        $oldStatus         = $payment->status;
+        $oldStatus = $payment->status;
 
         $payment->update([
             'refunded_amount' => (float) $payment->amount,
-            'status'          => PaymentStatus::Refunded,
+            'status' => PaymentStatus::Refunded,
         ]);
 
         AuditLog::create([
-            'user_id'     => auth()->id(),
-            'action'      => 'payment.refund',
+            'user_id' => auth()->id(),
+            'action' => 'payment.refund',
             'entity_type' => 'payment',
-            'entity_id'   => $payment->id,
-            'old_values'  => ['refunded_amount' => $oldRefundedAmount, 'status' => $oldStatus->value],
-            'new_values'  => [
+            'entity_id' => $payment->id,
+            'old_values' => ['refunded_amount' => $oldRefundedAmount, 'status' => $oldStatus->value],
+            'new_values' => [
                 'refunded_amount' => (float) $payment->amount,
-                'status'          => PaymentStatus::Refunded->value,
-                'reason'          => $reason ?? 'customer_cancellation',
-                'source'          => 'customer_cancellation',
+                'status' => PaymentStatus::Refunded->value,
+                'reason' => $reason ?? 'customer_cancellation',
+                'source' => 'customer_cancellation',
             ],
-            'ip_address'  => request()->ip(),
+            'ip_address' => request()->ip(),
         ]);
 
         return $payment->fresh();

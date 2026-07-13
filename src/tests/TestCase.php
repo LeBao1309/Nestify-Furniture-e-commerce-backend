@@ -13,8 +13,17 @@ abstract class TestCase extends BaseTestCase
     {
         parent::setUp();
 
-        $this->app->instance(VertexTokenProvider::class, new class implements VertexTokenProvider {
-            public function getToken(): string { return 'test-token'; }
+        // Queued listeners must execute deterministically during feature tests.
+        // Override cached/local environment configuration so Notification::fake()
+        // observes listener-driven notifications without requiring a queue worker.
+        config(['queue.default' => 'sync']);
+
+        $this->app->instance(VertexTokenProvider::class, new class implements VertexTokenProvider
+        {
+            public function getToken(): string
+            {
+                return 'test-token';
+            }
         });
     }
 

@@ -15,6 +15,7 @@ use App\Actions\SnapshotOrderData;
 use App\DTOs\OrderCreateDTO;
 use App\Enums\OrderStatus;
 use App\Events\OrderCancelledByCustomer;
+use App\Exceptions\DuplicateIdempotencyKeyException;
 use App\Exceptions\InsufficientStockException;
 use App\Exceptions\InvalidOrderTransitionException;
 use App\Exceptions\StaffCannotPurchaseException;
@@ -49,6 +50,7 @@ class OrderService
      *       apply voucher (optional) → create order → snapshot → clear cart → dispatch event.
      *
      * @throws InsufficientStockException
+     * @throws DuplicateIdempotencyKeyException
      * @throws VoucherExhaustedException
      * @throws VoucherNotApplicableException
      */
@@ -60,10 +62,35 @@ class OrderService
         // creation (the cart checkout and the room-scene → order conversion both
         // funnel through here), so staff accounts are blocked on every path.
         if ($user->isStaff()) {
-            throw new StaffCannotPurchaseException();
+            throw new StaffCannotPurchaseException;
         }
 
         return DB::transaction(function () use ($dto, $user) {
+            $fingerprint = null;
+
+            if ($dto->idempotencyKey !== null) {
+                // Serialize keyed checkout attempts per user. This closes the race
+                // between two same-key requests before the unique row exists; the DB
+                // uniqueness remains the final invariant.
+                User::query()->whereKey($user->id)->lockForUpdate()->firstOrFail();
+
+                $fingerprint = $dto->idempotencyFingerprint();
+                $existing = Order::query()
+                    ->where('user_id', $user->id)
+                    ->where('idempotency_key', $dto->idempotencyKey)
+                    ->first();
+
+                if ($existing !== null) {
+                    if (! hash_equals((string) $existing->idempotency_fingerprint, $fingerprint)) {
+                        throw new DuplicateIdempotencyKeyException($existing->id);
+                    }
+
+                    // Replay before reading the cart: the original successful attempt
+                    // already cleared it, and none of its side effects may run twice.
+                    return $existing->load(['items', 'shippingAddress']);
+                }
+            }
+
             $cart = $this->cartService->show($user);
 
             // Cart must have at least 1 item
@@ -102,6 +129,8 @@ class OrderService
                 'discount_amount' => $discount,
                 'total' => max(0, $subtotal - $discount),
                 'notes' => $dto->notes,
+                'idempotency_key' => $dto->idempotencyKey,
+                'idempotency_fingerprint' => $fingerprint,
             ]);
 
             // Assign a human-friendly order code now that we have the id. Unique by
@@ -176,13 +205,13 @@ class OrderService
             $order->update(['status' => OrderStatus::Cancelled]);
 
             AuditLog::create([
-                'user_id'     => $user->id,
-                'action'      => 'order.cancel',
+                'user_id' => $user->id,
+                'action' => 'order.cancel',
                 'entity_type' => 'order',
-                'entity_id'   => $order->id,
-                'old_values'  => ['status' => $previousStatus],
-                'new_values'  => ['status' => OrderStatus::Cancelled->value, 'reason' => $reason, 'refund_recorded' => $refund !== null],
-                'ip_address'  => request()->ip(),
+                'entity_id' => $order->id,
+                'old_values' => ['status' => $previousStatus],
+                'new_values' => ['status' => OrderStatus::Cancelled->value, 'reason' => $reason, 'refund_recorded' => $refund !== null],
+                'ip_address' => request()->ip(),
             ]);
 
             OrderCancelledByCustomer::dispatch($order, $refund !== null);

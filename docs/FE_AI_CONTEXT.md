@@ -217,11 +217,11 @@ Error responses use `{ "error": { "code", "message", "details"? } }`. See
 - **Response:** `200` `{ "data": [OrderResource], "meta": { "pagination": {...} } }` — `OrderResource`: `id, order_number, status, payment_method ("payos"|"cod"), subtotal, discount_amount, total, notes, items: [OrderItemResource], shipping_address, created_at`. `order_number` is a human-friendly code like `NES-260626-0042` auto-generated at placement (may be `null` on older orders → FE falls back to `#{id}`). PayOS still uses the numeric `id`. `status` is one of the [Order enum](#order-status) values. `OrderItemResource`: `id, variant_id, variant_snapshot, quantity, unit_price, subtotal` — `variant_snapshot` is an immutable JSON capture taken at purchase time: `{ product_name, product_slug, thumbnail, sku, name, attributes, price }` (`product_slug`/`thumbnail` may be `null` on older orders created before this field existed)
 
 #### `POST /api/orders` — Create an order from the cart or a room scene
-- **Auth:** Sanctum + verified. Supports `Idempotency-Key` header (prevents double-submit).
+- **Auth:** Sanctum + verified. Supports optional `Idempotency-Key` header (non-empty string, max 128). The key is scoped to the authenticated user and persisted atomically with the order. Same key + normalized payload returns the existing order with `201` without repeating inventory/voucher/cart effects; same key + different payload returns `409 DUPLICATE_IDEMPOTENCY_KEY` with `error.details.order_id`.
 - **Request:** `address_id: integer, required, exists:addresses,id` · `voucher_code: string, optional, max:50` · `source: string, required, in:cart,scene` · `scene_id: integer, required_if:source=scene, exists:room_scenes,id` · `notes: string, optional, max:500` · `payment_method: string, optional, in:payos,cod` (default `payos`)
 - **Response:** `201` `{ "data": OrderResource }` — for `payment_method=payos` the initial `status` is `pending_payment` (the FE then opens a PayOS session); for `payment_method=cod` the order is confirmed at placement: `status` is `processing`, inventory is committed immediately, and **no payment session is created** (the FE should skip `POST /payments/session` and go straight to the order page)
 - **Only customers may purchase.** Any staff account (a user with any role other than `customer` — `super_admin`, `admin`, `store_manager`, `order_staff`, `catalog_staff`, `moderator`, …) is rejected with `403 STAFF_CANNOT_PURCHASE`. The FE hides the buy/checkout UI for these users (`isStaff(user)` in `src/lib/roles.js`).
-- **Errors:** `403 STAFF_CANNOT_PURCHASE` · `409 INSUFFICIENT_STOCK` · `409 VOUCHER_EXHAUSTED` · `400 VOUCHER_NOT_APPLICABLE` · `422 VALIDATION_FAILED`
+- **Errors:** `403 STAFF_CANNOT_PURCHASE` · `409 INSUFFICIENT_STOCK` · `409 VOUCHER_EXHAUSTED` · `409 DUPLICATE_IDEMPOTENCY_KEY` · `400 VOUCHER_NOT_APPLICABLE` · `422 VALIDATION_FAILED`
 
 #### `GET /api/orders/{id}` — Order detail
 - **Auth:** Sanctum + verified (own)
@@ -232,8 +232,14 @@ Error responses use `{ "error": { "code", "message", "details"? } }`. See
 #### `POST /api/orders/{id}/payment-session` — Create a payment redirect session
 - **Auth:** Sanctum + verified (own). Rate-limited to 10/min.
 - **Request:** `gateway: string, required, in:payos` · `return_url: string, required, url`
-- **Response:** `200` `{ "data": { "payment_url": "string", "gateway": "payos", "expires_at": "ISO8601" } }`
-- **Errors:** `409 ORDER_ALREADY_PAID` (order is not `pending_payment`) · `422 VALIDATION_FAILED` · `429 RATE_LIMITED`
+- **Response:** `200` `{ "data": { "payment_url": "string", "gateway": "payos", "expires_at": "ISO8601" } }`. While the stored session is still active, repeating the request returns the same URL/expiry without creating another PayOS link.
+- **Errors:** `409 ORDER_ALREADY_PAID` (order is not `pending_payment`) · `422 VALIDATION_FAILED` · `429 RATE_LIMITED` · `503 GATEWAY_UNAVAILABLE`
+
+#### `POST /api/orders/{id}/payment/reconcile` — Reconcile payment with PayOS
+- **Auth:** Sanctum + verified (own order only).
+- **Request:** none.
+- **Response:** `200` `{ "data": OrderResource, "meta": { "payment_status": "success"|"pending"|"failed" } }`. `failed` represents a terminal PayOS link result (`CANCELLED`/`EXPIRED`) but does not silently create or cancel another order; the existing order state remains authoritative.
+- **Errors:** `403` (not owner) · `404 NOT_FOUND` · `503 GATEWAY_UNAVAILABLE`. Gateway outage is not returned as false `pending`.
 
 #### `POST /api/orders/{id}/cancel` — Owner cancels an order **before it ships**
 - **Auth:** Sanctum + verified (own order only)

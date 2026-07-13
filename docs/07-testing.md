@@ -70,6 +70,11 @@ SESSION_DRIVER=array
 MAIL_MAILER=array
 ```
 
+`tests/TestCase.php` also forces `queue.default=sync` during test setup. This
+keeps queued event listeners deterministic even when a local/container entrypoint
+left a production-like `bootstrap/cache/config.php` behind. It affects tests only;
+production workers continue to use the configured queue connection.
+
 Bootstrap once:
 
 ```bash

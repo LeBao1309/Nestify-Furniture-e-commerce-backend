@@ -1,10 +1,8 @@
 <?php
 
-use App\Http\Middleware\CheckPermission;
-use App\Http\Middleware\EnsureEmailVerified;
-use App\Http\Middleware\ForceJsonResponse;
 use App\Exceptions\AiServiceUnavailableException;
 use App\Exceptions\AiTokenBudgetExceededException;
+use App\Exceptions\DuplicateIdempotencyKeyException;
 use App\Exceptions\DuplicateReviewException;
 use App\Exceptions\ForbiddenException;
 use App\Exceptions\GatewayUnavailableException;
@@ -19,6 +17,10 @@ use App\Exceptions\RoleInUseException;
 use App\Exceptions\StaffCannotPurchaseException;
 use App\Exceptions\VoucherExhaustedException;
 use App\Exceptions\VoucherNotApplicableException;
+use App\Http\Middleware\CheckPermission;
+use App\Http\Middleware\EnsureEmailVerified;
+use App\Http\Middleware\ForceJsonResponse;
+use Illuminate\Auth\AuthenticationException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -26,7 +28,6 @@ use Illuminate\Http\Exceptions\ThrottleRequestsException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Routing\Middleware\ThrottleRequests;
 use Illuminate\Validation\ValidationException;
-use Illuminate\Auth\AuthenticationException;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -38,14 +39,14 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->prepend(ForceJsonResponse::class);
         $middleware->alias([
             'check.permission' => CheckPermission::class,
-            'verified'         => EnsureEmailVerified::class,
+            'verified' => EnsureEmailVerified::class,
         ]);
 
         // Global API rate limit (anti-DDoS). The `api` limiter is defined in
         // AppServiceProvider; stricter per-route limiters (`auth`, `ai`) are applied
         // in routes/api.php.
         $middleware->api(prepend: [
-            ThrottleRequests::class . ':api',
+            ThrottleRequests::class.':api',
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions) {
@@ -69,6 +70,15 @@ return Application::configure(basePath: dirname(__DIR__))
         });
         $exceptions->render(function (DuplicateReviewException $e): JsonResponse {
             return response()->json(['error' => ['code' => 'DUPLICATE_REVIEW', 'message' => $e->getMessage()]], 409);
+        });
+        $exceptions->render(function (DuplicateIdempotencyKeyException $e): JsonResponse {
+            return response()->json([
+                'error' => [
+                    'code' => 'DUPLICATE_IDEMPOTENCY_KEY',
+                    'message' => $e->getMessage(),
+                    'details' => ['order_id' => $e->orderId],
+                ],
+            ], 409);
         });
         $exceptions->render(function (NotVerifiedPurchaseException $e): JsonResponse {
             return response()->json(['error' => ['code' => 'FORBIDDEN', 'message' => $e->getMessage()]], 403);
