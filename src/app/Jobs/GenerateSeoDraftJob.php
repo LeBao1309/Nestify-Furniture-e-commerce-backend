@@ -11,6 +11,7 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Queue\Middleware\RateLimited;
 use Illuminate\Support\Str;
+use InvalidArgumentException;
 use Throwable;
 
 /**
@@ -24,6 +25,13 @@ class GenerateSeoDraftJob implements ShouldQueue
     use Batchable, Queueable;
 
     public int $tries = 3;
+
+    /**
+     * Exceptions that should fail immediately without retry.
+     * InvalidArgumentException = validation/input error, not transient.
+     * Retryable errors (timeout, rate-limit) are not listed here.
+     */
+    public bool $failOnTimeout = false;
 
     public function __construct(public int $productId) {}
 
@@ -39,6 +47,24 @@ class GenerateSeoDraftJob implements ShouldQueue
         return [new RateLimited('ai-seo')];
     }
 
+    /**
+     * Determine if the job should be retried after an exception.
+     *
+     * Validation errors (InvalidArgumentException) = product input is invalid,
+     * not a transient issue. Fail immediately without consuming retry budget.
+     *
+     * Network/rate-limit errors = transient, retry with backoff.
+     */
+    public function shouldRetry(Throwable $e): bool
+    {
+        if ($e instanceof InvalidArgumentException) {
+            // Input validation failed — no point retrying, record failure immediately
+            return false;
+        }
+        // All other exceptions (timeout, gateway error, API failure) should retry
+        return true;
+    }
+
     public function handle(ProductDescriptionGenerator $generator): void
     {
         // If another job in the batch failed hard and the batch was cancelled,
@@ -52,21 +78,44 @@ class GenerateSeoDraftJob implements ShouldQueue
             return;
         }
 
-        $result = $generator->generate($this->buildInput($product), 'all');
+        try {
+            $result = $generator->generate($this->buildInput($product), 'all');
 
-        ProductSeoDraft::updateOrCreate(
-            ['product_id' => $product->id],
-            [
-                'batch_id' => $this->batch()?->id,
-                'status' => 'pending',
-                'description' => $result['description'] ?? null,
-                'meta_title' => $result['meta_title'] ?? null,
-                'meta_description' => $result['meta_description'] ?? null,
-                'focus_keyword' => $result['focus_keyword'] ?? null,
-                'error' => null,
-                'generated_at' => now(),
-            ],
-        );
+            // Enforce: all 4 core SEO fields must be non-empty from AI generation.
+            // Partial results indicate incomplete synthesis and should be rejected.
+            $requiredFields = ['meta_title', 'meta_description', 'description', 'focus_keyword'];
+            foreach ($requiredFields as $field) {
+                if (empty($result[$field] ?? null)) {
+                    throw new InvalidArgumentException(
+                        "AI generation incomplete: missing or empty '{$field}' field. "
+                        . "All 4 SEO fields (title, description, meta, keyword) are mandatory."
+                    );
+                }
+            }
+
+            ProductSeoDraft::updateOrCreate(
+                ['product_id' => $product->id],
+                [
+                    'batch_id' => $this->batch()?->id,
+                    'status' => 'pending',
+                    'description' => $result['description'],
+                    'meta_title' => $result['meta_title'],
+                    'meta_description' => $result['meta_description'],
+                    'focus_keyword' => $result['focus_keyword'],
+                    'error' => null,
+                    'generated_at' => now(),
+                ],
+            );
+        } catch (InvalidArgumentException $e) {
+            // Input validation error = product data is invalid.
+            // Fail immediately without retrying (permanent failure).
+            // Call $this->fail() to mark job as failed and invoke failed() callback.
+            // This prevents retry loop; InvalidArgumentException will NOT consume retry budget.
+            $this->fail($e);
+            return;
+        }
+        // All other exceptions (network, timeouts, API errors) bubble up
+        // and Laravel retries per $tries + backoff() automatically.
     }
 
     /** After the final retry, record the failure so it shows in the review "Lỗi" tab. */

@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources;
 
+use App\Services\SeoScoreCalculator;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -31,6 +32,15 @@ class ProductResource extends JsonResource
             'category'    => new CategoryResource($this->whenLoaded('category')),
             'variants'    => ProductVariantResource::collection($this->whenLoaded('variants')),
             'media'       => ProductMediaResource::collection($this->whenLoaded('media')),
+            'pending_draft_score' => $this->when(
+                $this->relationLoaded('seoDraft') && $this->seoDraft?->status === 'pending',
+                fn () => SeoScoreCalculator::compute([
+                    'metaTitle' => $this->seoDraft->meta_title,
+                    'metaDescription' => $this->seoDraft->meta_description,
+                    'description' => $this->seoDraft->description,
+                    'focusKeyword' => $this->seoDraft->focus_keyword,
+                ]),
+            ),
             'created_at'  => $this->created_at?->toIso8601String(),
         ];
     }
