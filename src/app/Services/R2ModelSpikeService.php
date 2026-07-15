@@ -8,7 +8,7 @@ use Illuminate\Support\Facades\Storage;
 use InvalidArgumentException;
 use RuntimeException;
 
-final class R2ModelSpikeService
+class R2ModelSpikeService
 {
     public function __construct(private readonly GlbHeaderValidator $validator) {}
 

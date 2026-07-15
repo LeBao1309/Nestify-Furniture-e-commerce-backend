@@ -54,7 +54,7 @@ final class UploadAssetRequest extends FormRequest
         return match ($kind) {
             'image' => ['required', 'file', 'mimes:jpg,jpeg,png,webp', 'max:5120'],   // 5 MB
             'video' => ['required', 'file', 'mimes:mp4,mov,webm', 'max:102400'],      // 100 MB
-            'model' => ['required', 'file', 'mimes:glb,gltf,usdz', 'max:51200'],      // 50 MB
+            'model' => ['required', 'file', 'mimes:glb', 'max:51200'],                // 50 MB
             default => ['required', 'file'],
         };
     }
