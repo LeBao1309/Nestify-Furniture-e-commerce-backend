@@ -63,11 +63,11 @@ final class UploadAssetRequest extends FormRequest
     {
         return [
             'kind.required' => 'Loại tệp là bắt buộc.',
-            'kind.in'       => 'Loại tệp phải là image, video hoặc model.',
+            'kind.in' => 'Loại tệp phải là image, video hoặc model.',
             'file.required' => 'File upload là bắt buộc.',
-            'file.file'     => 'Dữ liệu gửi lên phải là file.',
-            'file.mimes'    => 'Định dạng file không được hỗ trợ.',
-            'file.max'      => 'File vượt quá kích thước cho phép.',
+            'file.file' => 'Dữ liệu gửi lên phải là file.',
+            'file.mimes' => 'Định dạng file không được hỗ trợ.',
+            'file.max' => 'File vượt quá kích thước cho phép.',
         ];
     }
 }

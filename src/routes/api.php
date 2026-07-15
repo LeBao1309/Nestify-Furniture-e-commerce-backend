@@ -2,11 +2,12 @@
 
 use App\Http\Controllers\AddressController;
 use App\Http\Controllers\Admin\AuditLogController;
+use App\Http\Controllers\Admin\BulkSeoController;
 use App\Http\Controllers\Admin\CategoryController as AdminCategoryController;
 use App\Http\Controllers\Admin\DashboardController;
 use App\Http\Controllers\Admin\HealthController;
+use App\Http\Controllers\Admin\MediaLibraryController;
 use App\Http\Controllers\Admin\OrderController as AdminOrderController;
-use App\Http\Controllers\Admin\BulkSeoController;
 use App\Http\Controllers\Admin\PermissionController;
 use App\Http\Controllers\Admin\ProductAiController;
 use App\Http\Controllers\Admin\ProductController as AdminProductController;
@@ -30,10 +31,10 @@ use App\Http\Controllers\OrderController;
 use App\Http\Controllers\PaymentSessionController;
 use App\Http\Controllers\PaymentWebhookController;
 use App\Http\Controllers\ProductController;
+use App\Http\Controllers\RecentlyViewedController;
 use App\Http\Controllers\ReviewCommentController;
 use App\Http\Controllers\ReviewController;
 use App\Http\Controllers\RoomSceneController;
-use App\Http\Controllers\RecentlyViewedController;
 use App\Http\Controllers\WishlistController;
 use Illuminate\Support\Facades\Route;
 
@@ -154,10 +155,10 @@ Route::prefix('admin')->middleware(['auth:sanctum'])->group(function () {
         Route::delete('products/{product}/media/{media}', [ProductMediaController::class, 'destroy']);
 
         // ── Media Library (reusable assets, standalone from product attachments) ──
-        Route::get('media', [\App\Http\Controllers\Admin\MediaLibraryController::class, 'index']);
-        Route::post('media', [\App\Http\Controllers\Admin\MediaLibraryController::class, 'store']);
-        Route::patch('media/{asset}', [\App\Http\Controllers\Admin\MediaLibraryController::class, 'update']);
-        Route::delete('media/{asset}', [\App\Http\Controllers\Admin\MediaLibraryController::class, 'destroy']);
+        Route::get('media', [MediaLibraryController::class, 'index']);
+        Route::post('media', [MediaLibraryController::class, 'store']);
+        Route::patch('media/{asset}', [MediaLibraryController::class, 'update']);
+        Route::delete('media/{asset}', [MediaLibraryController::class, 'destroy']);
     });
     Route::middleware('check.permission:manage_orders')->group(function () {
         Route::get('orders', [AdminOrderController::class, 'index']);
