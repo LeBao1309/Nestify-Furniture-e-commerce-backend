@@ -114,16 +114,14 @@ Route::middleware(['auth:sanctum', 'verified'])->group(function () {
 
 // ─── Admin ─────────────────────────────────────────────────────────────────
 Route::prefix('admin')->middleware(['auth:sanctum'])->group(function () {
+    // Shared kind-driven upload. UploadAssetRequest authorizes either content
+    // permission; model files are stored on R2 by UploadController.
+    Route::post('uploads', [UploadController::class, 'store']);
+
     Route::middleware('check.permission:manage_categories')->group(function () {
         // No `show`: AdminCategoryController doesn't implement it and the FE never
         // GETs a single admin category → don't register a route that would 500.
         Route::apiResource('categories', AdminCategoryController::class)->except(['show']);
-
-        // Generic kind-driven uploader (category image today; product video/3D later).
-        // Gated here under manage_categories since categories are its only consumer
-        // this round; UploadAssetRequest also accepts manage_products holders so the
-        // guard can be broadened when product uploads start using it.
-        Route::post('uploads', [UploadController::class, 'store']);
     });
     Route::middleware('check.permission:manage_products')->group(function () {
         // AI draft generator — declared before the apiResource so the literal

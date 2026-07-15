@@ -7,6 +7,7 @@ namespace Tests\Feature\Admin;
 use App\Models\Category;
 use App\Models\User;
 use App\Services\MediaService;
+use App\Services\R2ModelSpikeService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Mockery\MockInterface;
@@ -47,6 +48,28 @@ class AdminUploadTest extends TestCase
             ->assertStatus(201)
             ->assertJsonPath('data.url', 'https://res.cloudinary.com/demo/image/upload/sofa.webp')
             ->assertJsonPath('data.public_id', 'furniture/products/sofa');
+    }
+
+    public function test_admin_uploads_glb_to_r2_and_returns_public_model_url(): void
+    {
+        $this->mock(MediaService::class, fn (MockInterface $m) => $m->shouldNotReceive('uploadRaw'));
+        $this->mock(R2ModelSpikeService::class, function (MockInterface $m) {
+            $m->shouldReceive('upload')->once()->withArgs(fn (string $path) => is_file($path))->andReturn([
+                'key' => 'spikes/models/sofa.glb',
+                'url' => 'https://models.nestify.asia/spikes/models/sofa.glb',
+                'bytes' => 1024,
+                'content_type' => 'model/gltf-binary',
+            ]);
+        });
+
+        $this->actingAs($this->admin)
+            ->postJson('/api/admin/uploads', [
+                'kind' => 'model',
+                'file' => UploadedFile::fake()->create('sofa.glb', 1, 'model/gltf-binary'),
+            ])
+            ->assertCreated()
+            ->assertJsonPath('data.url', 'https://models.nestify.asia/spikes/models/sofa.glb')
+            ->assertJsonMissingPath('data.secret');
     }
 
     public function test_upload_rejects_unknown_kind(): void
