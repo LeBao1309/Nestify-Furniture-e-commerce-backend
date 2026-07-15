@@ -24,29 +24,38 @@ use RuntimeException;
  */
 class UploadController extends Controller
 {
-    public function __construct(
-        private readonly MediaService $service,
-        private readonly R2ModelSpikeService $models,
-    ) {}
-
     public function store(UploadAssetRequest $request): JsonResponse
     {
+        if ($request->input('kind') === 'model') {
+            return $this->storeModel($request);
+        }
+
         try {
-            if ($request->input('kind') === 'model') {
-                $path = $request->file('file')->getRealPath();
-                if ($path === false) {
-                    throw new RuntimeException('Uploaded GLB has no readable temporary path.');
-                }
-
-                return response()->json(['data' => $this->models->upload($path)], 201);
-            }
-
-            $result = $this->service->uploadRaw(
+            $result = $this->media()->uploadRaw(
                 $request->file('file'),
                 $request->input('kind'),
             );
 
             return response()->json(['data' => $result], 201);
+        } catch (RuntimeException $e) {
+            return response()->json([
+                'error' => [
+                    'code' => 'MEDIA_UPLOAD_FAILED',
+                    'message' => 'Dịch vụ lưu trữ media tạm thời không khả dụng. Vui lòng thử lại sau.',
+                ],
+            ], 503);
+        }
+    }
+
+    private function storeModel(UploadAssetRequest $request): JsonResponse
+    {
+        try {
+            $path = $request->file('file')->getRealPath();
+            if ($path === false) {
+                throw new RuntimeException('Uploaded GLB has no readable temporary path.');
+            }
+
+            return response()->json(['data' => $this->models()->upload($path)], 201);
         } catch (InvalidArgumentException $e) {
             return response()->json([
                 'error' => [
@@ -55,16 +64,22 @@ class UploadController extends Controller
                 ],
             ], 422);
         } catch (RuntimeException $e) {
-            // 503 (not 500): an upstream dependency is down, not an app bug.
-            $model = $request->input('kind') === 'model';
             return response()->json([
                 'error' => [
-                    'code'    => $model ? 'MODEL_UPLOAD_FAILED' : 'MEDIA_UPLOAD_FAILED',
-                    'message' => $model
-                        ? 'Dịch vụ lưu trữ mô hình tạm thời không khả dụng. Vui lòng thử lại sau.'
-                        : 'Dịch vụ lưu trữ media tạm thời không khả dụng. Vui lòng thử lại sau.',
+                    'code' => 'MODEL_UPLOAD_FAILED',
+                    'message' => 'Dịch vụ lưu trữ mô hình tạm thời không khả dụng. Vui lòng thử lại sau.',
                 ],
             ], 503);
         }
+    }
+
+    private function media(): MediaService
+    {
+        return app(MediaService::class);
+    }
+
+    private function models(): R2ModelSpikeService
+    {
+        return app(R2ModelSpikeService::class);
     }
 }
