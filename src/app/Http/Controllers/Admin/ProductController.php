@@ -40,11 +40,12 @@ class ProductController extends Controller
      *
      * Backs the admin edit page on deep-link / refresh (when the list-passed
      * router state is absent). Implicit binding → 404 if the id doesn't exist.
+     * Eager-loads seoDraft to provide pending_draft_score for sync UI feedback.
      */
     public function show(Product $product): JsonResponse
     {
         return response()->json([
-            'data' => new ProductResource($product->load(['category', 'variants', 'media'])),
+            'data' => new ProductResource($product->load(['category', 'variants', 'media', 'seoDraft'])),
         ]);
     }
 
