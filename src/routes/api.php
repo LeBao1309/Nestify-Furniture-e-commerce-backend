@@ -17,6 +17,7 @@ use App\Http\Controllers\Admin\ReviewModerationController;
 use App\Http\Controllers\Admin\RoleController;
 use App\Http\Controllers\Admin\UploadController;
 use App\Http\Controllers\Admin\UserController;
+use App\Http\Controllers\Admin\VariantModelController;
 use App\Http\Controllers\Admin\VoucherController as AdminVoucherController;
 use App\Http\Controllers\Auth\EmailVerificationController;
 use App\Http\Controllers\Auth\LoginController;
@@ -143,6 +144,9 @@ Route::prefix('admin')->middleware(['auth:sanctum'])->group(function () {
         Route::post('products/{id}/variants/bulk', [AdminProductVariantController::class, 'bulkStore']);
         Route::post('products/{id}/variants', [AdminProductVariantController::class, 'store']);
         Route::patch('variants/{id}', [AdminProductVariantController::class, 'update']);
+        Route::post('variants/{variant}/model/presign', [VariantModelController::class, 'presign']);
+        Route::post('variants/{variant}/model/measure', [VariantModelController::class, 'measure']);
+        Route::post('variants/{variant}/model/confirm', [VariantModelController::class, 'confirm']);
 
         // ── Product Media ────────────────────────────────────────────────────
         // Decision: reorder is declared BEFORE the {media} wildcard route so that

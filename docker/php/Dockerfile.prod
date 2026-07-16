@@ -13,7 +13,9 @@ RUN apk add --no-cache \
     libjpeg-turbo-dev \
     libpng-dev \
     libwebp-dev \
-    oniguruma-dev
+    oniguruma-dev \
+    nodejs \
+    npm
 
 # -------------------------------------------------------
 # PHP extensions + PECL redis
@@ -58,6 +60,10 @@ COPY docker/php/php.prod.ini /usr/local/etc/php/conf.d/custom.ini
 WORKDIR /var/www
 
 COPY --chown=www-data:www-data src/ .
+
+RUN cd scripts/model-pipeline \
+    && npm install --omit=dev --no-audit --no-fund \
+    && chown -R www-data:www-data node_modules
 
 # FIX: Copy entrypoint script (chờ DB + chạy migration khi container start)
 # Script phải được copy với quyền www-data để không cần chạy root

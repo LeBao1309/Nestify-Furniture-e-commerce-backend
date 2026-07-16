@@ -1,27 +1,76 @@
 <?php
+
 namespace App\Models;
+
 use App\Observers\ProductVariantObserver;
 use Illuminate\Database\Eloquent\Attributes\ObservedBy;
-use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
 
 #[ObservedBy(ProductVariantObserver::class)]
 class ProductVariant extends Model
 {
     use HasFactory;
-    protected $fillable = ['product_id','sku','name','attributes','options_key','price','stock_quantity','reserved_quantity','model_3d_url','is_active'];
-    protected $casts    = ['attributes' => 'array', 'price' => 'decimal:2', 'is_active' => 'boolean'];
 
-    public function product()        { return $this->belongsTo(Product::class); }
-    public function cartItems()      { return $this->hasMany(CartItem::class, 'variant_id'); }
-    public function wishlistItems()  { return $this->hasMany(WishlistItem::class, 'variant_id'); }
-    public function orderItems()     { return $this->hasMany(OrderItem::class, 'variant_id'); }
-    public function roomSceneItems() { return $this->hasMany(RoomSceneItem::class, 'variant_id'); }
+    protected $fillable = [
+        'product_id', 'sku', 'name', 'attributes', 'options_key', 'price',
+        'stock_quantity', 'reserved_quantity', 'model_3d_url', 'model_3d_key',
+        'model_source_bounds', 'model_axis_map', 'model_reference_dimension',
+        'model_reference_axis', 'model_reference_value_cm', 'model_scale_factor',
+        'width_cm', 'height_cm', 'depth_cm', 'model_scaled_at', 'is_active',
+    ];
+
+    protected $casts = [
+        'attributes' => 'array',
+        'price' => 'decimal:2',
+        'model_source_bounds' => 'array',
+        'model_axis_map' => 'array',
+        'model_reference_value_cm' => 'decimal:2',
+        'model_scale_factor' => 'decimal:8',
+        'width_cm' => 'decimal:2',
+        'height_cm' => 'decimal:2',
+        'depth_cm' => 'decimal:2',
+        'model_scaled_at' => 'datetime',
+        'is_active' => 'boolean',
+    ];
+
+    public function product()
+    {
+        return $this->belongsTo(Product::class);
+    }
+
+    public function cartItems()
+    {
+        return $this->hasMany(CartItem::class, 'variant_id');
+    }
+
+    public function wishlistItems()
+    {
+        return $this->hasMany(WishlistItem::class, 'variant_id');
+    }
+
+    public function orderItems()
+    {
+        return $this->hasMany(OrderItem::class, 'variant_id');
+    }
+
+    public function roomSceneItems()
+    {
+        return $this->hasMany(RoomSceneItem::class, 'variant_id');
+    }
 
     public function getAvailableStockAttribute(): int
     {
         return $this->stock_quantity - $this->reserved_quantity;
     }
-    public function scopeActive($query) { return $query->where('is_active', true); }
-    public function scopeInStock($query) { return $query->whereRaw('stock_quantity - reserved_quantity > 0'); }
+
+    public function scopeActive($query)
+    {
+        return $query->where('is_active', true);
+    }
+
+    public function scopeInStock($query)
+    {
+        return $query->whereRaw('stock_quantity - reserved_quantity > 0');
+    }
 }

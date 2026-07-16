@@ -1,0 +1,29 @@
+<?php
+
+namespace App\Http\Resources;
+
+use Illuminate\Http\Request;
+
+class AdminProductVariantResource extends ProductVariantResource
+{
+    public function toArray(Request $request): array
+    {
+        return array_merge(parent::toArray($request), [
+            'model_3d_key' => $this->model_3d_key,
+            'model_source_bounds' => $this->model_source_bounds,
+            'model_axis_map' => $this->model_axis_map,
+            'model_reference_dimension' => $this->model_reference_dimension,
+            'model_reference_axis' => $this->model_reference_axis,
+            'model_reference_value_cm' => $this->model_reference_value_cm !== null
+                ? (float) $this->model_reference_value_cm
+                : null,
+            'model_scale_factor' => $this->model_scale_factor !== null
+                ? (float) $this->model_scale_factor
+                : null,
+            'width_cm' => $this->width_cm !== null ? (float) $this->width_cm : null,
+            'height_cm' => $this->height_cm !== null ? (float) $this->height_cm : null,
+            'depth_cm' => $this->depth_cm !== null ? (float) $this->depth_cm : null,
+            'model_scaled_at' => $this->model_scaled_at?->toIso8601String(),
+        ]);
+    }
+}

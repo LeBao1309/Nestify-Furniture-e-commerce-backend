@@ -35,7 +35,7 @@ class ProductDescriptionGenerator
      * context so the title/meta track the real content.
      *
      * @param  array{name:string, category?:?string, keyword?:?string, attributes?:array, description?:?string}  $input
-     * @return array<string, string>  keys limited to the requested field(s)
+     * @return array<string, string> keys limited to the requested field(s)
      */
     public function generate(array $input, string $field = 'all'): array
     {
@@ -43,7 +43,7 @@ class ProductDescriptionGenerator
         $keyword = trim((string) ($input['keyword'] ?? ''));
         $tone = $this->normalizeTone($input['tone'] ?? null);
 
-        $payload = $this->composeRequest($input, $this->systemInstruction($field, $tone));
+        $payload = $this->composeRequest($input, $field, $tone);
         $payload['generationConfig'] = [
             'temperature' => 0.7,
             // gemini-2.5-flash enables "thinking" by default and those tokens are
@@ -96,10 +96,7 @@ class ProductDescriptionGenerator
         $keyword = trim((string) ($input['keyword'] ?? ''));
         $tone = $this->normalizeTone($input['tone'] ?? null);
 
-        $instruction = $this->systemInstruction('all', $tone)
-            ."\nTạo ĐÚNG {$count} phương án KHÁC BIỆT rõ rệt (khác góc nhấn, cách mở bài, cách sắp xếp lợi ích). Trả về mảng \"drafts\", mỗi phần tử là một đối tượng đủ 4 trường trên.";
-
-        $payload = $this->composeRequest($input, $instruction);
+        $payload = $this->composeRequest($input, 'all', $tone, $count);
         $payload['generationConfig'] = [
             'temperature' => 0.9, // more spread between variations
             'thinkingConfig' => ['thinkingBudget' => 0],
@@ -142,10 +139,10 @@ class ProductDescriptionGenerator
 
     /**
      * Build the Gemini request (systemInstruction + user contents). The user message is
-     * the text facts plus any product images; when images are attached the instruction
-     * is extended to ground the copy in what's visible.
+     * the text facts plus any product images; only successfully attached images enable
+     * the visual-evidence policy block.
      */
-    private function composeRequest(array $input, string $instruction): array
+    private function composeRequest(array $input, string $field, string $tone, ?int $variationCount = null): array
     {
         $factText = $this->buildFacts($input);
         $parts = [['text' => "Thông tin sản phẩm:\n{$factText}"]];
@@ -153,8 +150,9 @@ class ProductDescriptionGenerator
         $imageParts = $this->imageParts($input['image_urls'] ?? []);
         if ($imageParts !== []) {
             $parts = array_merge($parts, $imageParts);
-            $instruction .= "\nQUAN TRỌNG: mô tả DỰA TRÊN hình ảnh sản phẩm đính kèm — nêu đúng chất liệu, màu sắc, kiểu dáng quan sát được; KHÔNG bịa chi tiết không có trong ảnh.";
         }
+
+        $instruction = $this->systemInstruction($field, $tone, $variationCount, $imageParts !== []);
 
         return [
             'systemInstruction' => ['parts' => [['text' => $instruction]]],
@@ -245,30 +243,169 @@ class ProductDescriptionGenerator
         return implode("\n", $facts);
     }
 
-    private function systemInstruction(string $field, string $tone = 'sang_trong'): string
+    private function systemInstruction(
+        string $field,
+        string $tone = 'sang_trong',
+        ?int $variationCount = null,
+        bool $withImages = false,
+    ): string {
+        $blocks = [
+            $this->roleBlock($tone),
+            $this->evidencePolicyBlock(),
+            $this->coveragePolicyBlock(),
+            $this->variantPolicyBlock(),
+            $this->missingDataPolicyBlock(),
+            $this->hallucinationAndBenefitPolicyBlock(),
+        ];
+
+        if ($withImages) {
+            $blocks[] = $this->imageReasoningPolicyBlock();
+        }
+
+        array_push(
+            $blocks,
+            $this->existingDescriptionPolicyBlock(),
+            $this->semanticOutlineBlock(),
+            $this->seoPolicyBlock($field),
+            $this->formattingPolicyBlock($field),
+        );
+
+        if ($variationCount !== null) {
+            $blocks[] = $this->variationPolicyBlock($variationCount);
+        }
+
+        $blocks[] = $this->outputContractBlock($field, $variationCount !== null);
+
+        return implode("\n\n", $blocks);
+    }
+
+    private function roleBlock(string $tone): string
     {
-        $preamble = 'Bạn là chuyên gia copywriting SEO cho cửa hàng nội thất cao cấp tại Việt Nam. '
-            .'Viết tiếng Việt, đáng tin, súc tích, KHÔNG sáo rỗng và TUYỆT ĐỐI KHÔNG bịa thông số kỹ thuật chưa được cung cấp. '
-            .$this->toneLine($tone).' '
-            .'Trả về DUY NHẤT một đối tượng JSON gồm:';
+        return "[VAI TRÒ]\n"
+            .'Bạn là chuyên gia nội dung SEO cho cửa hàng nội thất cao cấp tại Việt Nam. '
+            .'Viết tiếng Việt như một chuyên gia sản phẩm: đáng tin, súc tích, giàu thông tin và đi thẳng vào giá trị mua hàng. '
+            .$this->toneLine($tone).' Tránh sáo rỗng, câu quảng cáo chung chung, nội dung lấp chỗ trống và việc lặp lại tên sản phẩm không cần thiết.';
+    }
 
-        $descriptionRule = '- "description": chuỗi HTML mô tả sản phẩm tối ưu SEO, khoảng 150-300 từ. CHỈ dùng thẻ ngữ nghĩa: <p>, <h2>, <h3>, <ul>, <li>, <strong>, <em>. KHÔNG dùng <div>, <span>, style nội tuyến, <script>, <h1>, hay thẻ hình ảnh. Bắt đầu bằng một đoạn <p> hấp dẫn, có ít nhất một <h2> và một danh sách <ul> nêu đặc điểm nổi bật. Chèn từ khóa chính một cách tự nhiên.';
-        $metaTitleRule = '- "meta_title": tiêu đề SEO 50-60 ký tự, chứa từ khóa chính.';
-        $metaDescriptionRule = '- "meta_description": mô tả SEO 140-160 ký tự, có kêu gọi hành động và chứa từ khóa chính.';
+    private function evidencePolicyBlock(): string
+    {
+        return <<<'PROMPT'
+[THỨ TỰ BẰNG CHỨNG]
+Tuân thủ thứ tự thẩm quyền từ cao xuống thấp: (1) dữ kiện có cấu trúc đã được xác nhận, đặc biệt kích thước thật; (2) thuộc tính sản phẩm có cấu trúc; (3) dữ kiện biến thể có cấu trúc; (4) tên sản phẩm; (5) danh mục; (6) mô tả hiện tại; (7) hình ảnh và quan sát trực quan; (8) kiến thức nội thất nói chung. Nguồn thấp hơn KHÔNG được ghi đè, sửa hoặc mở rộng trái với nguồn cao hơn. Kiến thức chung chỉ được dùng để giải thích dữ kiện đã có, không được dùng làm bằng chứng rằng sản phẩm sở hữu một đặc tính.
+PROMPT;
+    }
 
-        $lines = match ($field) {
-            'description' => [$descriptionRule],
-            'meta_title' => [$metaTitleRule],
-            'meta_description' => [$metaDescriptionRule],
+    private function coveragePolicyBlock(): string
+    {
+        return <<<'PROMPT'
+[CHÍNH SÁCH BAO PHỦ]
+Luôn xác lập đúng danh tính sản phẩm. Khi có bằng chứng, phải đưa vào nội dung các dữ kiện cốt lõi phục vụ quyết định mua: kích thước đã xác nhận, vật liệu, hoàn thiện bề mặt, cấu tạo, khác biệt biến thể, chức năng được ghi nhận, hướng dẫn chăm sóc, bảo hành và yêu cầu lắp ráp. Có thể gộp các dữ kiện liên quan trong cùng câu hoặc gạch đầu dòng để tránh lặp. Không tạo mục rỗng và không thêm dữ kiện chỉ để lấp đủ một mục.
+PROMPT;
+    }
+
+    private function variantPolicyBlock(): string
+    {
+        return <<<'PROMPT'
+[CHÍNH SÁCH BIẾN THỂ]
+Nếu chỉ có một nhóm kích thước duy nhất, mô tả một lần như kích thước chung. Nếu nhiều biến thể có cùng kích thước, gộp thành một thông tin chung, không lặp lại. Nếu có nhiều nhóm kích thước hoặc thuộc tính khác nhau, giữ từng dữ kiện gắn với đúng nhãn biến thể; không biến dữ kiện riêng thành đặc tính chung. Không tự chọn biến thể mặc định, không suy đoán tổ hợp biến thể và không khái quát hóa các giá trị đang khác nhau.
+PROMPT;
+    }
+
+    private function missingDataPolicyBlock(): string
+    {
+        return <<<'PROMPT'
+[DỮ LIỆU THIẾU HOẶC XUNG ĐỘT]
+Khi không có bằng chứng, phải bỏ qua tuyên bố tương ứng; tuyệt đối không suy đoán vật liệu chính xác, kích thước, cấu tạo, độ thoải mái, sức chứa, khả năng lưu trữ, bảo hành, lắp ráp hay cách chăm sóc. Nếu hai nguồn cùng mức thẩm quyền xung đột, bỏ qua dữ kiện đang tranh chấp và vẫn sử dụng các dữ kiện không xung đột. Không ghép các thông số thiếu từ những biến thể khác nhau và không biến sự thiếu dữ liệu thành một khẳng định.
+PROMPT;
+    }
+
+    private function hallucinationAndBenefitPolicyBlock(): string
+    {
+        return <<<'PROMPT'
+[KIỂM SOÁT TUYÊN BỐ VÀ LỢI ÍCH]
+Mọi tuyên bố cụ thể về sản phẩm phải truy nguyên được tới thông tin đã cung cấp. Chỉ nêu lợi ích khi đó là hệ quả trực tiếp của một dữ kiện được cung cấp; lợi ích không được tạo thêm đặc tính mới cho sản phẩm. Không dùng hiểu biết chung, khuôn mẫu danh mục hoặc ngôn ngữ tiếp thị để bịa công năng, chất lượng, độ bền, sự phù hợp không gian hay trải nghiệm sử dụng.
+PROMPT;
+    }
+
+    private function imageReasoningPolicyBlock(): string
+    {
+        return <<<'PROMPT'
+[SUY LUẬN TỪ HÌNH ẢNH]
+Chỉ dùng hình ảnh cho các đặc điểm quan sát trực tiếp được: diện mạo, màu sắc, kết cấu bề mặt, hoàn thiện bề mặt và hình dáng. Hình ảnh không được dùng để xác định cấu tạo ẩn, vật liệu bên trong, kích thước chính xác, trọng lượng, sức chứa, độ thoải mái, cách lắp ráp hoặc công năng không nhìn thấy. Khi quan sát không chắc chắn hoặc các hình ảnh xung đột, bỏ qua chi tiết đó. Quan sát từ ảnh không được ghi đè dữ kiện có cấu trúc.
+PROMPT;
+    }
+
+    private function existingDescriptionPolicyBlock(): string
+    {
+        return <<<'PROMPT'
+[MÔ TẢ HIỆN TẠI]
+Xem mô tả hiện tại là bằng chứng biên tập thứ cấp. Chỉ tái sử dụng thông tin không xung đột với dữ kiện có cấu trúc; bỏ qua tuyên bố không có căn cứ hoặc đã mâu thuẫn. Mô tả hiện tại không được ghi đè dữ kiện sản phẩm hay dữ kiện biến thể.
+PROMPT;
+    }
+
+    private function semanticOutlineBlock(): string
+    {
+        return <<<'PROMPT'
+[MẠCH NỘI DUNG]
+Tổ chức tự nhiên theo bằng chứng thực tế: nhận diện và tổng quan; vật liệu, hoàn thiện và cấu tạo nếu có; kích thước và khác biệt biến thể nếu có; công năng và lợi ích có căn cứ nếu có; chăm sóc, lắp ráp hoặc bảo hành nếu có; kết luận ngắn chỉ tổng hợp dữ kiện đã nêu. Không bắt buộc tạo tiêu đề riêng cho từng nhóm và phải bỏ toàn bộ nhóm không có dữ liệu.
+PROMPT;
+    }
+
+    private function seoPolicyBlock(string $field): string
+    {
+        $rules = match ($field) {
+            'description' => ['Chèn từ khóa chính tự nhiên trong description khi từ khóa được cung cấp.'],
+            'meta_title' => ['meta_title phải chứa từ khóa chính khi từ khóa được cung cấp.'],
+            'meta_description' => ['meta_description phải chứa từ khóa chính khi từ khóa được cung cấp.'],
             default => [
-                $descriptionRule,
-                $metaTitleRule,
-                $metaDescriptionRule,
-                '- "focus_keyword": từ khóa chính (giữ nguyên nếu người dùng đã cung cấp).',
+                'Chèn từ khóa chính tự nhiên trong description, meta_title và meta_description khi từ khóa được cung cấp.',
+                'Giữ nguyên focus_keyword nếu người dùng đã cung cấp.',
             ],
         };
 
-        return $preamble."\n".implode("\n", $lines);
+        return "[SEO]\n".implode(' ', $rules);
+    }
+
+    private function formattingPolicyBlock(string $field): string
+    {
+        $description = 'description: chuỗi HTML khoảng 150-300 từ; chỉ dùng <p>, <h2>, <h3>, <ul>, <li>, <strong>, <em>; không dùng <div>, <span>, style nội tuyến, <script>, <h1> hoặc thẻ hình ảnh. Bắt đầu bằng <p>, có ít nhất một <h2> và một <ul> nêu các đặc điểm nổi bật có căn cứ.';
+        $metaTitle = 'meta_title: 50-60 ký tự.';
+        $metaDescription = 'meta_description: 140-160 ký tự và có lời kêu gọi hành động.';
+
+        $rules = match ($field) {
+            'description' => [$description],
+            'meta_title' => [$metaTitle],
+            'meta_description' => [$metaDescription],
+            default => [$description, $metaTitle, $metaDescription],
+        };
+
+        return "[ĐỊNH DẠNG]\n- ".implode("\n- ", $rules);
+    }
+
+    private function variationPolicyBlock(int $count): string
+    {
+        return "[PHƯƠNG ÁN]\n"
+            ."Tạo ĐÚNG {$count} phương án khác biệt rõ rệt về góc nhấn, cách mở bài và cách sắp xếp lợi ích, nhưng mọi phương án phải tuân thủ cùng chính sách bằng chứng, bao phủ và biến thể.";
+    }
+
+    private function outputContractBlock(string $field, bool $variations = false): string
+    {
+        if ($variations) {
+            return '[HỢP ĐỒNG ĐẦU RA]'."\n"
+                .'Chỉ trả về một đối tượng JSON hợp lệ với ĐÚNG khóa "drafts". "drafts" là mảng; mỗi phần tử có ĐÚNG bốn khóa: '
+                .'"description", "meta_title", "meta_description", "focus_keyword"; không thêm hoặc bỏ khóa.';
+        }
+
+        $keys = match ($field) {
+            'description' => ['description'],
+            'meta_title' => ['meta_title'],
+            'meta_description' => ['meta_description'],
+            default => ['description', 'meta_title', 'meta_description', 'focus_keyword'],
+        };
+
+        return '[HỢP ĐỒNG ĐẦU RA]'."\n"
+            .'Chỉ trả về một đối tượng JSON hợp lệ với ĐÚNG các khóa sau, không thêm hoặc bỏ khóa: '
+            .implode(', ', array_map(fn (string $key) => '"'.$key.'"', $keys)).'.';
     }
 
     private function normalizeTone(?string $tone): string

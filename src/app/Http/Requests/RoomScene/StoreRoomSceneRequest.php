@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Requests\RoomScene;
 
+use App\Rules\IdentityFurnitureScale;
 use Illuminate\Foundation\Http\FormRequest;
 
 class StoreRoomSceneRequest extends FormRequest
@@ -16,36 +17,36 @@ class StoreRoomSceneRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'name'        => ['required', 'string', 'max:255'],
+            'name' => ['required', 'string', 'max:255'],
             'description' => ['nullable', 'string', 'max:1000'],
-            'width'       => ['required', 'numeric', 'min:0.01', 'max:999999.99'],
-            'depth'       => ['required', 'numeric', 'min:0.01', 'max:999999.99'],
-            'height'      => ['required', 'numeric', 'min:0.01', 'max:999999.99'],
-            'wall_back'   => ['sometimes', 'boolean'],
-            'wall_left'   => ['sometimes', 'boolean'],
-            'wall_right'  => ['sometimes', 'boolean'],
+            'width' => ['required', 'numeric', 'min:0.01', 'max:999999.99'],
+            'depth' => ['required', 'numeric', 'min:0.01', 'max:999999.99'],
+            'height' => ['required', 'numeric', 'min:0.01', 'max:999999.99'],
+            'wall_back' => ['sometimes', 'boolean'],
+            'wall_left' => ['sometimes', 'boolean'],
+            'wall_right' => ['sometimes', 'boolean'],
 
-            'items'                    => ['nullable', 'array'],
-            'items.*.variant_id'       => ['required', 'integer', 'exists:product_variants,id'],
-            'items.*.position.x'       => ['nullable', 'numeric'],
-            'items.*.position.y'       => ['nullable', 'numeric'],
-            'items.*.position.z'       => ['nullable', 'numeric'],
-            'items.*.rotation.x'       => ['nullable', 'numeric'],
-            'items.*.rotation.y'       => ['nullable', 'numeric'],
-            'items.*.rotation.z'       => ['nullable', 'numeric'],
-            'items.*.scale.x'          => ['nullable', 'numeric'],
-            'items.*.scale.y'          => ['nullable', 'numeric'],
-            'items.*.scale.z'          => ['nullable', 'numeric'],
+            'items' => ['nullable', 'array'],
+            'items.*.variant_id' => ['required', 'integer', 'exists:product_variants,id'],
+            'items.*.position.x' => ['nullable', 'numeric'],
+            'items.*.position.y' => ['nullable', 'numeric'],
+            'items.*.position.z' => ['nullable', 'numeric'],
+            'items.*.rotation.x' => ['nullable', 'numeric'],
+            'items.*.rotation.y' => ['nullable', 'numeric'],
+            'items.*.rotation.z' => ['nullable', 'numeric'],
+            'items.*.scale.x' => ['nullable', 'numeric', new IdentityFurnitureScale],
+            'items.*.scale.y' => ['nullable', 'numeric', new IdentityFurnitureScale],
+            'items.*.scale.z' => ['nullable', 'numeric', new IdentityFurnitureScale],
         ];
     }
 
     public function messages(): array
     {
         return [
-            'name.required'             => 'Vui lòng nhập tên phòng.',
-            'width.required'            => 'Vui lòng nhập chiều rộng phòng.',
-            'depth.required'            => 'Vui lòng nhập chiều sâu phòng.',
-            'height.required'           => 'Vui lòng nhập chiều cao phòng.',
+            'name.required' => 'Vui lòng nhập tên phòng.',
+            'width.required' => 'Vui lòng nhập chiều rộng phòng.',
+            'depth.required' => 'Vui lòng nhập chiều sâu phòng.',
+            'height.required' => 'Vui lòng nhập chiều cao phòng.',
             'items.*.variant_id.exists' => 'Sản phẩm không tồn tại.',
         ];
     }

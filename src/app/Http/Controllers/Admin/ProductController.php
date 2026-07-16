@@ -5,7 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Product\CreateProductRequest;
 use App\Http\Requests\Product\UpdateProductRequest;
-use App\Http\Resources\ProductResource;
+use App\Http\Resources\AdminProductResource;
 use App\Models\Product;
 use App\Services\ProductService;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -26,7 +26,7 @@ class ProductController extends Controller
             ->paginate(20);
 
         return response()->json([
-            'data' => ProductResource::collection($products->items()),
+            'data' => AdminProductResource::collection($products->items()),
             'meta' => [
                 'total' => $products->total(),
                 'last_page' => $products->lastPage(),
@@ -45,7 +45,7 @@ class ProductController extends Controller
     public function show(Product $product): JsonResponse
     {
         return response()->json([
-            'data' => new ProductResource($product->load(['category', 'variants', 'media', 'seoDraft'])),
+            'data' => new AdminProductResource($product->load(['category', 'variants', 'media', 'seoDraft'])),
         ]);
     }
 
@@ -57,7 +57,7 @@ class ProductController extends Controller
         $product = $this->service->create($request->validated());
 
         return response()->json([
-            'data' => new ProductResource($product),
+            'data' => new AdminProductResource($product),
         ], 201);
     }
 
@@ -70,7 +70,7 @@ class ProductController extends Controller
             $product = $this->service->update($id, $request->validated());
 
             return response()->json([
-                'data' => new ProductResource($product),
+                'data' => new AdminProductResource($product),
             ]);
         } catch (ModelNotFoundException) {
             return response()->json([

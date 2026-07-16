@@ -16,6 +16,8 @@ RUN apk add --no-cache \
     libpng-dev \
     libwebp-dev \
     oniguruma-dev \
+    nodejs \
+    npm \
     linux-headers \
     $PHPIZE_DEPS
 
@@ -53,6 +55,11 @@ COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
 # Working directory
 # -------------------------------------------------------
 WORKDIR /var/www
+
+# Runtime GLB scale helper. The anonymous dev volume preserves these dependencies
+# when the application source is bind-mounted over /var/www.
+COPY src/scripts/model-pipeline/package*.json /var/www/scripts/model-pipeline/
+RUN cd /var/www/scripts/model-pipeline && npm install --omit=dev --no-audit --no-fund
 
 # [Decision Log] Không COPY source code vào image — local dev dùng
 # bind mount trong docker-compose.yml. Giữ image nhẹ, hot-reload ngay.

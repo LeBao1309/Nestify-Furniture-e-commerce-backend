@@ -13,6 +13,7 @@ services:
       # The Laravel app lives in ./src; mount it at /var/www (matches working_dir
       # and nginx root /var/www/public). docker/ stays repo-root relative.
       - ./src:/var/www
+      - /var/www/scripts/model-pipeline/node_modules
       - ./docker/php/php.ini:/usr/local/etc/php/conf.d/custom.ini:ro
     environment:
       - COMPOSER_ALLOW_SUPERUSER=1
