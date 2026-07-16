@@ -146,6 +146,81 @@ class ProductSeoTest extends TestCase
         });
     }
 
+    public function test_prompt_v2_composes_each_policy_once_in_authority_order_and_preserves_contract(): void
+    {
+        $admin = $this->makeSuperAdmin();
+
+        Http::fake([
+            '*:generateContent' => Http::response([
+                'candidates' => [[
+                    'content' => ['parts' => [[
+                        'text' => json_encode([
+                            'description' => '<p>Sofa vải linen.</p><h2>Thông tin</h2><ul><li>Rộng 210 cm</li></ul>',
+                            'meta_title' => 'Sofa vải linen cao cấp | Nestify',
+                            'meta_description' => 'Khám phá sofa vải linen với kích thước rõ ràng tại Nestify.',
+                            'focus_keyword' => 'sofa vải linen',
+                        ]),
+                    ]]],
+                ]],
+            ], 200),
+        ]);
+
+        $this->actingAs($admin)
+            ->postJson('/api/admin/products/ai/description', [
+                'name' => 'Sofa Aurora',
+                'category' => 'Ghế sofa',
+                'keyword' => 'sofa vải linen',
+                'attributes' => [
+                    'Vật liệu' => 'Vải linen',
+                    'Kích thước thật' => 'rộng 210cm × cao 85cm × sâu 95cm',
+                ],
+                'description' => '<p>Mô tả biên tập cũ.</p>',
+            ])
+            ->assertOk()
+            ->assertJsonStructure(['data' => ['description', 'meta_title', 'meta_description', 'focus_keyword']]);
+
+        Http::assertSent(function ($request) {
+            if (! str_contains($request->url(), 'generateContent')) {
+                return false;
+            }
+
+            $data = $request->data();
+            $instruction = $data['systemInstruction']['parts'][0]['text'] ?? '';
+            $headings = [
+                '[VAI TRÒ]',
+                '[THỨ TỰ BẰNG CHỨNG]',
+                '[CHÍNH SÁCH BAO PHỦ]',
+                '[CHÍNH SÁCH BIẾN THỂ]',
+                '[DỮ LIỆU THIẾU HOẶC XUNG ĐỘT]',
+                '[KIỂM SOÁT TUYÊN BỐ VÀ LỢI ÍCH]',
+                '[MÔ TẢ HIỆN TẠI]',
+                '[MẠCH NỘI DUNG]',
+                '[SEO]',
+                '[ĐỊNH DẠNG]',
+                '[HỢP ĐỒNG ĐẦU RA]',
+            ];
+
+            $positions = [];
+            foreach ($headings as $heading) {
+                if (substr_count($instruction, $heading) !== 1) {
+                    return false;
+                }
+                $positions[] = strpos($instruction, $heading);
+            }
+
+            $schema = $data['generationConfig']['responseSchema'] ?? [];
+
+            return $positions === collect($positions)->sort()->values()->all()
+                && str_contains($instruction, 'Nguồn thấp hơn KHÔNG được ghi đè')
+                && str_contains($instruction, 'Mọi tuyên bố cụ thể về sản phẩm phải truy nguyên được')
+                && str_contains($instruction, 'không suy đoán vật liệu chính xác, kích thước, cấu tạo, độ thoải mái, sức chứa, khả năng lưu trữ, bảo hành, lắp ráp hay cách chăm sóc')
+                && str_contains($instruction, 'Không tự chọn biến thể mặc định')
+                && str_contains($instruction, 'không khái quát hóa các giá trị đang khác nhau')
+                && array_keys($schema['properties'] ?? []) === ['description', 'meta_title', 'meta_description', 'focus_keyword']
+                && ($schema['required'] ?? []) === ['description', 'meta_title', 'meta_description', 'focus_keyword'];
+        });
+    }
+
     public function test_ai_description_single_field_returns_only_that_field(): void
     {
         $admin = $this->makeSuperAdmin();
@@ -217,8 +292,14 @@ class ProductSeoTest extends TestCase
         // The chosen tone reaches the model's system instruction.
         Http::assertSent(function ($request) {
             $instruction = $request->data()['systemInstruction']['parts'][0]['text'] ?? '';
+            $schema = $request->data()['generationConfig']['responseSchema'] ?? [];
 
-            return str_contains($instruction, 'thân thiện');
+            return str_contains($instruction, 'thân thiện')
+                && substr_count($instruction, '[PHƯƠNG ÁN]') === 1
+                && str_contains($instruction, 'ĐÚNG 2 phương án')
+                && str_contains($instruction, 'ĐÚNG khóa "drafts"')
+                && array_keys($schema['properties'] ?? []) === ['drafts']
+                && ($schema['required'] ?? []) === ['drafts'];
         });
     }
 
@@ -255,8 +336,12 @@ class ProductSeoTest extends TestCase
                 return false;
             }
             $parts = $request->data()['contents'][0]['parts'] ?? [];
+            $instruction = $request->data()['systemInstruction']['parts'][0]['text'] ?? '';
 
-            return collect($parts)->contains(fn ($part) => isset($part['inlineData']['data']));
+            return collect($parts)->contains(fn ($part) => isset($part['inlineData']['data']))
+                && substr_count($instruction, '[SUY LUẬN TỪ HÌNH ẢNH]') === 1
+                && str_contains($instruction, 'diện mạo, màu sắc, kết cấu bề mặt, hoàn thiện bề mặt và hình dáng')
+                && str_contains($instruction, 'cấu tạo ẩn, vật liệu bên trong, kích thước chính xác, trọng lượng, sức chứa, độ thoải mái, cách lắp ráp');
         });
     }
 

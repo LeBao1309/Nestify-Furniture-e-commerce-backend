@@ -10,6 +10,7 @@ use App\Models\MediaAsset;
 use App\Models\Product;
 use App\Models\ProductMedia;
 use App\Models\ProductSeoDraft;
+use App\Models\ProductVariant;
 use App\Models\User;
 use App\Services\ProductDescriptionGenerator;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -123,6 +124,155 @@ class ProductSeoBulkTest extends TestCase
         Http::assertSent(fn ($request) => str_contains($request->url(), 'res.cloudinary.com'));
     }
 
+    public function test_job_omits_dimensions_without_a_confirmed_variant(): void
+    {
+        $this->fakeGeminiSuccess();
+        $product = Product::factory()->create();
+        ProductVariant::factory()->for($product)->create([
+            'model_scaled_at' => null,
+            'width_cm' => 210,
+            'height_cm' => 85,
+            'depth_cm' => 95,
+        ]);
+
+        (new GenerateSeoDraftJob($product->id))->handle(app(ProductDescriptionGenerator::class));
+
+        Http::assertSent(fn ($request) => ! str_contains($this->promptText($request), 'Kích thước thật')
+            && ! str_contains($this->promptText($request), 'Các kích thước theo phiên bản'));
+    }
+
+    public function test_job_passes_one_confirmed_variant_as_a_universal_dimension_fact(): void
+    {
+        $this->fakeGeminiSuccess();
+        $product = Product::factory()->create();
+        ProductVariant::factory()->for($product)->create([
+            'model_scaled_at' => now(),
+            'width_cm' => 210,
+            'height_cm' => 85.5,
+            'depth_cm' => 95,
+        ]);
+
+        (new GenerateSeoDraftJob($product->id))->handle(app(ProductDescriptionGenerator::class));
+
+        Http::assertSent(fn ($request) => str_contains(
+            $this->promptText($request),
+            'Kích thước thật: rộng 210cm × cao 85.5cm × sâu 95cm',
+        ) && ! str_contains($this->promptText($request), 'Các kích thước theo phiên bản'));
+    }
+
+    public function test_job_collapses_multiple_variants_with_the_same_dimensions(): void
+    {
+        $this->fakeGeminiSuccess();
+        $product = Product::factory()->create();
+        foreach (['Đỏ', 'Xanh'] as $name) {
+            ProductVariant::factory()->for($product)->create([
+                'name' => $name,
+                'model_scaled_at' => now(),
+                'width_cm' => 210,
+                'height_cm' => 85,
+                'depth_cm' => 95,
+            ]);
+        }
+
+        (new GenerateSeoDraftJob($product->id))->handle(app(ProductDescriptionGenerator::class));
+
+        Http::assertSent(function ($request) {
+            $prompt = $this->promptText($request);
+
+            return substr_count($prompt, 'Kích thước thật: rộng 210cm × cao 85cm × sâu 95cm') === 1
+                && ! str_contains($prompt, 'Các kích thước theo phiên bản');
+        });
+    }
+
+    public function test_job_lists_different_dimension_sets_by_variant_in_id_order(): void
+    {
+        $this->fakeGeminiSuccess();
+        $product = Product::factory()->create();
+        ProductVariant::factory()->for($product)->create([
+            'name' => 'Bản nhỏ',
+            'model_scaled_at' => now(),
+            'width_cm' => 180,
+            'height_cm' => 75,
+            'depth_cm' => 80,
+        ]);
+        ProductVariant::factory()->for($product)->create([
+            'name' => 'Bản lớn màu kem',
+            'model_scaled_at' => now(),
+            'width_cm' => 220,
+            'height_cm' => 90,
+            'depth_cm' => 100,
+        ]);
+        ProductVariant::factory()->for($product)->create([
+            'name' => 'Bản lớn màu xanh',
+            'model_scaled_at' => now(),
+            'width_cm' => 220,
+            'height_cm' => 90,
+            'depth_cm' => 100,
+        ]);
+
+        (new GenerateSeoDraftJob($product->id))->handle(app(ProductDescriptionGenerator::class));
+
+        Http::assertSent(function ($request) {
+            $prompt = $this->promptText($request);
+            $expected = "Các kích thước theo phiên bản: \n"
+                ."- Bản nhỏ: rộng 180cm × cao 75cm × sâu 80cm\n"
+                .'- Bản lớn màu kem, Bản lớn màu xanh: rộng 220cm × cao 90cm × sâu 100cm';
+
+            return str_contains($prompt, $expected)
+                && ! str_contains($prompt, 'Kích thước thật:');
+        });
+    }
+
+    public function test_job_omits_partial_variant_while_preserving_confirmed_dimensions(): void
+    {
+        $this->fakeGeminiSuccess();
+        $product = Product::factory()->create();
+        ProductVariant::factory()->for($product)->create([
+            'name' => 'Thiếu chiều sâu',
+            'model_scaled_at' => now(),
+            'width_cm' => 999,
+            'height_cm' => 999,
+            'depth_cm' => null,
+        ]);
+        ProductVariant::factory()->for($product)->create([
+            'name' => 'Đầy đủ',
+            'model_scaled_at' => now(),
+            'width_cm' => 210,
+            'height_cm' => 85,
+            'depth_cm' => 95,
+        ]);
+
+        (new GenerateSeoDraftJob($product->id))->handle(app(ProductDescriptionGenerator::class));
+
+        Http::assertSent(fn ($request) => str_contains(
+            $this->promptText($request),
+            'Kích thước thật: rộng 210cm × cao 85cm × sâu 95cm',
+        ) && ! str_contains($this->promptText($request), '999'));
+    }
+
+    public function test_job_normalizes_equivalent_decimal_dimension_values(): void
+    {
+        $this->fakeGeminiSuccess();
+        $product = Product::factory()->create();
+        foreach (['210', '210.0', '210.00'] as $width) {
+            ProductVariant::factory()->for($product)->create([
+                'model_scaled_at' => now(),
+                'width_cm' => $width,
+                'height_cm' => '85.00',
+                'depth_cm' => '95.0',
+            ]);
+        }
+
+        (new GenerateSeoDraftJob($product->id))->handle(app(ProductDescriptionGenerator::class));
+
+        Http::assertSent(function ($request) {
+            $prompt = $this->promptText($request);
+
+            return substr_count($prompt, 'Kích thước thật: rộng 210cm × cao 85cm × sâu 95cm') === 1
+                && ! str_contains($prompt, 'Các kích thước theo phiên bản');
+        });
+    }
+
     public function test_job_failure_records_a_failed_draft(): void
     {
         $product = Product::factory()->create();
@@ -203,5 +353,10 @@ class ProductSeoBulkTest extends TestCase
         $this->actingAs($user)
             ->postJson('/api/admin/products/seo/bulk', ['scope' => 'missing'])
             ->assertForbidden();
+    }
+
+    private function promptText($request): string
+    {
+        return $request->data()['contents'][0]['parts'][0]['text'] ?? '';
     }
 }
