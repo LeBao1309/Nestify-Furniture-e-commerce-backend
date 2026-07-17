@@ -5,9 +5,11 @@ namespace App\Http\Controllers\Admin;
 use App\Enums\MediaType;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Product\BulkSeoRequest;
+use App\Http\Requests\Product\UpdateSeoDraftRequest;
 use App\Jobs\GenerateSeoDraftJob;
 use App\Models\Product;
 use App\Models\ProductSeoDraft;
+use App\Services\SeoScoreCalculator;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Bus;
@@ -77,6 +79,34 @@ class BulkSeoController extends Controller
             ]);
 
         return response()->json($drafts);
+    }
+
+    /** PATCH products/{product}/seo/draft — edit a staged pending draft only. */
+    public function updateDraft(UpdateSeoDraftRequest $request, Product $product): JsonResponse
+    {
+        $draft = $product->seoDraft;
+        if (! $draft || $draft->status !== 'pending') {
+            abort(404);
+        }
+
+        $draft->update($request->validated());
+
+        return response()->json(['data' => [
+            'id' => $draft->id,
+            'product_id' => $draft->product_id,
+            'status' => $draft->status,
+            'description' => $draft->description,
+            'meta_title' => $draft->meta_title,
+            'meta_description' => $draft->meta_description,
+            'focus_keyword' => $draft->focus_keyword,
+            'pending_draft_score' => SeoScoreCalculator::compute([
+                'metaTitle' => $draft->meta_title,
+                'metaDescription' => $draft->meta_description,
+                'description' => $draft->description,
+                'focusKeyword' => $draft->focus_keyword,
+            ]),
+            'generated_at' => $draft->generated_at,
+        ]]);
     }
 
     /**

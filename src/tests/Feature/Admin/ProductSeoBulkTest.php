@@ -332,6 +332,103 @@ class ProductSeoBulkTest extends TestCase
         $this->assertDatabaseHas('product_seo_drafts', ['product_id' => $product->id, 'status' => 'applied']);
     }
 
+    public function test_update_edits_the_pending_draft_without_changing_the_product(): void
+    {
+        $admin = $this->makeSuperAdmin();
+        $product = Product::factory()->create([
+            'description' => '<p>Nội dung gốc</p>',
+            'meta_title' => 'Tiêu đề gốc',
+            'meta_description' => 'Mô tả gốc',
+            'focus_keyword' => 'từ khóa gốc',
+        ]);
+        ProductSeoDraft::create([
+            'product_id' => $product->id,
+            'status' => 'pending',
+            'description' => '<p>Bản nháp cũ</p>',
+            'meta_title' => 'Tiêu đề nháp cũ',
+            'meta_description' => 'Mô tả nháp cũ',
+            'focus_keyword' => 'từ khóa nháp cũ',
+        ]);
+
+        $payload = [
+            'description' => '<p>Bản nháp mới</p><h2>Đặc điểm</h2><ul><li>Tốt</li></ul>',
+            'meta_title' => 'Tiêu đề nháp mới',
+            'meta_description' => 'Mô tả nháp mới',
+            'focus_keyword' => 'từ khóa nháp mới',
+        ];
+
+        $this->actingAs($admin)
+            ->patchJson("/api/admin/products/{$product->id}/seo/draft", $payload)
+            ->assertOk()
+            ->assertJsonPath('data.product_id', $product->id)
+            ->assertJsonPath('data.meta_title', $payload['meta_title'])
+            ->assertJsonStructure(['data' => ['pending_draft_score']]);
+
+        $draft = ProductSeoDraft::where('product_id', $product->id)->firstOrFail();
+        $this->assertSame('pending', $draft->status);
+        $this->assertSame($payload['description'], $draft->description);
+        $this->assertSame($payload['meta_title'], $draft->meta_title);
+        $this->assertSame($payload['meta_description'], $draft->meta_description);
+        $this->assertSame($payload['focus_keyword'], $draft->focus_keyword);
+
+        $product->refresh();
+        $this->assertSame('<p>Nội dung gốc</p>', $product->description);
+        $this->assertSame('Tiêu đề gốc', $product->meta_title);
+        $this->assertSame('Mô tả gốc', $product->meta_description);
+        $this->assertSame('từ khóa gốc', $product->focus_keyword);
+    }
+
+    public function test_update_returns_not_found_when_the_product_has_no_draft(): void
+    {
+        $admin = $this->makeSuperAdmin();
+        $product = Product::factory()->create();
+
+        $validPayload = [
+            'description' => '<p>Mô tả</p>',
+            'meta_title' => 'Tiêu đề',
+            'meta_description' => 'Mô tả SEO',
+            'focus_keyword' => 'từ khóa',
+        ];
+
+        $this->actingAs($admin)
+            ->patchJson("/api/admin/products/{$product->id}/seo/draft", $validPayload)
+            ->assertNotFound();
+    }
+
+    public function test_update_returns_not_found_for_an_applied_draft(): void
+    {
+        $admin = $this->makeSuperAdmin();
+        $product = Product::factory()->create();
+        ProductSeoDraft::create(['product_id' => $product->id, 'status' => 'applied']);
+
+        $this->actingAs($admin)
+            ->patchJson("/api/admin/products/{$product->id}/seo/draft", [
+                'description' => '<p>Mô tả</p>',
+                'meta_title' => 'Tiêu đề',
+                'meta_description' => 'Mô tả SEO',
+                'focus_keyword' => null,
+            ])
+            ->assertNotFound();
+    }
+
+    public function test_update_validates_draft_column_limits(): void
+    {
+        $admin = $this->makeSuperAdmin();
+        $product = Product::factory()->create();
+        ProductSeoDraft::create(['product_id' => $product->id, 'status' => 'pending']);
+
+        $this->actingAs($admin)
+            ->patchJson("/api/admin/products/{$product->id}/seo/draft", [
+                'description' => '<p>Mô tả</p>',
+                'meta_title' => str_repeat('a', 256),
+                'meta_description' => str_repeat('b', 501),
+                'focus_keyword' => null,
+            ])
+            ->assertUnprocessable()
+            ->assertJsonPath('error.details.fields.meta_title.0', 'Tiêu đề SEO không được vượt quá 255 ký tự.')
+            ->assertJsonPath('error.details.fields.meta_description.0', 'Mô tả SEO không được vượt quá 500 ký tự.');
+    }
+
     public function test_dismiss_marks_the_draft_dismissed(): void
     {
         $admin = $this->makeSuperAdmin();
