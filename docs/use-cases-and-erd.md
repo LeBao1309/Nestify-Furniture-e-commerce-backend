@@ -356,7 +356,7 @@
 | **Tên** | Kéo thả và bố trí sản phẩm 3D trong phòng |
 | **Tác nhân** | Customer |
 | **Điều kiện trước** | Phòng 3D đã được tạo, biến thể có file 3D model (.glb) |
-| **Luồng chính** | 1. Customer chọn biến thể có 3D model từ danh sách sản phẩm.<br>2. Hệ thống load file .glb từ Cloudinary, thêm model vào canvas tại vị trí mặc định.<br>3. Customer điều chỉnh vị trí (pos_x, pos_y, pos_z), góc xoay (rot_x, rot_y, rot_z) và tỷ lệ (scale).<br>4. Customer nhấn "Lưu scene".<br>5. Hệ thống upsert `room_scene_items` với transform data mới nhất. |
+| **Luồng chính** | 1. Customer chọn biến thể có `model_3d_url` từ danh sách sản phẩm.<br>2. FE load GLB đã bake từ public R2 URL và thêm vào scene.<br>3. Customer điều chỉnh vị trí/góc xoay; FE clamp footprint vào biên phòng. Scale bị cố định identity.<br>4. Khi lưu, BE validate variant/number và scale `1 ± 0.000001`, rồi delete/recreate items trong transaction.<br>5. BE không lặp lại bounds, Y, rotation hay collision check; direct API vẫn có thể lưu position ngoài phòng. |
 | **Luồng ngoại lệ** | E1. Biến thể không có file 3D model → không hiển thị trong danh sách model 3D. |
 | **Điều kiện sau** | Scene được lưu với vị trí mới nhất của tất cả sản phẩm. |
 
@@ -398,7 +398,7 @@
 | **Tên** | Tư vấn sản phẩm qua AI Chatbot |
 | **Tác nhân** | Customer |
 | **Điều kiện trước** | Đã đăng nhập |
-| **Luồng chính** | 1. Customer gõ câu hỏi (tối đa 500 ký tự) về sản phẩm.<br>2. Hệ thống kiểm tra rate limit (10 câu/phút, 50 câu/ngày).<br>3. Hệ thống chuyển câu hỏi thành vector embedding (Gemini `gemini-embedding-001`, `outputDimensionality=1536`).<br>4. Tìm kiếm cosine similarity trên `embeddings` table (HNSW index), lấy top 10 chunks phù hợp nhất.<br>5. Nếu không có ít nhất 3 chunks có độ tương đồng > 75% → trả thông báo fallback, không gọi LLM.<br>6. Gọi Gemini `gemini-2.0-flash` với context từ top 10 chunks, nhiệt độ 0.3.<br>7. Trả về câu trả lời kèm trích dẫn nguồn (product_id hoặc review_id). |
+| **Luồng chính** | 1. Customer verified gõ câu hỏi tối đa 500 ký tự.<br>2. Hệ thống trừ request budget 10/phút, 50/ngày theo user.<br>3. Vertex `gemini-embedding-001` tạo query vector 1536 chiều.<br>4. PostgreSQL cosine search lấy tối đa 5 chunks có distance &lt; 0.4.<br>5. Không có chunk thì trả fallback ngay, không gọi chat model.<br>6. Có context thì Vertex `gemini-2.0-flash` tổng hợp câu trả lời và sources; lỗi Vertex hoàn lại budget và trả 503. |
 | **Luồng ngoại lệ** | E1. Câu hỏi > 500 ký tự → 422.<br>E2. Rate limit phút → 429.<br>E3. Hết hạn mức request ngày → 429 AI_TOKEN_BUDGET_EXCEEDED.<br>E4. Gemini API timeout → 503, gợi ý thử lại (budget được hoàn lại). |
 | **Điều kiện sau** | Câu trả lời được trả về (hoặc fallback message). Token usage được ghi vào Redis counter. |
 
@@ -446,7 +446,7 @@
 | **Tên** | Quản lý biến thể (variant) sản phẩm |
 | **Tác nhân** | Admin (permission: `manage_products`) |
 | **Điều kiện trước** | Sản phẩm đã tồn tại |
-| **Luồng chính** | 1. Admin mở trang quản lý biến thể của sản phẩm.<br>2. Admin **định nghĩa thuộc tính** (`variant_options`): thêm các option (vd Màu sắc/Kích thước/Chất liệu), chọn loại text hoặc màu (kèm mã hex cho swatch), nhập các giá trị — lưu qua cập nhật sản phẩm.<br>3. Admin nhấn **"Tạo biến thể từ tùy chọn"**: hệ thống tính tích Descartes mọi tổ hợp, **chỉ hiện tổ hợp còn thiếu** (diff theo signature), điền giá gốc + tồn kho rồi gọi endpoint bulk → tên biến thể tự suy ra, SKU tự sinh.<br>4. Admin cũng có thể thêm/sửa từng biến thể đơn lẻ: SKU (unique, để trống → tự sinh), giá, tồn kho. Với SP **có** thuộc tính, form bắt **chọn giá trị cho từng option** (không nhập tên tự do) — tên tự suy ra, mỗi tổ hợp chỉ một biến thể; với SP **không** có thuộc tính thì nhập tên tự do.<br>5. Admin gán file 3D model (.glb) nếu có bằng cách nhập Cloudinary URL vào trường `model_3d_url` (hiện chưa có luồng upload .glb trong FE).<br>6. Admin cập nhật giá hoặc nhập thêm hàng (tăng `stock_quantity`); ẩn biến thể (is_active = false). |
+| **Luồng chính** | 1. Admin mở trang quản lý biến thể của sản phẩm.<br>2. Admin định nghĩa `variant_options`; bulk endpoint tạo các tổ hợp còn thiếu, tự suy ra tên/SKU và DB unique chặn race trùng option signature.<br>3. Admin có thể thêm/sửa từng variant, giá, stock và `is_active`.<br>4. Với GLB, client xin R2 presign, upload staging, yêu cầu BE measure, map trục và chọn một kích thước tham chiếu thật.<br>5. Preview tính uniform factor/warnings mà chưa ghi DB; confirm khóa variant, bake, remeasure trong sai số 0.1% hoặc 1 mm, ghi immutable R2 URL và metadata cm.<br>6. Token bị consume trong row lock; cleanup object ngoài DB là best-effort. |
 | **Luồng ngoại lệ** | E1. SKU đã tồn tại → 422.<br>E2. `attributes` không khớp `variant_options` (key/label lệch) hoặc thiếu option (không phủ đủ) → 422.<br>E3. Option `color` thiếu mã hex → 422.<br>E4. Bulk gặp tổ hợp đã tồn tại → **bỏ qua** (idempotent), không nhân đôi.<br>E5. Ẩn biến thể đang có trong wishlist của khách → vẫn cho phép (wishlist item giữ nguyên, hiển thị trạng thái "hết kinh doanh").<br>E6. SP có thuộc tính nhưng thêm biến thể **không kèm `attributes`** (luồng thủ công cũ) → 422 (chống biến thể orphan).<br>E7. Tạo/sửa biến thể **trùng tổ hợp** đã có (`UNIQUE(product_id, options_key)`) → 422 "Tổ hợp thuộc tính này đã có biến thể." |
 | **Điều kiện sau** | Định nghĩa option được lưu; các biến thể tổ hợp được tạo/cập nhật. Khách hàng trong wishlist sẽ nhận thông báo khi biến thể có hàng trở lại. |
 
@@ -1078,7 +1078,7 @@ erDiagram
 
 **Lưu ý thiết kế:**
 - `share_token` UNIQUE, NULL: `NULL` = private, set giá trị = public.
-- `product_variants.model_3d_url`: Cloudinary URL file `.glb` — chỉ variant có URL này mới xuất hiện trong danh sách model 3D.
+- `product_variants.model_3d_url`: public R2 URL của `.glb` đã bake/xác nhận — chỉ variant có URL này mới place được trong planner. `model_3d_key` và metadata source/axis/reference/factor/dimensions là internal persistence.
 - `room_scene_items.variant_id` ON DELETE RESTRICT: không thể xóa variant đang được dùng trong scene.
 - Convert scene → order: đọc tất cả `room_scene_items` → thêm vào giỏ hàng → checkout.
 

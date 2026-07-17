@@ -16,12 +16,12 @@
 | Queue | Database driver (PostgreSQL) | `SKIP LOCKED` đã đủ, bớt failure point |
 | Email (local) | Mailpit | Fake SMTP, UI web để đọc mail |
 | Email (prod) | Resend / MailerSend | Chưa chốt cuối cùng |
-| Media storage | Cloudinary | CDN + image optimization + video + `.glb` |
+| Media storage | Cloudinary + S3-compatible R2 | Cloudinary cho image/video/scene preview; R2 staging + immutable GLB đã bake |
 | AI embedding | Google Gemini `gemini-embedding-001` | `outputDimensionality=1536` (khớp cột `vector(1536)`) |
 | AI chat | Google Gemini `gemini-2.0-flash` | Cost/quality tốt cho RAG; gọi qua `generativelanguage.googleapis.com` |
 | Infra local | Docker Compose | Reproducible dev environment |
 | Infra prod | Azure VM (Ubuntu 22.04) + Docker | Chưa scope chi tiết |
-| Monitoring (errors) | Sentry (`sentry/sentry-laravel`) | Centralized error tracking, PII scrubber |
+| Monitoring (errors) | Laravel logging | Sentry chưa được cài trong code hiện tại |
 | Monitoring (dev) | Laravel Pail | Real-time log tail during local dev |
 
 ---
@@ -87,7 +87,7 @@ Có **hai đường** upload, không phải toàn bộ direct-upload:
 1. **Server-side (ảnh/video sản phẩm, ảnh danh mục):** FE gửi multipart tới `POST /admin/products/{id}/media` (hoặc `POST /admin/uploads`); `MediaService` kiểm tra mime + dung lượng rồi đẩy lên Cloudinary và lưu URL vào DB ngay trong request. Không có webhook Cloudinary (đã gỡ).
 2. **Direct-to-Cloudinary (ảnh trong rich-text mô tả):** FE lấy chữ ký từ `POST /media/sign` rồi upload thẳng lên Cloudinary — file không qua Laravel (xem [`13-fe-rich-text-editor.md`](13-fe-rich-text-editor.md)).
 
-File `.glb` (3D model) hiện là **URL text field** (`product_variants.model_3d_url`), chưa có luồng upload trong FE.
+3. **GLB qua R2:** admin lấy presigned staging URL, browser `PUT` thẳng lên R2, sau đó BE download/measure bằng Node, preview trục-kích thước, bake uniform scale và ghi immutable object. `model_3d_url` là URL output đã xác nhận, không còn chỉ là text admin dán.
 
 Đánh đổi:
 - Đường direct-upload (rich-text): Laravel không làm proxy → tiết kiệm bandwidth/memory, Cloudinary lo optimization/transcoding/CDN.
@@ -110,9 +110,9 @@ Core Laravel 13 + các package cần thiết. **Không cài trước** — chỉ
 | `cloudinary/cloudinary_php` | Cloudinary SDK | Khi implement media upload |
 | `spatie/laravel-permission` | RBAC (tùy chọn) | Hỏi trước khi cài — có thể tự implement |
 
-### Node packages
+### Node runtime
 
-Không có — frontend tách repo riêng. Laravel không cần Vite vì chỉ là API server.
+Frontend tách repo và Laravel không build Vite, nhưng **container PHP vẫn cần Node.js**: `GlbScaleProcessor` chạy script `.mjs` để parse, đo và bake GLB (timeout 120 giây). Thiếu Node làm luồng confirm model thất bại dù API khác vẫn chạy.
 
 ### System dependencies
 
@@ -131,7 +131,8 @@ Không có — frontend tách repo riêng. Laravel không cần Vite vì chỉ l
 
 - **PHP 8.3+** — minimum required by Laravel 13. PHP 8.4 recommended cho property hooks + perf.
 - **Laravel 13** — minimal breaking changes từ v12. Chú ý: `VerifyCsrfToken` rename thành `PreventRequestForgery` (không ảnh hưởng stateless API nhưng ghi nhớ cho future web routes).
-- **Pest 4 + PHPUnit 12** — required test stack cho Laravel 13 (xem `07-testing.md`).
+- **PHPUnit 12** — test runner hiện được khai báo trực tiếp; suite dùng class-based PHPUnit/Laravel tests.
+  `composer.json` hiện không cài Pest (xem `07-testing.md`).
 - **PostgreSQL 16** — `pgvector` HNSW index requires `vector` extension >= 0.5.0 (image `pgvector/pgvector:pg16` ship sẵn).
 
 **Không downgrade** các version này mà không hỏi trước.
@@ -140,4 +141,4 @@ Không có — frontend tách repo riêng. Laravel không cần Vite vì chỉ l
 
 ## Open questions
 
-Đã close: Payment gateway = PayOS (Stripe đã gỡ), Monitoring = Sentry + Pail. Còn open: mail provider (Resend vs MailerSend), cache strategy — xem [`decisions-pending.md`](decisions-pending.md).
+Đã close: Payment gateway = PayOS (Stripe đã gỡ). Sentry từng được chọn trong design nhưng chưa implement; xem `09-observability.md`. Còn open: mail provider, cache strategy — xem [`decisions-pending.md`](decisions-pending.md).

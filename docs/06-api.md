@@ -206,6 +206,7 @@ not depend on the browser's `Idempotency-Key`.
 | Method | Path | Permission | Purpose |
 |---|---|---|---|
 | `GET` | `/api/auth/me` | — | Current user |
+| `PATCH` | `/api/auth/profile` | — | Update profile |
 | `POST` | `/api/auth/logout` | — | Revoke current token |
 | `GET` | `/api/addresses` | — | My addresses |
 | `POST` | `/api/addresses` | — | Create |
@@ -232,6 +233,8 @@ not depend on the browser's `Idempotency-Key`.
 | `DELETE` | `/api/room-scenes/{id}` | own | Delete |
 | `POST` | `/api/room-scenes/{id}/share` | own | Make scene publicly viewable (generates share token) |
 | `POST` | `/api/room-scenes/{id}/convert-to-order` | own | Convert scene → order |
+| `POST` | `/api/room-scenes/{id}/add-to-cart` | own | Best-effort scene → cart; skip unavailable variants |
+| `POST` | `/api/room-scenes/{id}/preview` | own | Upload/replace Cloudinary preview |
 | `GET` | `/api/wishlist` | — | My wishlist |
 | `POST` | `/api/wishlist/items` | — | Add variant to wishlist |
 | `DELETE` | `/api/wishlist/items/{id}` | own | Remove from wishlist |
@@ -239,11 +242,14 @@ not depend on the browser's `Idempotency-Key`.
 | `POST` | `/api/wishlist/items/{id}/move-to-cart` | own | Move to cart (variant phải còn hàng) |
 | `POST` | `/api/ai/chat` | — | Chatbot turn (rate-limited) |
 | `POST` | `/api/media/sign` | — | Get signed Cloudinary URL |
+| `POST` | `/api/products/{slug}/view` | — | Record product view |
+| `GET` | `/api/me/recently-viewed` | — | Recent products (`limit` 1–20) |
 
 ### Admin (`auth:sanctum` + `check.permission`)
 
 | Method | Path | Permission | Purpose |
 |---|---|---|---|
+| `POST` | `/api/admin/uploads` | kind-dependent request authorization | Shared media/model upload entry |
 | `GET` | `/api/admin/categories` | `manage_categories` | List |
 | `POST` | `/api/admin/categories` | `manage_categories` | Create |
 | `PATCH` | `/api/admin/categories/{id}` | `manage_categories` | Update |
@@ -255,10 +261,16 @@ not depend on the browser's `Idempotency-Key`.
 | `POST` | `/api/admin/products/{id}/variants` | `manage_products` | Add variant |
 | `POST` | `/api/admin/products/{id}/variants/bulk` | `manage_products` | Bulk-generate the combination matrix |
 | `PATCH` | `/api/admin/variants/{id}` | `manage_products` | Update variant |
+| `POST` | `/api/admin/variants/{variant}/model/presign` | `manage_products` | Expiring R2 staging upload |
+| `POST` | `/api/admin/variants/{variant}/model/measure` | `manage_products` | Validate and measure staged GLB |
+| `POST` | `/api/admin/variants/{variant}/model/confirm` | `manage_products` | Preview or bake+commit real scale |
 | `POST` | `/api/admin/products/{product}/media` | `manage_products` | Upload product media |
 | `PATCH` | `/api/admin/products/{product}/media/reorder` | `manage_products` | Reorder product media |
+| `POST` | `/api/admin/products/{product}/media/attach` | `manage_products` | Attach reusable assets |
+| `PATCH` | `/api/admin/products/{product}/media/{media}` | `manage_products` | Update attachment |
 | `DELETE` | `/api/admin/products/{product}/media/{media}` | `manage_products` | Remove product media |
 | `GET` | `/api/admin/orders` | `manage_orders` | List |
+| `GET` | `/api/admin/orders/{id}` | `manage_orders` | Detail |
 | `PATCH` | `/api/admin/orders/{id}/status` | `manage_orders` | Transition status |
 | `POST` | `/api/admin/orders/{id}/refund` | `refund` | Initiate refund |
 | `GET` | `/api/admin/reviews` | `moderate_reviews` | Pending list |
@@ -272,9 +284,14 @@ not depend on the browser's `Idempotency-Key`.
 | `GET` | `/api/admin/audit-logs` | `view_audit` | Paginated audit |
 | `GET` | `/api/admin/users` | `manage_users` | List |
 | `PATCH` | `/api/admin/users/{id}/roles` | `manage_users` | Assign roles |
+| `PATCH` | `/api/admin/users/{id}/status` | `manage_users` | Lock/unlock account |
+| `GET/POST/PATCH/DELETE` | `/api/admin/roles...` | `manage_users` | Dynamic role CRUD |
+| `GET` | `/api/admin/permissions` | `manage_users` | Permission catalogue |
 | `GET` | `/api/admin/health/deep` | `view_health` | DB/Redis check |
+| `GET` | `/api/admin/dashboard` | `view_dashboard` | Dashboard aggregates |
 
-**Total: ~76 endpoints.** Extend as features land; keep the matrix in sync with routes in `routes/api.php`.
+SEO bulk/draft and media-library routes are detailed in `FE_AI_CONTEXT.md`. `routes/api.php` is canonical;
+an approximate endpoint count is not a completeness check because each `apiResource` expands.
 
 ---
 

@@ -7,13 +7,17 @@
 
 ## Framework
 
-**Pest 4 on PHPUnit 12** (Laravel 13 default stack). Both in `composer require --dev`:
+**PHPUnit 12** qua Laravel test runner. Current tests are class-based PHPUnit tests; `composer.json` does
+not currently require Pest:
 
 ```bash
-composer require --dev pestphp/pest:^4.0 phpunit/phpunit:^12.0
+php artisan test
+# hoặc chạy PHPUnit trực tiếp trong container theo lệnh ở phần Guardrails
 ```
 
-Why Pest: more readable spec-style tests, same PHPUnit underneath. Use `it(...)` / `describe(...)` helpers for feature specs; fall back to `test(...)` for straight cases.
+Viết test theo class kế thừa `Tests\TestCase`, method `test_*`, Laravel HTTP assertions và
+`RefreshDatabase`, khớp suite hiện có. Không dùng `it(...)`/`describe(...)` trừ khi Pest được thêm vào
+dependency trong một thay đổi riêng.
 
 ---
 
@@ -219,4 +223,5 @@ GitHub Actions workflow YAML → see [`10-deployment.md`](10-deployment.md).
 
 ## Open questions
 
-Đã close: Pest 4 + PHPUnit 12, real PG test DB, 80% coverage. Không còn open.
+Đã close: PHPUnit 12 và test harness hiện hành. PostgreSQL test DB/coverage 80% là mục tiêu vận hành;
+**Needs human confirmation:** CI hiện tại có thực sự chạy PostgreSQL và enforce ngưỡng coverage hay không.

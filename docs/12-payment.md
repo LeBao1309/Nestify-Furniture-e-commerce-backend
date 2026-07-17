@@ -1,7 +1,7 @@
 # 12 — Payment
 
 > **Status:** Reference.
-> **Last updated:** 2026-06-18
+> **Last updated:** 2026-07-17
 > **See also:** [`06-api.md`](06-api.md), [`08-security.md`](08-security.md).
 >
 > **2026-06-18:** Stripe đã được gỡ bỏ — chỉ còn PayOS. (Stripe `createSession` vốn là
@@ -54,10 +54,8 @@ interface PaymentGateway
      */
     public function extractTransactionData(Request $request): array;
 
-    /**
-     * Initiate a refund. Returns true on success, false if unsupported/failed.
-     */
-    public function refund(Payment $payment, string $reason): bool;
+    /** Query provider state when the asynchronous callback is delayed/lost. */
+    public function fetchTransactionStatus(Order $order): ?array;
 }
 ```
 
@@ -194,9 +192,8 @@ transaction or changing the order state. An unreachable gateway returns
 
 ### PayOS — `POST /api/webhooks/payment/payos`
 
-- **Signature:** `HMAC-SHA256(json_stringify(sort_keys(payload)), PAYOS_CHECKSUM_KEY)`.
-- **Header:** `x-payos-signature`.
-- **Timestamp check:** reject if payload timestamp older than 5 min.
+- **Signature:** field `signature` trong body là HMAC-SHA256 của **object `data` bên trong**, sort key rồi nối `key=value&...`; không ký outer envelope.
+- Không dùng `x-payos-signature` và code hiện tại **không kiểm freshness/timestamp**. Replay được khống chế ở side effect bằng unique `gateway_transaction_id` + conditional order transition, nhưng request replay vẫn tới application.
 - Body example:
 
 ```json
@@ -217,13 +214,22 @@ transaction or changing the order state. An unreachable gateway returns
 ### Shared logic
 
 - Public routes (no auth middleware).
-- **Signature verification is mandatory.** Failure → `400 PAYMENT_SIGNATURE_INVALID` + log `payment.webhook.rejected`.
-- **Idempotent:** `payments.gateway_transaction_id` UNIQUE. Duplicate callback → `ON CONFLICT DO NOTHING`, return 200 (gateway retries will stop).
-- Always return `200` on valid signature (even if already processed) — otherwise gateway retries indefinitely.
+- **Signature verification is mandatory.** Thiếu/sai body signature → `400 PAYMENT_SIGNATURE_INVALID`; dùng `hash_equals` để so timing-safe.
+- **Idempotent cả khi insert đồng thời:** `recordTransaction()` gọi `Payment::firstOrCreate(['gateway_transaction_id' => ...], [...])`. Lệnh này vẫn bắt đầu bằng một lần đọc, nhưng nhánh `createOrFirst()` của đúng phiên bản Laravel đang cài đặt bọc `INSERT` trong savepoint của transaction ngoài; PostgreSQL map SQLSTATE `23505` thành `UniqueConstraintViolationException`, Laravel bắt riêng lỗi đó rồi đọc lại bằng write connection. Request thắng nhận model `wasRecentlyCreated=true` và tiếp tục xử lý order; request thua nhận chính row đã tồn tại với `wasRecentlyCreated=false`, ghi log `duplicate transaction ignored`, trả `null`, không dispatch event và không còn trả 500. Lỗi DB không phải unique conflict vẫn nổi lên và rollback transaction.
+- **Idempotency order/tồn kho là lớp riêng:** sau khi tạo payment mới, order vẫn chỉ transition bằng nguyên guard `UPDATE ... WHERE id=? AND status='pending_payment'`. `CommitInventory` chỉ chạy khi affected-row count `> 0`; vì vậy việc xử lý insert conflict không thay thế hay nới lỏng guard chống commit hai lần.
+- Callback hợp lệ đã xử lý/duplicate tuần tự trả `200`. Payload hợp lệ chữ ký nhưng tham chiếu order sai hoặc gặp DB lỗi không được bảo đảm luôn 200.
 
 ---
 
 ## Abandon / timeout
+
+`ReconcileStalePaymentsCommand` (`payments:reconcile-stale`) là safety net khi **cả webhook bị mất lẫn khách không quay lại return page**. Mỗi lần chạy, command chụp một mốc `now`, chỉ lấy order còn đúng `pending_payment`, có `created_at <= now-10 phút` và `created_at > now-30 phút`, sắp cũ nhất trước. `--limit` mặc định 50 và bị clamp trong khoảng 1–200; đây là rate cap theo batch, không có sleep giữa từng request.
+
+Mỗi order gọi thẳng `PaymentService::reconcile()` như endpoint do browser gọi, không copy business logic. PayOS `PAID` đi qua cùng `recordTransaction()`/`firstOrCreate`, conditional transition `pending_payment -> paid` và `CommitInventory`; webhook, browser reconcile và scheduler vì vậy hội tụ vào cùng hai lớp idempotency. `PENDING` không ghi gì. `CANCELLED`/`EXPIRED` được map thành `failed`, xóa payment URL/session-expiry đã cache nhưng **không** cancel order; expiry sweep vẫn quyết định việc nhả reservation sau mốc 30 phút.
+
+Command log outcome từng order. Exception của một order được log + `report()`, không chặn các order sau; cuối batch trả exit code failure nếu có ít nhất một exception. Không có exponential backoff: lần thử lại tự nhiên là tick năm phút kế tiếp. Cap 50 bảo vệ PayOS nhưng backlog lớn hoặc PayOS down liên tục có thể khiến order chưa từng được kiểm tra trước expiry.
+
+Trong `routes/console.php`, reconciliation và expiry đều `everyFiveMinutes()->withoutOverlapping()`, và reconciliation được đăng ký **trước** `release:expired-reservations`; trên một scheduler, nó được gọi trước sweep ở cùng tick. Hai tập tuổi cũng tách nhau: reconcile dùng `> now-30 phút`, expiry dùng `< now-30 phút` (đúng điểm bằng 30 phút chưa thuộc tập nào cho tới tick sau). `withoutOverlapping()` chỉ chống hai lần chạy của **cùng command**, không tạo mutex chung giữa hai command hay hai host. Nếu nhiều scheduler độc lập thực sự chạy đồng thời đúng ranh giới, tiến trình nào thắng state transition trước sẽ quyết định: expiry thắng có thể cancel trước khi reconcile đổi sang paid; reconcile thắng khiến post-lock status re-check của expiry bỏ qua. **Needs human confirmation:** topology/cardinality scheduler production không thể xác nhận từ code; Docker Compose hiện khai báo một scheduler service.
 
 `ReleaseExpiredReservations` job (scheduler, every 5 min):
 
@@ -236,9 +242,11 @@ WHERE status = 'pending_payment'
 For each:
 
 1. Release `reserved_quantity` on each line item's variant.
-2. Mark `orders.status = 'cancelled'`.
-3. Log `order.expired` with order_id.
-4. Any lingering `pending` payment rows → `status='failed'`.
+2. Release voucher usage when the order consumed one.
+3. Mark `orders.status = 'cancelled'`.
+4. Log `[Order] Released expired reservation` with order/user/item count.
+
+Expiry is derived from `orders.created_at < now()-30 minutes`; there is no independent reservation-expiry column. The action does not update Payment rows.
 
 ---
 
@@ -266,22 +274,17 @@ On successful refund (`PaymentService::refund()`):
 - `payments.refunded_amount` accumulates by `amount`.
 - If `refunded_amount == payment.amount` (within 0.005 tolerance) → `payments.status = 'refunded'`.
 - Else → `payments.status = 'partially_refunded'`.
-- `orders.status` is unchanged by a refund.
+- Partial refund leaves order status unchanged. A full refund of an order still exactly `paid` restocks surviving variants, releases voucher usage and changes the order to `cancelled`; full refund after another order status does not perform that state change.
 
 Writes an `audit_logs` row with action `payment.refund` (old/new `refunded_amount` + `status`).
 
 ---
 
-## Reconciliation (daily)
+## Reservation expiry is a separate state transition
 
-Job `ReconcilePayments` (scheduled 03:00 daily):
+`release:expired-reservations` runs every five minutes. It scans `pending_payment` orders whose `created_at` is older than 30 minutes with `chunkById(100)`. Each candidate is reloaded inside a transaction with `SELECT ... FOR UPDATE`; only after acquiring the row lock does the action re-check both `status === pending_payment` and the 30-minute cutoff. The lock winner releases each surviving variant reservation and consumed voucher use, marks the order cancelled, and logs the release. A concurrent runner blocks and then observes `cancelled`, while a payment transition that wins first leaves `paid`; either case skips all release side effects. A later payment callback cannot commit inventory because `PaymentService` only changes an order with status `pending_payment` to paid. The schedule additionally uses `withoutOverlapping()`, which protects one scheduler's overlapping invocations; the database row lock/re-check is the cross-host correctness boundary.
 
-1. Fetch gateway transactions for prior day (PayOS).
-2. For each gateway tx: find matching `payments` row.
-3. Mismatch (amount, status) → log `payment.reconciliation.mismatch` at `critical` level + Sentry alert.
-4. No-op if all match.
-
-PayOS: use their admin API or CSV export (check current PayOS capabilities when implementing).
+This cleanup is **not** a gateway refund and does not create a Payment row. The repository now has five-minute stale-payment reconciliation rather than a daily `ReconcilePayments` job. It closes the unattended 10–30-minute gap when both the webhook is lost and the customer never returns, subject to PayOS availability and the 50-order per-run cap. Repository code cannot prove production scheduler uptime or PayOS reachability. Sentry is not installed.
 
 ---
 
@@ -292,39 +295,11 @@ PayOS: use their admin API or CSV export (check current PayOS capabilities when 
 - Feature: invalid signature → 400.
 - Feature: duplicate callback idempotent.
 - Feature: reservation release after 30 min (manipulate `created_at`).
+- Feature: `ReconcileStalePaymentsCommandTest` — PayOS báo paid trong cửa sổ 10–30 phút, chạy command hai lần không double-commit và sweep sau đó không cancel order paid.
+- Feature: `ReleaseExpiredReservationsConcurrencyTest` — gọi release hai lần, reservation của order khác không bị trừ lần hai.
+- Feature: `PaymentTransactionInsertRaceTest` — hai recorder cùng transaction ID hội tụ về đúng một Payment; recorder thứ hai no-op và order chỉ paid một lần.
 
-Fakes:
-
-```php
-// tests/Fakes/PayosFakeGateway.php
-class PayosFakeGateway implements PaymentGateway
-{
-    public function slug(): string { return 'payos'; }
-
-    public function createSession(Order $order): PaymentSession
-    {
-        return new PaymentSession(
-            redirectUrl: 'https://payos.fake/qr/' . $order->id,
-            txId: 'payos_fake_' . $order->id,
-            expiresAt: now()->addMinutes(30),
-        );
-    }
-
-    public function verifyCallback(Request $request): PaymentResult
-    {
-        return new PaymentResult(
-            success: (bool) $request->input('success', true),
-            txId: $request->input('tx_id'),
-            amount: Money::vnd($request->input('amount')),
-        );
-    }
-
-    public function refund(Payment $payment, Money $amount): RefundResult
-    {
-        return RefundResult::pendingManual();
-    }
-}
-```
+Tests fake the HTTP boundary/registry contract; the current `PaymentGateway` contract returns arrays from `createSession`/`extractTransactionData`, verifies callbacks as boolean and exposes `fetchTransactionStatus`. It has no gateway refund method because refunds are recorded locally and paid manually.
 
 ---
 

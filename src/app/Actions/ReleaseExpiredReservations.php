@@ -21,15 +21,31 @@ class ReleaseExpiredReservations
      * 1. Release reserved inventory for each order item
      * 2. Mark the order as cancelled
      *
-     * Uses chunk() to avoid loading all expired orders into memory at once.
+     * Uses chunkById() to avoid loading all expired orders into memory at once.
      */
     public function execute(): void
     {
         Order::expired()
-            ->with('items')
-            ->chunk(100, function ($orders) {
-                foreach ($orders as $order) {
-                    DB::transaction(function () use ($order) {
+            ->select('id')
+            ->chunkById(100, function ($orders) {
+                foreach ($orders as $candidate) {
+                    DB::transaction(function () use ($candidate) {
+                        // The outer query is only a candidate scan. Re-read under a
+                        // row lock and re-check after acquiring it so concurrent
+                        // schedulers/payment transitions cannot release the same hold.
+                        $order = Order::query()
+                            ->with('items')
+                            ->lockForUpdate()
+                            ->find($candidate->id);
+
+                        if (
+                            ! $order
+                            || $order->status !== OrderStatus::PendingPayment
+                            || $order->created_at->gte(now()->subMinutes(30))
+                        ) {
+                            return;
+                        }
+
                         foreach ($order->items as $item) {
                             if ($item->variant_id) {
                                 $this->releaseInventory->execute($item->variant_id, $item->quantity);
@@ -45,8 +61,8 @@ class ReleaseExpiredReservations
 
                         Log::info('[Order] Released expired reservation', [
                             'order_id' => $order->id,
-                            'user_id'  => $order->user_id,
-                            'items'    => $order->items->count(),
+                            'user_id' => $order->user_id,
+                            'items' => $order->items->count(),
                         ]);
                     });
                 }

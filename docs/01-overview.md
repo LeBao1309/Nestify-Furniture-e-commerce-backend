@@ -12,9 +12,9 @@ Trang web bán đồ nội thất. Khác với e-commerce thông thường ở *
 
 ### 1. 3D Room Planner
 
-Khách tạo phòng ảo với kích thước tùy chỉnh (dài × rộng × cao), kéo thả mô hình 3D sản phẩm (`.glb` file) vào phòng với tọa độ — góc xoay — tỷ lệ. Xem trước sản phẩm trong không gian thật trước khi mua.
+Khách tạo phòng ảo với kích thước tùy chỉnh (dài × rộng × cao), kéo thả mô hình 3D sản phẩm (`.glb`) vào phòng với tọa độ và góc xoay. Kích thước model được admin xác nhận/bake trước; customer không được scale tự do.
 
-Scene có thể được lưu, share public qua token URL, và **convert trực tiếp sang đơn hàng** — biết chính xác variant nào (màu, chất liệu) đang được preview để đặt đúng.
+Scene có thể được lưu, share public qua token URL, đẩy best-effort sang giỏ, hoặc **convert sang đơn hàng qua pipeline giỏ hàng** để tái dùng reserve/snapshot/voucher guard. Mỗi item giữ đúng variant đang preview.
 
 ### 2. AI Chatbot RAG
 
@@ -55,7 +55,7 @@ RBAC: roles + permissions, nhiều role cho 1 user. Permission check qua middlew
 
 - Thêm variant vào giỏ, áp voucher, chọn địa chỉ, đặt hàng.
 - **Checkout = toàn bộ cart** — không checkout từng item riêng lẻ.
-- Cart xóa sau khi checkout thành công. Cart bỏ quên 90 ngày thì cron tự cleanup.
+- Cart xóa sau khi checkout thành công. Thiết kế từng nêu cleanup cart bỏ quên sau 90 ngày, nhưng scheduler hiện **không có job này**; cart tồn tại cho tới khi checkout/luồng nghiệp vụ xóa. **Needs human confirmation:** production có automation ngoài repo hay không.
 - `unit_price_snapshot` lưu giá lúc thêm vào giỏ → hiển thị badge "Giá thay đổi" nếu giá variant thay đổi sau đó (giá thanh toán vẫn là giá hiện tại).
 - **Shipping address snapshot tại thời điểm đặt** — bất biến dù user sau này xóa địa chỉ.
 - **Giá sản phẩm snapshot tại thời điểm mua** — bất biến dù giá thay đổi.
@@ -79,7 +79,7 @@ RBAC: roles + permissions, nhiều role cho 1 user. Permission check qua middlew
 
 ### Payment
 
-- Tích hợp payment gateway (gateway cụ thể chưa chốt).
+- Tích hợp duy nhất PayOS; session thanh toán có thể tạo lại và reconcile chủ động khi webhook chậm/mất.
 - **Idempotency** — unique constraint trên `gateway_transaction_id` chống duplicate callback.
 
 ### Voucher
@@ -99,7 +99,7 @@ RBAC: roles + permissions, nhiều role cho 1 user. Permission check qua middlew
 ### 3D Room Planner
 
 - Tạo phòng với kích thước tùy chỉnh.
-- Drag & drop variant vào phòng với transform (position, rotation, scale).
+- Drag & drop variant vào phòng với position/rotation; scale khách hàng bị cố định identity. FE clamp footprint đã xoay vào biên phòng, nhưng BE chỉ reject scale khác `1 ± 0.000001`: BE không bounds-check, ép Y=0, giới hạn rotation hay chặn overlap.
 - Lưu scene, share public qua `share_token`.
 - **Share token không hết hạn mặc định**, owner có thể revoke bất cứ lúc nào (set `is_public = false`).
 - Convert scene → order.

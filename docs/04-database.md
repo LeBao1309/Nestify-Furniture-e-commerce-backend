@@ -1,7 +1,7 @@
 # 04 — Database
 
-> **Status:** Initial design reference.
-> **Last updated:** 2026-04
+> **Status:** Reconciled with all migrations currently in `src/database/migrations`.
+> **Last verified:** 2026-07-17
 > **Full DDL:** xem `schema.sql` (nếu có) hoặc reference implementation từ migration files.
 
 ---
@@ -27,13 +27,13 @@ CREATE EXTENSION IF NOT EXISTS vector;      -- pgvector; image pgvector/pgvector
 
 ---
 
-## Danh sách tables (27)
+## Danh sách tables (36)
 
 | Domain | Tables |
 |---|---|
 | Auth & RBAC | `users`, `roles`, `permissions`, `role_permission`, `user_role` |
 | Address | `addresses` |
-| Catalog | `categories`, `products`, `product_variants`, `product_media` |
+| Catalog | `categories`, `products`, `product_variants`, `product_media`, `media_assets`, `product_seo_drafts` |
 | Cart | `carts`, `cart_items` |
 | Wishlist | `wishlists`, `wishlist_items` |
 | Order | `orders`, `order_items`, `order_shipping_addresses` |
@@ -43,12 +43,15 @@ CREATE EXTENSION IF NOT EXISTS vector;      -- pgvector; image pgvector/pgvector
 | 3D Planner | `room_scenes`, `room_scene_items` |
 | AI/RAG | `outbox_events`, `embeddings` |
 | System | `audit_logs` |
+| Laravel runtime | `personal_access_tokens`, `password_reset_tokens`, `cache`, `cache_locks`, `jobs`, `job_batches`, `failed_jobs` |
 
 ---
 
 ## ERD
 
-Mermaid ERD showing 27 tables grouped by domain. FK arrows show ownership.
+Mermaid ERD focuses on the 29 domain tables grouped by domain; the seven Laravel framework/runtime tables
+are listed separately above. FK arrows show ownership. The diagram is a relationship overview rather than a
+replacement for the current-column tables in this document.
 
 ```mermaid
 erDiagram
@@ -154,11 +157,21 @@ SELECT * FROM products WHERE attributes @> '{"brand": "IKEA", "wood_type": "Sồ
 - `sku` UNIQUE.
 - `attributes` JSONB — variant-defining: color, material, size, finish.
 - `stock_quantity` + `reserved_quantity` — CHECK constraint `reserved_quantity <= stock_quantity`.
-- `model_3d_url` — Cloudinary URL cho `.glb` file, nullable.
+- `model_3d_url` + `model_3d_key` — public URL và internal R2 object key của GLB đã bake, nullable.
+- Metadata xác nhận tỷ lệ thật: source bounds, axis map, reference dimension/axis/value, scale factor,
+  width/height/depth cm và `model_scaled_at`. Tất cả nullable để variant legacy vẫn dùng được.
 
 ### `product_media`
 
-- Media level sản phẩm (image, video). Không có 3D model ở đây — 3D model gắn với variant.
+- Attachment product → `media_assets`; `media_asset_id` NOT NULL ở PostgreSQL sau backfill và RESTRICT
+  delete. `variant_id` nullable (null = ảnh chung), xóa variant SET NULL. URL/type/Cloudinary ID không còn
+  nằm trực tiếp ở bảng này. GLB vẫn gắn với variant và lưu R2.
+
+### `media_assets`, `product_seo_drafts`
+
+- `media_assets` là thư viện Cloudinary dùng lại; `cloudinary_id` UNIQUE, internal và không serialize.
+- Mỗi product tối đa một SEO draft. Draft giữ bốn field AI, score/warnings/status/batch/error. Cleanup
+  2026-07-14 là forward-only: pending thiếu field → failed; applied/dismissed thiếu field → delete.
 
 ---
 
@@ -172,7 +185,8 @@ SELECT * FROM products WHERE attributes @> '{"brand": "IKEA", "wood_type": "Sồ
 
 Sau checkout: xóa `cart_items`, giữ `carts` record.
 
-Cart cleanup: cron job hàng ngày xóa `cart_items` của cart có `updated_at < NOW() - INTERVAL '90 days'` (giỏ bỏ quên). Đồ nội thất — khách thường cân nhắc lâu, dùng 90 ngày thay vì 7–30 ngày thông thường.
+Không có scheduler/command dọn cart 90 ngày trong code hiện tại. Đây là ý định thiết kế cũ, không phải cơ
+chế đang chạy. **Needs human confirmation:** production có external cron riêng hay không.
 
 ---
 
@@ -277,6 +291,8 @@ WHERE id = ? AND current_usage < max_usage_total
 - `share_token` — random string, UNIQUE. NULL nếu scene private.
 - `is_public` — flag cho share link hoạt động.
 - `width`, `depth`, `height` — meters, DECIMAL(8,2).
+- `wall_back`, `wall_left`, `wall_right` mặc định true; server lưu cờ nhưng không collision-check.
+- `preview_url` và internal `preview_public_id` lưu preview Cloudinary; resource chỉ trả URL.
 
 ### `room_scene_items`
 
@@ -293,11 +309,12 @@ WHERE id = ? AND current_usage < max_usage_total
 - `status` — `pending` → `processing` → `processed` hoặc `failed`.
 - `attempts` — retry counter.
 - **Partial index** `WHERE status IN ('pending', 'failed')` — chỉ index rows cần xử lý, bỏ qua processed (đa số sau thời gian).
-- **Cleanup**: weekly cron `DELETE FROM outbox_events WHERE status = 'processed' AND processed_at < NOW() - INTERVAL '30 days'`.
+- Không có cleanup processed outbox 30 ngày trong scheduler hiện tại. Scheduler chỉ process outbox mỗi
+  phút, release reservation mỗi 5 phút, prune failed jobs hằng ngày và cleanup staging GLB mỗi giờ.
 
 ### `embeddings`
 
-- `vector(1536)` — khớp `outputDimensionality=1536` mà `GenerateEmbedding` yêu cầu Gemini `gemini-embedding-001` trả về.
+- `vector(1536)` — khớp `outputDimensionality=1536` của Vertex `gemini-embedding-001` hiện tại.
 - `chunk_index` — hỗ trợ chia long description thành nhiều chunks.
 - UNIQUE(`entity_type`, `entity_id`, `chunk_index`) — upsert thay vì insert duplicate.
 - **HNSW index** với `vector_cosine_ops` — cho similarity search:
@@ -318,7 +335,8 @@ LIMIT 10;
 - `user_id` nullable — system jobs và webhook không có user context.
 - `old_values`, `new_values` JSONB — full diff.
 - `ip_address` type INET — PostgreSQL native type.
-- **Retention: 1 năm** — monthly cron `DELETE FROM audit_logs WHERE created_at < NOW() - INTERVAL '1 year'`.
+- Không có command/schedule retention audit một năm trong repo. Append-only đúng ở application; retention
+  là dự kiến. **Needs human confirmation:** external DB/VPS job nếu có.
 - **Không partition** cho MVP. Partition theo tháng nếu table vượt 5M rows (decided — xem `decisions-pending.md`).
 
 ---
@@ -348,4 +366,5 @@ LIMIT 10;
 
 ## Open questions
 
-Đã close: audit retention (1 năm), outbox cleanup (30 ngày). Còn open: FTS Vietnamese dict, embedding model migration playbook — xem [`decisions-pending.md`](decisions-pending.md).
+Retention một năm và outbox cleanup 30 ngày là quyết định thiết kế nhưng chưa có implementation trong repo.
+Còn open: FTS Vietnamese dict — xem [`decisions-pending.md`](decisions-pending.md).

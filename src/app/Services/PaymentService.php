@@ -180,25 +180,30 @@ class PaymentService
      */
     private function recordTransaction(string $gatewaySlug, array $data, array $rawResponse): ?Order
     {
-        // Idempotency: skip if this transaction was already processed.
-        if (Payment::where('gateway_transaction_id', $data['transaction_id'])->exists()) {
-            Log::info('[Payment] duplicate transaction ignored', [
-                'gateway' => $gatewaySlug,
-                'transaction_id' => $data['transaction_id'],
-            ]);
-
-            return null;
-        }
-
         return DB::transaction(function () use ($data, $gatewaySlug, $rawResponse) {
-            Payment::create([
-                'order_id' => $data['order_id'],
-                'gateway' => $gatewaySlug,
-                'gateway_transaction_id' => $data['transaction_id'],
-                'status' => $data['status'],
-                'amount' => $data['amount'],
-                'raw_response' => $rawResponse,
-            ]);
+            // createOrFirst() (used internally by firstOrCreate()) catches a
+            // database unique-constraint race and re-reads through the write
+            // connection. This makes concurrent webhook/reconcile inserts
+            // converge without exposing the losing request to a 500 response.
+            $payment = Payment::firstOrCreate(
+                ['gateway_transaction_id' => $data['transaction_id']],
+                [
+                    'order_id' => $data['order_id'],
+                    'gateway' => $gatewaySlug,
+                    'status' => $data['status'],
+                    'amount' => $data['amount'],
+                    'raw_response' => $rawResponse,
+                ],
+            );
+
+            if (! $payment->wasRecentlyCreated) {
+                Log::info('[Payment] duplicate transaction ignored', [
+                    'gateway' => $gatewaySlug,
+                    'transaction_id' => $data['transaction_id'],
+                ]);
+
+                return null;
+            }
 
             if ($data['status'] === 'success') {
                 $updated = Order::where('id', $data['order_id'])

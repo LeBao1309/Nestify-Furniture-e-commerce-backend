@@ -93,12 +93,11 @@ class AttachRequestId
 
 ## Error tracking — Sentry
 
-- Package: `sentry/sentry-laravel`.
-- DSN in env: `SENTRY_LARAVEL_DSN`.
-- Sample rate: **100% dev, 20% prod** (`SENTRY_TRACES_SAMPLE_RATE=0.2`).
-- PII scrubber: **ON** (`SENTRY_SEND_DEFAULT_PII=false`). Verify by triggering a test error with email in context — Sentry should show `[Filtered]`.
-- Link request ID: add `scope->setTag('request_id', ...)` in exception handler.
-- Alert channel: email to developer for `critical`, Slack (future) for `error` frequency.
+**Chưa được cài đặt.** `composer.json` không có `sentry/sentry-laravel`, repo không có config/DSN binding
+hay exception integration. Sample rate, PII scrubber và alert channel từng ghi ở đây là thiết kế dự kiến,
+không phải behavior hiện tại. Lỗi hiện đi qua Laravel report/logging.
+
+**Needs human confirmation:** hạ tầng production có ship log sang dịch vụ ngoài repo hay không.
 
 ---
 
@@ -106,7 +105,7 @@ class AttachRequestId
 
 Prometheus exporter + Grafana — post-MVP. For MVP, rely on:
 
-- Sentry error frequency charts.
+- Laravel log và health checks; chưa có Sentry error-frequency chart từ code hiện tại.
 - Log search (`grep` + `jq` on `storage/logs/laravel-*.log`, or ship to CloudWatch / Loki later).
 - Manual `make queue` + `php artisan queue:failed` checks.
 
@@ -122,7 +121,7 @@ OpenTelemetry not in MVP. Request ID + timestamped logs give adequate correlatio
 
 - Failed jobs: `php artisan queue:failed` — review **weekly** (ritual).
 - Auto-retry: `--tries=3 --backoff=5` (configured in `Makefile`).
-- Permanent failure → logs `queue.job.failed` at `error` level + Sentry capture.
+- Permanent failure → Laravel ghi failed-job/log; không có Sentry capture trong code hiện tại.
 
 ---
 
@@ -139,11 +138,11 @@ OpenTelemetry not in MVP. Request ID + timestamped logs give adequate correlatio
 
 ## Dashboards (stubs for future)
 
-- **Sentry project:** "nestify-api-prod".
+- **Sentry:** planned only; không có project/config được khai báo trong repo.
 - **Log search UI:** TBD (options: Loki + Grafana, CloudWatch, Azure Log Analytics) — see `decisions-pending.md`.
 
 ---
 
 ## Open questions
 
-Đã close: Sentry + Pail, request ID format (ULID), health endpoint split. Còn open: log aggregation tool — xem [`decisions-pending.md`](decisions-pending.md).
+Request ID format và health endpoint split đã close. Sentry chưa implement; log aggregation vẫn cần quyết định — xem [`decisions-pending.md`](decisions-pending.md).

@@ -137,6 +137,7 @@ Route::prefix('admin')->middleware(['auth:sanctum'])->group(function () {
         Route::post('products/seo/bulk', [BulkSeoController::class, 'bulk']);
         Route::get('products/seo/drafts', [BulkSeoController::class, 'drafts']);
         Route::get('products/seo/bulk/{batchId}', [BulkSeoController::class, 'batch']);
+        Route::patch('products/{product}/seo/draft', [BulkSeoController::class, 'updateDraft']);
         Route::post('products/{product}/seo/draft/apply', [BulkSeoController::class, 'apply']);
         Route::post('products/{product}/seo/draft/dismiss', [BulkSeoController::class, 'dismiss']);
 

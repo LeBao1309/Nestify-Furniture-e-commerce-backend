@@ -1,7 +1,7 @@
 # 05 — Setup
 
-> **Status:** Initial design reference.
-> **Last updated:** 2026-04
+> **Status:** Reconciled local-development guide.
+> **Last verified:** 2026-07-17
 > **Target:** Local development only. Production setup chưa scope.
 
 ---
@@ -25,30 +25,10 @@ git clone <repo-url> nestify
 cd nestify
 ```
 
-### Bước 2 — Tạo Laravel project skeleton (nếu chưa có)
+### Bước 2–3 — Source đã tồn tại
 
-Nếu repo đã có Laravel source code → skip bước này.
-
-Nếu repo chỉ có config + docs (fresh scaffold), tạo Laravel skeleton trước:
-
-```bash
-# Chạy composer trong container tạm thời
-docker run --rm -v $(pwd):/app -w /app composer:2 \
-    create-project laravel/laravel:^13.0 tmp-laravel
-
-# Move Laravel files lên root, giữ lại config/docs đã có
-mv tmp-laravel/* tmp-laravel/.* . 2>/dev/null || true
-rm -rf tmp-laravel
-```
-
-### Bước 3 — Chạy scaffold script tạo cấu trúc thư mục
-
-```bash
-chmod +x scaffold.sh
-./scaffold.sh .
-```
-
-Script tạo các folder `app/Services/`, `app/Actions/`, `app/DTOs/`, etc., và placeholder files.
+Laravel app hiện nằm trong `src/`; không chạy `create-project`, không move file và không có bước scaffold.
+Các hướng dẫn skeleton cũ sẽ ghi đè source hiện hữu nên đã được loại khỏi runbook current-state.
 
 ### Bước 4 — Config environment
 
@@ -59,8 +39,10 @@ cp .env.example .env
 Mở `.env`, điền các secret:
 
 - `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` — lấy từ Cloudinary dashboard.
-- `GEMINI_API_KEY` — Google Cloud Console → bật "Generative Language API" → Credentials → API key (hoặc aistudio.google.com).
-- `PAYMENT_GATEWAY_*` — skip nếu chưa chốt gateway.
+- Vertex dùng ADC (`GOOGLE_CLOUD_PROJECT`, `VERTEX_LOCATION`, model config); local cần
+  `gcloud auth application-default login` hoặc `GOOGLE_APPLICATION_CREDENTIALS`.
+- PayOS cần client id/API key/checksum key; Cloudflare R2 cần access key/secret/bucket/endpoint/public base URL.
+- Node.js/npm là runtime dependency trong PHP image vì server chạy script GLB measure/bake, không chỉ build FE.
 
 Các giá trị còn lại (DB, Redis, Mail) đã có default phù hợp cho Docker Compose.
 
