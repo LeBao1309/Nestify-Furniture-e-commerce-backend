@@ -292,6 +292,11 @@ Defined in `.github/workflows/deploy.yml`, triggered on `push` to the `productio
 5. Runs `config:cache`, `route:cache`, `event:cache`, `storage:link --force`, and `queue:restart`.
 6. Cleans up old images for the computed `IMAGE`, keeping the last 5.
 
+> **Needs human confirmation / policy mismatch (verified 2026-07-17):** project policy requires the user
+> to run production migrations manually, while both step 4 above and `docker/entrypoint.sh` currently run
+> `migrate --force`. Disable/reconcile both before the next production deploy; documentation cannot make
+> the current automation compliant.
+
 ---
 
 ## 7. How to deploy

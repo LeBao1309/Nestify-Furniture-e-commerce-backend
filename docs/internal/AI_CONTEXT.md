@@ -19,9 +19,9 @@
 
 - BE Laravel 13 + Postgres 16 (pgvector) + Redis + Sanctum, Docker. **394 test pass** (chạy với db+redis; sqlite-only → 389 pass/3 skip + 2 health fail do thiếu redis).
 - FE Vite+React 18, TanStack Query v5, Zustand, Tailwind v4. **207 test pass**, lint sạch.
-- AI = **Google Gemini** (đã bỏ OpenAI 2026-06): `gemini-embedding-001` (embed, dim 1536) + `gemini-2.0-flash` (chat), gọi trực tiếp qua `Http` (không SDK), key header `x-goog-api-key`, config ở `config/services.php`.
+- AI = **Vertex AI**: `gemini-embedding-001` (1536) + `gemini-2.0-flash`, gọi qua `VertexClient` với OAuth/ADC (`google/auth`), config ở `config/services.php`.
 - Payment = **PayOS** (đã bỏ Stripe 2026-06-18; chỉ 1 cổng).
-- Module **AI Chatbot UI (FE)** đã làm xong (floating bubble, chỉ verified user). **RoomScene UI (FE) vẫn HOÃN** (BE có, FE chưa).
+- Module **AI Chatbot UI** và **Room Planner UI** đều đã có; Room Planner BE chỉ enforce identity scale, còn bounds/collision là client-only.
 
 ## 2. Bài học cốt lõi: "test xanh ≠ chức năng chạy"
 
@@ -78,6 +78,6 @@ Từ audit docs-vs-code, vẫn vi phạm `03-architecture.md`:
 
 ## 6. Gap đã hoãn có chủ đích (không phải bug)
 
-- **RoomScene UI (FE):** BE đủ route (`room-scenes`, share, convert-to-order), FE chưa có trang.
+- **Room geometry gap:** BE đủ route (`room-scenes`, share, add-to-cart, convert-to-order) nhưng không bounds/Y/rotation/collision-check khi save.
 - **`POST /media/sign`:** BE có endpoint ký Cloudinary direct-upload (đúng thiết kế docs 02/08) nhưng FE upload server-side qua `POST /admin/products/{id}/media`. Divergence, cả 2 path chạy.
 - Enhancement tương lai: email "đã nhận đơn" (OrderPlaced cũ), token-aware chunking + recency rerank cho RAG, global token-cost budget.

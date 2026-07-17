@@ -1,6 +1,6 @@
 # 03 — Architecture
 
-> **Status:** Initial design reference.
+> **Status:** Living architecture reference. Layer rules below are target conventions; documented exceptions are current code, not hidden assumptions.
 > **Last updated:** 2026-04
 
 ---
@@ -67,6 +67,10 @@ public function store(CreateOrderRequest $request, OrderService $orderService): 
 
 **KHÔNG** có `if`, loop xử lý data, query Eloquent trực tiếp, gọi external API trong Controller.
 
+**Current exceptions:** `Admin/ProductController::index` và `Admin/OrderController::index` query Eloquent
+trực tiếp; `Admin/CategoryController` còn validate inline. Đây là nợ convention, không phải
+cơ chế mới để copy sang controller khác.
+
 ### FormRequest (`app/Http/Requests/{Domain}/`)
 
 Validation + authorization. Tách subfolder per-domain vì số lượng lớn (~30+ classes).
@@ -122,6 +126,10 @@ class OrderService
 - Service không gọi Service khác trực tiếp — refactor chung thành Action nếu cần reuse.
 - Service không biết đến HTTP — không truy cập `Request`, không return `Response`.
 - **DB transaction wrap trong Service layer, không phải Controller** — decided (see `decisions-pending.md` history). Rollback scope matches business operation boundary.
+
+**Current exceptions:** `OrderService` gọi `CartService`; `RoomSceneService` gọi `CartService` và
+`OrderService` để tái dùng checkout. Transaction bao ngoài scene conversion vẫn giữ atomicity,
+nhưng dependency service-to-service này vi phạm rule trên và chưa được tách thành Action.
 
 ### Action (`app/Actions/`)
 

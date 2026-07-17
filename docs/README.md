@@ -30,11 +30,11 @@ Read in this order — each builds on the previous:
 1. `01-overview.md` 🟢 — what we're building, features, actors.
 2. `02-tech-stack.md` 🟢 — Laravel 13, Postgres 16 + pgvector, Redis, Docker.
 3. `03-architecture.md` 🟢 — layers (Controller → Service → Action), state machines.
-4. `04-database.md` 🟢 — 27 tables, ERD, indexes, retention.
+4. `04-database.md` 🟢 — 36 tables (29 domain + 7 framework/runtime), ERD, indexes, retention status.
 5. `00-conventions.md` 🟢 — naming, git, PR, code style.
 6. `05-setup.md` 🟢 — local dev in Docker.
-7. `06-api.md` 🟢 — REST contract, endpoint matrix (~65 endpoints).
-8. `07-testing.md` 🟢 — Pest 4, pyramid, coverage target.
+7. `06-api.md` 🟢 — REST contract and current endpoint matrix (do not rely on a hand-maintained route count).
+8. `07-testing.md` 🟢 — PHPUnit 12, pyramid, coverage target.
 9. `08-security.md` 🟢 — Sanctum, RBAC, rate limits, PII.
 10. `09-observability.md` 🟢 — logs, Sentry, health endpoints.
 11. `10-deployment.md` 🟡 — Azure VM; a couple of items in flux.
@@ -60,12 +60,15 @@ Read in this order — each builds on the previous:
 | Deploy to prod | [`10-deployment.md`](10-deployment.md#deploy-flow) |
 | Chatbot prompt template | [`11-ai-rag.md`](11-ai-rag.md#prompt-template) |
 | Payment webhook signature | [`12-payment.md`](12-payment.md#webhooks) |
+| Furniture bounds, GLB scale, SEO queue được enforce thế nào | [`14-workflows.md`](14-workflows.md) |
 
 ---
 
 ## Related repos & internal
 
-- **Frontend SPA:** repo `Nestify-Furniture-e-commerce-frontend` (xem `AGENTS.md` + `docs/superpowers/specs/2026-06-13-fe-nestify-design.md` bên FE).
+- **Frontend SPA:** repo `Nestify-Furniture-e-commerce-frontend` (đọc `README.md`,
+  `docs/CURRENT-STATE-MECHANISMS.md`, `docs/FE-TEAM-WORKFLOW.md` và canonical brand corpus trong
+  `docs/nestify/`; không cần spec/plan để hiểu current state).
 - **AI/maintainer context (nội bộ):** [`internal/AI_CONTEXT.md`](internal/AI_CONTEXT.md) — bài học "test xanh ≠ chạy", lệnh chạy test Docker, nợ kiến trúc còn mở, gap đã hoãn. KHÔNG dành cho teammate học hệ thống.
 
 ---

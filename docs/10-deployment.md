@@ -7,6 +7,11 @@
 > **Setup lần đầu (VPS, GHCR, secrets, SSH key)** không lặp lại ở đây — xem
 > [`../deploy-step.md`](../deploy-step.md) mục 1–5. Doc này lo phần **deploy
 > thường lệ** và **release có migration**.
+>
+> **Cảnh báo reconciliation 2026-07-17:** policy vận hành hiện yêu cầu user tự chạy migration production,
+> nhưng `docker/entrypoint.sh` (app PHP-FPM) **và** `scripts/deploy.sh` bước 4 đều đang tự chạy
+> `migrate --force`. Đây là mismatch giữa policy và automation, không được xem là an toàn chỉ bằng sửa doc.
+> Trước deploy production tiếp theo cần human xác nhận/disable cả hai điểm auto-migrate.
 
 ---
 
@@ -69,9 +74,8 @@ Push xong, theo dõi ở **GitHub repo → Actions**. Pipeline (`.github/workflo
 | [5/6] | `config:cache`, `route:cache`, `event:cache`, `storage:link --force`, `queue:restart` |
 | [6/6] | dọn image cũ, giữ 5 image gần nhất |
 
-> **Điểm mấu chốt:** migration **chạy tự động trong pipeline** ở bước [4/6]. Bạn
-> KHÔNG cần SSH chạy `migrate` tay cho deploy bình thường. Vì nó chạy **không có
-> người canh**, mọi migration phải idempotent + expand-contract (§5).
+> **Không làm theo automation này cho production cho tới khi reconciled.** Code hiện tự chạy migration
+> hai lần tiềm năng (entrypoint rồi deploy step), trái policy “user tự chạy migration prod”.
 
 ---
 
@@ -107,7 +111,7 @@ Giữ file `.dump` này cho tới khi xác minh release ổn (§3.4). Đây là 
 git checkout production && git merge dev && git push origin production
 ```
 
-Migration chạy tự động ở `deploy.sh [4/6]`. Mở **Actions → job `deploy`** xem log:
+Sau khi human đã vô hiệu hóa hai điểm auto-migrate, user chạy migration thủ công theo §3.5 và xem log:
 - Log `→ [4/6] Running migrations...` phải kết thúc bằng danh sách `Migrating/Migrated` **không có dòng lỗi**.
 - Nếu bước [4/6] fail: pipeline dừng, app đã restart bằng image mới nhưng schema chưa xong → **xử lý ngay theo §6 (rollback)**.
 

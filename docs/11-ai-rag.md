@@ -39,6 +39,14 @@ sequenceDiagram
 
 Trigger entities: `products` (on name/description/attributes change), `reviews` (on status → `approved`). Observer ghi `outbox_events (pending)`; `ProcessOutboxEvents` (Action, chạy qua `ProcessOutboxCommand` trong scheduler) xử lý.
 
+### Claim, retry và crash semantics
+
+Mỗi phút scheduler gọi `process:outbox`. `ProcessOutboxEvents` mở transaction, chọn tối đa 50 row `pending|failed`, `attempts < 3`, theo FIFO; PostgreSQL dùng `FOR UPDATE SKIP LOCKED` để nhiều worker không claim cùng row. Trong cùng transaction nó chuyển row sang `processing` và tăng attempt, sau đó xử lý từng event độc lập. Thành công ghi `processed/processed_at`; exception ghi `failed/error_message`, nên lần scheduler sau có thể thử lại tới attempt thứ ba mà không chặn event khác.
+
+Embedding upsert theo `(entity_type, entity_id, chunk_index)` nên retry không tạo duplicate. Tuy nhiên khi nội dung mới có **ít chunk hơn** nội dung cũ, processor hiện không xoá các chunk index dư; retrieval có thể còn thấy tail cũ. Quan trọng hơn, process chết sau commit claim nhưng trước khi đổi `processing` thành processed/failed sẽ để row mắc ở `processing` vĩnh viễn vì claim query không reclaim trạng thái này. Đây là khoảng hở durability hiện hữu, không phải queue retry bảo đảm.
+
+**Needs human confirmation:** production có thực sự chạy scheduler/worker đúng topology và có monitor row `processing` treo hay không không thể xác nhận từ code.
+
 ---
 
 ## Chunking
@@ -201,7 +209,7 @@ Nếu model mới vẫn 1536-dim (như `gemini-embedding-001` với `outputDimen
 - Log mỗi outbox event fail (`[AI] outbox event processing failed`: event_id, entity_type, entity_id, exception, error).
 - Log chat request + lỗi provider.
 - Admin review endpoint cho AI sessions: chưa có (thêm khi cần, theo `06-api.md`).
-- Sentry capture lỗi (API timeout, rate limit, invalid key).
+- Laravel report/log lỗi (API timeout, rate limit, ADC/quota); Sentry chưa được cài.
 
 ---
 

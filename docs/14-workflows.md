@@ -4,7 +4,7 @@
 > teammate đọc, hiểu hệ thống, và **phản biện** (trả lời câu hỏi hội đồng).
 > **Cách đọc mỗi mục:** *Actor → Entry point → Luồng qua các tầng → Side-effect/Event →
 > Lỗi → **Điểm phản biện*** (vì sao thiết kế thế, câu hỏi hay bị hỏi).
-> **Last updated:** 2026-07-10 · **See also:** [`03-architecture.md`](03-architecture.md), [`06-api.md`](06-api.md), [`04-database.md`](04-database.md), [`12-payment.md`](12-payment.md), [`11-ai-rag.md`](11-ai-rag.md).
+> **Last updated:** 2026-07-17 · **See also:** [`03-architecture.md`](03-architecture.md), [`06-api.md`](06-api.md), [`04-database.md`](04-database.md), [`12-payment.md`](12-payment.md), [`11-ai-rag.md`](11-ai-rag.md).
 
 ---
 
@@ -113,6 +113,15 @@ sequenceDiagram
 
 > **Phản biện:** Vì sao snapshot giá ở cart? Để minh bạch với khách khi giá biến động, nhưng không "khóa" giá (tránh lạm dụng). Chống race khi nhiều người dùng cùng voucher → atomic UPDATE lúc consume (xem §5).
 
+### 3.1 Cơ chế thật, chốt chặn và khoảng hở
+
+- `CartService::getOrCreate` dùng một cart bền vững cho mỗi user. `addItem` chỉ nhận variant active, tính `available_stock = stock_quantity - reserved_quantity`, từ chối số lượng sau khi gộp nếu vượt phần còn bán được, rồi `updateOrCreate` theo `(cart_id, variant_id)`. Nếu item đến từ Room Planner, `room_scene_id` chỉ là provenance; cùng variant vẫn gộp thành một dòng nên provenance cuối cùng có thể bị ghi đè. `updateItem` lặp lại kiểm tra tồn; `removeItem`/`updateItem` đều scope qua cart của user nên không sửa được dòng của người khác.
+- Giá trong cart có hai vai trò khác nhau: `unit_price_snapshot` ghi giá lúc thêm để cảnh báo biến động, còn checkout đọc lại giá variant hiện hành khi tạo snapshot order. **Không có reservation khi thêm cart**: kiểm tra cart chỉ là ảnh chụp tức thời; nhiều khách vẫn có thể cùng thấy đủ hàng. Chốt chống oversell thật nằm ở `ReserveInventory` trong transaction tạo order.
+- `ApplyVoucher` chuẩn hoá code, chỉ chấp nhận voucher active, đúng cửa sổ `starts_at/expires_at`, đạt `min_order_amount`, chưa vượt global `usage_limit` và per-user limit. Percentage tính trên subtotal và bị chặn bởi `max_discount_amount`; fixed bị chặn không cho discount lớn hơn subtotal. `applyVoucher` chỉ trả phép tính, **không consume lượt**; `ConsumeVoucher` mới lock/cập nhật trong order transaction, nên voucher có thể hợp lệ khi xem cart nhưng thất bại lúc checkout nếu người khác dùng hết trước.
+- `clearAfterCheckout` xoá item sau khi order, nhưng rollback cùng transaction nếu reserve/snapshot/consume voucher thất bại. Client có `stockShortfall` để disable/giải thích sớm; đó là UX, không thay thế server validation.
+
+**Edge cases:** cart rỗng bị chặn ở order service, variant bị archive hoặc hết hàng bị chặn lại khi add/update và lúc reserve; voucher hết hạn giữa lúc hiển thị và lúc đặt bị từ chối tại server. Cart không khoá giá, không khoá voucher và không giữ hàng.
+
 ---
 
 ## 4. Đặt hàng (Order)
@@ -164,10 +173,13 @@ sequenceDiagram
 
 - **Tạo phiên:** `PaymentSessionController` → gateway PayOS thật (`Http::post`), throttle 10/phút. Order row được lock; URL + expiry được lưu trước response. Retry khi URL còn hạn trả cache, không gọi PayOS lần hai. `returnUrl` và `cancelUrl` cùng giữ nguyên URL có `order_id`; PayOS tự append trạng thái return.
 - **Reconcile:** `POST /orders/{id}/payment/reconcile` hỏi PayOS đồng bộ và trả `meta.payment_status=success|pending|failed`. Gateway không liên lạc được → `503 GATEWAY_UNAVAILABLE` (không giả thành pending). `CANCELLED`/`EXPIRED` → `failed`, xóa cache link cũ nhưng không tự đổi order state.
+- **Reconcile nền:** `ReconcileStalePaymentsCommand` (`payments:reconcile-stale`) chạy mỗi 5 phút, chọn order còn `pending_payment` với `created_at <= now-10'` và `> now-30'`, cũ nhất trước. `--limit` mặc định 50, clamp 1–200 để chặn số call PayOS mỗi batch. Từng order gọi lại chính `PaymentService::reconcile` (không có nhánh chuyển trạng thái riêng): `PAID` đi qua `recordTransaction` + conditional paid transition + commit kho; `PENDING` không ghi; `CANCELLED/EXPIRED` xóa link/session cache nhưng để order cho expiry sweep. Lỗi một order được log + `report()` rồi tiếp tục, và làm command trả exit code failure; retry là tick 5 phút sau, không có exponential backoff.
+- **Quan hệ với expiry:** trong `routes/console.php`, reconcile được đăng ký trước `release:expired-reservations`; cả hai chạy mỗi 5 phút và có mutex `withoutOverlapping` riêng. Trên một scheduler, reconciliation vì vậy chạy trước sweep cùng tick. Cửa sổ cũng không chồng (`reconcile > now-30'`, expiry `< now-30'`; đúng mốc bằng chưa thuộc tập nào cho tới tick sau). Mutex không dùng chung giữa command/host: nếu deployment nhiều scheduler cho hai flow chạy đồng thời đúng ranh giới, bên thắng state transition trước quyết định—paid trước thì expiry re-check bỏ qua; cancelled trước thì paid transition affected=0. **Needs human confirmation:** cardinality scheduler production ngoài repository; Compose hiện có một scheduler service.
 - **Webhook:** `PaymentWebhookController@payos` → **verify HMAC** (sai → 400 `PAYMENT_SIGNATURE_INVALID`) → `PaymentService::handleCallback` trong transaction:
   - **Success:** cập nhật `Payment` + Order → **Paid** (chỉ khi đang PendingPayment, `$updated>0`), rồi **commit tồn kho** từng item (`CommitInventory`: trừ stock thật, nhả reserved). Dispatch `OrderPaid` **sau commit**.
   - **Failed:** dispatch `PaymentFailed` nếu đơn còn PendingPayment.
-- **Idempotency:** unique `gateway_transaction_id` + check `$updated>0` → callback trùng/đến trễ **không** trừ kho 2 lần.
+- **Idempotency payment row:** `recordTransaction` dùng `Payment::firstOrCreate` theo unique `gateway_transaction_id`. Nhánh `createOrFirst` của Laravel đang cài bọc insert bằng savepoint; PostgreSQL `23505` được bắt riêng rồi row thắng được đọc lại qua write connection. Chỉ model mới có `wasRecentlyCreated=true`; request thua nhận `false`, log duplicate, trả `null`, không dispatch event/không 500. Lỗi DB khác vẫn rollback/nổi lên.
+- **Idempotency order/tồn kho:** guard `$updated>0` của nguyên conditional `pending_payment -> paid` giữ nguyên và chỉ winner mới gọi `CommitInventory`; xử lý race Payment không thay thế guard này. Vì vậy callback/reconcile trùng hoặc đến trễ **không** trừ kho hai lần.
 - `OrderPaid` → `SendOrderPaidNotification` (mail xác nhận); `PaymentFailed` → `SendPaymentFailedNotification` (mail + link retry). 1 đơn **retry thanh toán nhiều lần** được.
 
 > **Phản biện:** (1) Vì sao dispatch event **sau** commit? Tránh gửi mail "đã thanh toán" rồi transaction rollback. (2) Có hai lớp idempotency khác nhau: order key chống browser retry tạo đơn; `gateway_transaction_id` chống webhook/reconcile commit hai lần. (3) Vì sao tách `reserved` và `commit`? Reserve giữ chỗ lúc đặt; commit trừ kho thật khi đã trả tiền → không double-count.
@@ -207,19 +219,20 @@ sequenceDiagram
 - **1 review/user/sản phẩm:** kiểm `Review::where(product_id,user_id)->exists()` → `DuplicateReviewException`, backup bằng **unique DB** `(product_id, user_id)`.
 - Vòng đời: `pending` → `approved`/`rejected` (admin, `ReviewModerationService`/controller). Review `approved` mới hiện public **và** mới được index cho RAG (xem §10).
 - Comment trả lời review **1 cấp** (không nested).
-- Khi review submit → `ReviewObserver` ghi `OutboxEvent` (để embed khi approved) + `event(ReviewSubmitted)` → `NotifyAdminNewReview`.
+- Khi review submit → `event(ReviewSubmitted)` → `NotifyAdminNewReview`. `ReviewObserver` **chưa** ghi outbox lúc pending; nó chỉ ghi `OutboxEvent` khi một update thật sự đổi status sang `approved`, vì nội dung chưa duyệt không được vào RAG.
 
 > **Phản biện:** (1) Vì sao chặn review nếu chưa **Delivered**? Chống review giả/spam + chỉ người thực sự nhận hàng mới đánh giá được. (2) Vì sao vẫn giữ unique DB dù đã check `exists()`? Chống race 2 request cùng lúc lọt qua check ở tầng app. (3) Vì sao moderation? Lọc nội dung xấu trước khi public **và** trước khi đưa vào nguồn trả lời của chatbot RAG.
 
 ---
 
-## 9. 3D Room Planner (BE xong, FE hoãn)
+## 9. 3D Room Planner (BE persistence/order bridge; FE hiện đã có planner)
 
 **Actor:** Customer. **Entry:** `room-scenes` CRUD, `POST /room-scenes/{id}/share`, `POST /room-scenes/{id}/convert-to-order`, public `GET /room-scenes/share/{token}`.
 
 - Tạo phòng (kích thước) + đặt variant với transform (position/rotation/scale). `create` trong transaction, mặc định `is_public=false`, `share_token=null`.
 - **Truy cập:** `findForUser` cho owner; người khác chỉ xem được nếu `is_public` (không thì **403**). `findByToken` phục vụ link công khai.
 - **Share:** `share()` set `is_public=true` + `share_token = share_token ?? Str::random(32)` (**idempotent** — share lại giữ nguyên token). Revoke = `is_public=false` (token **không tự hết hạn**).
+- **Save/update:** dimension phòng `0.01–999999.99`; variant phải tồn tại. Khi request update có `items`, service delete/recreate toàn bộ items trong transaction; bỏ field `items` thì giữ nguyên. Mỗi scale component nếu gửi phải nằm trong `1 ± 0.000001`.
 - **Convert → order** (`convertToOrder`, trong `DB::transaction`):
   1. `cartService->clearAfterCheckout($cart)` — dọn giỏ hiện tại.
   2. Với mỗi item trong scene: `cartService->addItem(variant_id, 1)` (**validate tồn kho** như luồng cart thường).
@@ -228,7 +241,31 @@ sequenceDiagram
 
 > **Phản biện:** (1) Vì sao convert đi qua cart thay vì tạo order thẳng? Tái dùng toàn bộ guard đã kiểm thử (reserve chống oversell, snapshot giá/địa chỉ, voucher) — không viết lại. (2) Vì sao bọc transaction quanh clear+repopulate? Convert hỏng không được để mất giỏ hàng hiện có. (3) Token share `Str::random(32)` idempotent — chia sẻ lại không đổi link đã gửi.
 
-> **Phản biện:** Đây là 1 trong 2 tính năng phân biệt của đồ án. **FE UI đang hoãn** (BE đủ API). Câu hỏi hay gặp: vì sao convert qua cart? Tái dùng nguyên luồng đặt hàng (reserve/snapshot/voucher) thay vì viết lại.
+> **Reconciliation 2026-07-17:** câu “FE UI đang hoãn” đã lỗi thời. Frontend hiện có scene editor.
+> Backend chỉ persist transform: scale phải identity, nhưng bounds/Y/rotation/collision không được server
+> kiểm tra. Wall clamp và overlap warning là client-only; direct API có thể lưu position ngoài phòng.
+
+### 9.1 Xác nhận kích thước thật của GLB (admin)
+
+1. `presign` tạo staging token/key có hết hạn; nếu không tạo được presigned URL thì token bị xóa.
+2. `measure` copy object R2 về temp, kiểm GLB và chạy Node processor (timeout 120 s); bounds X/Y/Z phải dương, hữu hạn. Temp luôn xóa.
+3. `confirm` preview tính `factor=(reference_cm/100)/source_axis`, map X/Y/Z sang width/height/depth và trả warning theo category; preview không ghi DB. Warning range chỉ tư vấn, không chặn commit.
+4. Commit khóa row variant rồi đọc lại token, bake uniform factor, mở output đo lại và reject nếu mỗi trục lệch quá `max(0.1%, 1 mm)`. SHA-256 tạo immutable key; transaction lưu key/URL, source bounds, axis map, reference, factor, cm dimensions, timestamp và consume token. Row lock là lớp chặn double-confirm.
+5. Sau commit, staging/managed model cũ được xóa best-effort. Nếu DB rollback sau khi PUT, service cố xóa object mới; R2 và DB không có distributed transaction nên crash đúng khoảng hở vẫn có thể để orphan.
+
+Model xác nhận sau `2026-07-16T00:00:00+07:00` phải thuộc leaf category; legacy được miễn rollout guard. Range theo category nằm trong `config/furniture_dimensions.php`; fallback chung width 20–500, height 10–300, depth 20–300 cm. **Needs human confirmation:** số model legacy chưa confirm, CORS/lifecycle R2 và tính đúng thị giác của model production không thể suy ra từ static code.
+
+#### Presign → measure → confirm, chi tiết theo failure boundary
+
+- `presign` tạo token cache gắn với `variant_id`, staging key và expiry, rồi mới xin temporary PUT URL từ R2. Nếu presign lỗi token bị quên ngay; browser PUT trực tiếp vào R2 bằng đúng URL/headers, nên CORS, clock skew, URL hết hạn hoặc mạng lỗi xảy ra ngoài Laravel và không tạo model DB.
+- `measure` xác nhận token còn hạn/đúng variant, copy object về file tạm, kiểm magic/header GLB rồi chạy Node tối đa 120 giây. Processor yêu cầu có mesh, scene và bounding box X/Y/Z dương, hữu hạn; mọi đường ra đều xoá file tạm. Bounds được ghi lại vào token; confirm thật bắt `mustBeMeasured`, nên không thể bỏ qua bước này bằng gọi API trực tiếp.
+- `confirm(false)` chỉ tính preview: admin map semantic width/height/depth sang trục X/Y/Z, chọn một reference dimension và nhập cm; factor là `(reference_cm/100)/source_axis`. Category range sinh warning chứ không chặn. Khi commit, rollout guard yêu cầu product thuộc **leaf category**; category cha không đủ cụ thể để chọn range đáng tin cậy.
+- `confirm(true)` mở transaction, đọc lại variant bằng `lockForUpdate`, rồi mới đọc lại token. Hai request cùng token sẽ xếp hàng: request đầu bake/update/consume token trước khi thả lock; request sau thức dậy và thấy token mất nên 422, không ghi đè model. Output được mở lại từ bytes trên disk và đo; mỗi trục phải khớp `source × factor` trong `max(0.1%, 1 mm)`, nếu không toàn bộ DB commit bị huỷ.
+- Key managed dùng SHA-256 của output (`models/variants/{id}/{hash}-scaled.glb`) và `putImmutable`, tránh overwrite một URL đang cache. Sau commit mới best-effort xoá staging và managed object cũ. Nếu PUT thành công nhưng DB rollback, catch cố xoá object mới; crash process đúng giữa PUT và cleanup vẫn có thể để orphan. DB và R2 không có distributed transaction.
+
+#### Bake không remesh
+
+`GlbScaleProcessor` gọi `scripts/model-pipeline/model-scale.mjs`. Script dùng glTF-Transform đọc document, lấy toàn bộ root child của từng scene, đặt chúng dưới một node mới `NestifyRealWorldScale` có uniform scale `[factor,factor,factor]`, rồi ghi GLB. Nó **không** sửa vertex, không remesh, không unwrap/rebake UV và không đổi material/texture; nhờ vậy topology và ánh xạ texture gốc được giữ. Đổi lại, transform wrapper trở thành một phần asset và pipeline chỉ kiểm hình học qua bounds—không phát hiện texture sai màu, missing external resource hay lỗi thẩm mỹ. Node.js và package glTF-Transform trong PHP image là runtime dependency bắt buộc.
 
 ---
 
@@ -241,7 +278,7 @@ sequenceDiagram
 Product/Review thay đổi → Observer ghi outbox_events(pending)
   → Scheduler mỗi phút chạy ProcessOutboxEvents
   → claim batch (FOR UPDATE SKIP LOCKED, ≤50, attempts<3)
-  → chunk text (3200 ký tự) → Gemini embedContent (dim 1536)
+  → chunk text (3200 ký tự) → Vertex gemini-embedding-001 (dim 1536)
   → upsert embeddings(vector) → mark processed/failed
 ```
 
@@ -261,7 +298,7 @@ docker exec nestify_app php artisan ai:embeddings-sync --drain-only
 3. `RetrieveContext`: cosine distance `<0.4`, top 5 (chỉ chạy pgsql/pgvector).
 4. Rỗng → trả `"Tôi không có thông tin này."` (**không gọi LLM** → chống bịa).
 5. Có context → `gemini-2.0-flash` tổng hợp; trả `reply` + `sources` (gồm `product_slug` để FE link `/p/:slug`).
-- Gemini lỗi → **hoàn budget** (decrement) để không phạt oan, trả 503.
+- Vertex lỗi → **hoàn budget** (decrement) để không phạt oan, trả 503.
 
 **FE:** floating bubble (component `ChatWidget`/`ChatPanel`), **chỉ hiện cho user verified**, lịch sử giữ trong phiên (không persist).
 
@@ -284,6 +321,13 @@ docker exec nestify_app php artisan ai:embeddings-sync --drain-only
 
 ## 10c. Trợ lý SEO AI (sinh mô tả + meta, tới sinh hàng loạt)
 
+### 10c.1 Công thức điểm và vòng đời draft
+
+`SeoScoreCalculator` cho tối đa 100 điểm từ sáu check: title length 20 (pass 50–60, warn 30–70), meta description 20 (pass 140–160, warn 100–180), keyword trong title/meta/đoạn `<p>` đầu tiên mỗi mục 15, và structure 15 (`<h2>` + `<ul>` pass, có một warn). Pass nhân 1, warn 0.5, fail 0; thiếu focus keyword làm ba check keyword ở mức warn chứ không fail, tổng được `round` rồi clamp 0–100. PHP dùng `mb_strlen`/`mb_stripos`; live editor JavaScript đếm UTF-16 code units, vì vậy emoji/surrogate pair có thể làm score biên khác nhau.
+
+Live score ở form chỉ phản ánh field chưa save trong browser. Bulk job đọc product đã persist, gọi Vertex, rồi server tự tính `pending_draft_score`; nó không sửa product. `GenerateSeoDraftJob` bỏ qua batch cancelled/draft đã pending, dùng limiter `ai-seo`, tối đa ba attempt với backoff phân loại; lỗi vĩnh viễn ghi draft `failed`, lỗi retryable được ném lại cho queue.
+
+`updateDraft` chỉ sửa nội dung draft và tính lại score server. `apply` copy các field draft sang product và đổi status applied; `dismiss` giữ product nguyên vẹn và đổi status dismissed. UI review/poll batch chỉ là orchestration; quyền `manage_products` và validation nằm server. **Khoảng hở:** action apply hiện không khóa cứng mọi status về pending trước khi apply, nên caller trực tiếp có thể thử apply một draft non-pending nếu record vẫn tồn tại; đây không phải bảo đảm workflow ở UI.
 **Actor:** Admin (perm `manage_products`). Chạy trên Vertex/Gemini `gemini-2.5-flash`, **tắt thinking** (`thinkingBudget=0`) + `maxOutputTokens=4096` — nếu bật, thinking tokens ăn hết ngân sách output làm JSON cụt (từng gây 503). Core service: `ProductDescriptionGenerator`.
 
 **(a) Sinh theo yêu cầu (1 sản phẩm)** — `POST /admin/products/ai/description` (`throttle:ai` 15/phút):
@@ -340,6 +384,20 @@ Admin bấm "Sinh cho SP thiếu SEO" (hoặc tick chọn tay ở list)
   3. `2026_07_09_000002_backfill_media_assets` — **idempotent** (mọi thao tác đều `WHERE media_asset_id IS NULL`, chạy lại không tạo trùng): với mỗi `product_media` chưa có asset → tạo 1 `media_assets` row từ 4 cột cũ + gán `media_asset_id`; tương tự cho `categories` có ảnh (`image_public_id` không null); sau đó **drop 4 cột cũ khỏi `product_media`** (`cloudinary_id/url/type/alt_text`) + cố **tighten `media_asset_id` NOT NULL** — nhưng **SQLite không ALTER COLUMN NOT NULL tại chỗ được**, nên bước tighten bị `if (DB::getDriverName() !== 'sqlite')` bỏ qua khi test (SQLite); MySQL/Postgres (prod) vẫn siết non-null bình thường.
 
 > **Phản biện:** (1) Vì sao repurpose `product_media` thành junction thay vì bảng mới song song? Giữ nguyên `product.media()`, `ProductMediaResource`, và toàn bộ route media hiện có — chỉ đổi **nguồn** của `url`/`type`/`alt_text` sang asset, tránh viết lại logic đã test kỹ. (2) Vì sao detach ≠ delete? Reuse là mục tiêu chính — gỡ khỏi 1 SP không được phép xoá ảnh nếu SP/danh mục khác còn dùng; xoá cứng chỉ cho phép khi `usage_count=0`, có `restrictOnDelete` ở DB làm lớp chặn cuối. (3) Vì sao `whereDoesntHave` thay vì `having()` cho filter `unused`? SQLite (môi trường test) từ chối HAVING không gắn GROUP BY trên query con của pagination — `whereDoesntHave` chạy đúng trên cả SQLite/MySQL/Postgres. (4) Vì sao SQLite bỏ qua bước tighten NOT NULL? Giới hạn kỹ thuật của SQLite (không ALTER COLUMN tại chỗ) — chấp nhận nullable ở môi trường test, prod (MySQL/Postgres) vẫn siết đúng.
+
+### 10d.1 Asset, attachment và external side effect
+
+`media_assets` là object tái sử dụng; `product_media` chỉ là attachment có sort order/variant scope. Upload library tạo Cloudinary object rồi DB asset; attach tạo nhiều attachment nhưng không upload lại. Detach chỉ xoá attachment. Delete asset trước hết tính usage và từ chối khi còn product/category dùng; khi được phép, DB delete và Cloudinary delete là hai hệ thống riêng nên failure/timeout ngoài transaction có thể tạo DB row trỏ object lỗi hoặc object mồ côi tuỳ thời điểm. `cloudinary_id` chỉ dùng server để destroy và **không serialize** qua API.
+
+Reorder kiểm tất cả ID thuộc đúng product rồi cập nhật sort order; route literal `/media/reorder` đứng trước wildcard `{media}` để không bị route-model binding hiểu `reorder` là ID. Variant attachment phải thuộc product tương ứng. **Needs human confirmation:** Cloudinary lifecycle, backup, CDN invalidation và production upload preset/CORS không suy ra được từ repository.
+
+### 10e. Tính toàn vẹn tổ hợp variant
+
+`products.variant_options` định nghĩa tập option/giá trị hợp lệ. Server canonical hoá attributes theo option order thành `variantSignature`, yêu cầu không thiếu/thừa option và mọi value phải nằm trong danh sách; tên variant được derive từ các label theo cùng order. Create/bulk/update đều chạy lại invariant và unique combination, nên frontend Cartesian generator chỉ là UX preview—không thể bypass server bằng direct API. Bulk chạy transaction: một row sai/duplicate làm rollback cả batch. JSON object key order không phải identity; signature canonical mới là identity.
+
+### 10f. Địa chỉ mặc định (cơ chế ngắn)
+
+`AddressService::setDefault` xác nhận address thuộc user rồi chạy transaction: bỏ cờ default của các address khác và bật row đích. PostgreSQL partial unique index trên `user_id WHERE is_default=true` là invariant cuối cùng nếu hai request race; một transaction thua sẽ nhận conflict thay vì để hai default. `store` không nhận `is_default` từ client và tự gắn address đầu tiên làm default, nhưng check-then-create này không lock user: hai request tạo “địa chỉ đầu tiên” đồng thời có thể khiến một request vướng unique conflict. **Server + DB cùng enforce**, frontend không phải nguồn chân lý.
 
 ---
 
@@ -566,13 +624,13 @@ if ($order->voucher_id) ReleaseVoucher(...);  // luôn hoàn lượt dùng vouch
 ```
 - **Owner huỷ** (`cancel`): chỉ cho `PendingPayment` (→ luôn nhánh Release) + kiểm sở hữu (403 nếu không phải chủ) + 422 nếu đơn đã qua pending.
 - **Admin huỷ** (`transition`): theo bảng chuyển trạng thái hợp lệ; đơn `Paid/Processing` → Restock. Ghi `audit_logs` (`order.status_transition`).
-- **Hết hạn 30'** (`ReleaseExpiredReservations`, cron mỗi 5'): quét `Order::expired()` (`pending_payment` & `created_at < now()-30'`), mỗi đơn 1 transaction → Release từng item + nhả voucher + set `cancelled`. `chunk(100)` tránh nạp hết RAM.
+- **Hết hạn 30'** (`ReleaseExpiredReservations`, cron mỗi 5'): `chunkById(100)` chỉ quét ID ứng viên `Order::expired()`. Trong transaction, action đọc lại đơn bằng `lockForUpdate`, rồi kiểm tra lại trạng thái vẫn đúng `pending_payment` và tuổi vẫn quá 30 phút **sau khi có khóa**; chỉ tiến trình thắng khóa mới Release từng item + nhả voucher + set `cancelled`. Tiến trình thứ hai hoặc reconciliation đã đổi sang `paid` sẽ bỏ qua trước mọi side effect. `withoutOverlapping()` chặn chồng lịch cùng scheduler; row lock + re-check mới là bảo vệ giữa nhiều host.
 - **Refund toàn phần**: là **điểm restock của luồng thanh toán** — full refund vừa cộng stock vừa set `cancelled` (nên KHÔNG restock 2 lần); partial refund chỉ ghi tiền, không đụng kho.
 
 ### 13.5. Vì sao an toàn (chốt phản biện)
 
 - **Chống oversell:** guard `available >= qty` nằm trong `WHERE` của Reserve → DB đảm bảo atomic, không cần khoá bi quan (pessimistic lock) toàn bảng.
-- **Idempotency commit:** webhook trùng/đến trễ không trừ kho 2 lần vì `Commit` chỉ chạy khi `$updated>0` (đúng lần chuyển PendingPayment→Paid) + unique `gateway_transaction_id`.
+- **Idempotency commit:** `firstOrCreate` biến unique conflict `gateway_transaction_id` thành existing model (`wasRecentlyCreated=false` → no-op); `Commit` chỉ chạy khi `$updated>0` ở đúng lần chuyển PendingPayment→Paid. Hai guard độc lập bảo vệ payment row và tồn kho.
 - **Không âm cột:** mọi trừ đều bọc `CASE WHEN < ? THEN 0` → state hỏng cỡ nào cũng không xuống âm.
 - **Khớp vòng đời:** kho đi đúng theo đơn — `reserve→commit` (bán) / `reserve→release` (bỏ) / `commit→restock` (trả). Không có đường nào để kho "rò rỉ".
 - **Transaction bao trọn:** create/cancel/transition/refund đều trong `DB::transaction` → lỗi giữa chừng rollback sạch, không để kho nửa vời.
@@ -634,7 +692,7 @@ Chia **không đều có chủ đích**: phần khó/chí mạng (transaction, w
 |---|---|---|
 | Đăng ký/đăng nhập | `AuthService`, `*Controller` Auth | `RegisterTest`, `LoginTest`, `UpdateProfileTest` |
 | Đặt hàng | `OrderService::create`, `ReserveInventory` | `CreateOrderTest`, `OrderServiceTest` |
-| Thanh toán/webhook | `PaymentService::handleCallback` | `PayosWebhookTest`, `CreatePaymentSessionTest` |
+| Thanh toán/webhook/reconcile | `PaymentService::handleCallback`/`reconcile`/`recordTransaction`, `ReconcileStalePaymentsCommand` | `PayosWebhookTest`, `PaymentReconcileTest`, `PaymentTransactionInsertRaceTest`, `ReconcileStalePaymentsCommandTest` |
 | Hoàn tiền | `PaymentService::refund` | `AdminOrderTest` |
 | Wishlist/restock | `ProductVariantObserver`, `SendRestockNotifications` | `TransactionalEmailTest`, Wishlist tests |
 | Review | `ReviewService::create` (verified-purchase INLINE, cần order Delivered), `ReviewObserver` | review tests, `ReviewModerationTest` |
@@ -643,6 +701,6 @@ Chia **không đều có chủ đích**: phần khó/chí mạng (transaction, w
 | RAG chat | `ChatbotService`, `RetrieveContext` | `ChatTest`, `RetrieveContextTest` (pgsql) |
 | SEO AI (1 SP) | `ProductDescriptionGenerator`, `ProductAiController` | `ProductSeoTest` |
 | SEO sinh hàng loạt | `GenerateSeoDraftJob`, `BulkSeoController`, `ProductSeoDraft` | `ProductSeoBulkTest` |
-| Tồn kho (4 Action) | `ReserveInventory`/`CommitInventory`/`ReleaseInventory`/`RestockInventory`, `ReleaseExpiredReservations` | `OrderServiceTest`, `CreateOrderTest`, `PayosWebhookTest` |
+| Tồn kho (4 Action) | `ReserveInventory`/`CommitInventory`/`ReleaseInventory`/`RestockInventory`, `ReleaseExpiredReservations` | `OrderServiceTest`, `CreateOrderTest`, `PayosWebhookTest`, `ReleaseExpiredReservationsConcurrencyTest` |
 | Media Library | `MediaService` (`uploadToLibrary`/`attachToProduct`/`detach`/`deleteAsset`/`usageCount`), `MediaLibraryController`, `ProductMediaController::attach` | `MediaLibraryTest`, `AdminMediaAttachTest`, `AdminCategoryMediaTest`, `MediaServiceLibraryTest`, `BackfillMediaAssetsTest` |
 | Admin dashboard | `DashboardController` | `AdminDashboardTest` |

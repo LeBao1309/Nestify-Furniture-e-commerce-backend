@@ -134,7 +134,7 @@ If later a stateful web route added (e.g., admin panel via Blade): keep the `/sa
 
 - `.env` **never committed**. `.env.example` template (no values) committed.
 - Production secrets in **Azure Key Vault**. Boot-time init script fetches into `.env` on VM.
-- Rotate on suspicion: Gemini API key, PayOS key, Cloudinary secret, DB password.
+- Rotate on suspicion: Vertex service-account/ADC credential, PayOS key, Cloudinary secret, R2 key, DB password.
 
 ---
 
@@ -144,7 +144,7 @@ Thực trạng hiện tại có **hai đường upload** (không phải toàn b�
 
 - **Ảnh/video sản phẩm và ảnh danh mục — server-side.** FE gửi multipart tới `POST /api/admin/products/{product}/media` (hoặc `POST /api/admin/uploads`); `UploadMediaRequest` kiểm tra mime + dung lượng (ảnh jpg/jpeg/png/webp ≤ 5 MB; video mp4/mov/webm ≤ 100 MB) rồi `MediaService` đẩy lên Cloudinary (`resource_type=auto`). File **đi qua** Laravel.
 - **Ảnh chèn trong rich-text mô tả sản phẩm — direct-to-Cloudinary.** FE lấy chữ ký tạm thời từ `POST /api/media/sign` rồi upload thẳng lên Cloudinary; file **không** qua server (xem `docs/13-fe-rich-text-editor.md`).
-- **File 3D `.glb`** hiện **không có luồng upload**; admin dán sẵn Cloudinary URL vào trường `product_variants.model_3d_url`.
+- **File 3D `.glb` — direct-to-R2 staging.** Admin xin presigned URL theo variant; browser `PUT` bytes thẳng lên key staging, rồi gửi token về BE để measure/confirm. Token hết hạn, gắn variant và phải được mark measured trước commit. Confirm khóa row variant, bake/remeasure output và consume token trong lock nên request đồng thời không double-confirm. R2 không chung transaction DB: rollback dùng compensating delete; cleanup external là best-effort.
 - Không có `POST /api/webhooks/cloudinary` (đã gỡ). Việc lưu URL vào DB do chính request upload server-side thực hiện, không phụ thuộc webhook.
 
 ---

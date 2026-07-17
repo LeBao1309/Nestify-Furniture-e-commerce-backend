@@ -345,6 +345,7 @@ voucher-listing endpoint; voucher CRUD is admin-only (see Admin/Vouchers).
 #### `POST /api/room-scenes` — Create a scene
 - **Auth:** Sanctum + verified
 - **Request:** `name: string, required, max:255` · `description: string, optional, max:1000` · `width, depth, height: numeric, required, min:0.01, max:999999.99` · `items: array, optional` with `items.*.variant_id: integer, required, exists:product_variants,id` and optional `position/rotation/scale` `{x,y,z}` per item
+- **Geometry enforcement:** every supplied scale component must equal identity within `±0.000001`; non-identity scale returns 422. The server does **not** clamp X/Z to room bounds, force Y=0, normalize rotation, detect overlap, or require a confirmed model. Those guards/warnings are client-side only, so a direct API caller can persist out-of-room geometry but cannot persist customer scale.
 - **Response:** `201` `{ "data": RoomSceneResource }`
 
 #### `GET /api/room-scenes/{id}` — Scene detail (owner only)
