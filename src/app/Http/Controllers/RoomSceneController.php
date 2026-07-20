@@ -17,6 +17,7 @@ use App\Services\RoomSceneService;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use App\Enums\ProductStatus;
 
 class RoomSceneController extends Controller
 {
@@ -57,6 +58,36 @@ class RoomSceneController extends Controller
                 'error' => ['code' => 'NOT_FOUND', 'message' => 'Phòng thiết kế không tồn tại.'],
             ], 404);
         }
+    }
+
+    public function review(int $id, Request $request): JsonResponse
+    {
+        $scene = $request->user()->roomScenes()->with('items.variant.product')->find($id);
+        if (! $scene) {
+            return response()->json(['error' => ['code' => 'NOT_FOUND', 'message' => 'Phòng thiết kế không tồn tại.']], 404);
+        }
+
+        $items = $scene->items->map(function ($item): array {
+            $variant = $item->variant;
+            $product = $variant?->product;
+            $purchasable = $variant !== null
+                && $variant->is_active
+                && $product?->status === ProductStatus::Active
+                && $variant->available_stock > 0;
+
+            return [
+                'placement_id' => $item->id,
+                'product_name' => $product?->name ?? 'Sản phẩm không còn tồn tại',
+                'variant_id' => $variant?->id,
+                'variant_name' => $variant?->name,
+                'price' => $variant ? (float) $variant->price : null,
+                'available_stock' => $variant?->available_stock ?? 0,
+                'purchasable' => $purchasable,
+                'reason' => $purchasable ? null : ($variant?->available_stock <= 0 ? 'out_of_stock' : 'unavailable'),
+            ];
+        });
+
+        return response()->json(['data' => ['scene_id' => $scene->id, 'items' => $items, 'can_continue' => $items->isNotEmpty() && $items->every(fn ($item) => $item['purchasable'])]]);
     }
 
     public function update(UpdateRoomSceneRequest $request, int $id): JsonResponse

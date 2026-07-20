@@ -102,6 +102,7 @@ Route::middleware(['auth:sanctum', 'verified'])->group(function () {
     Route::apiResource('room-scenes', RoomSceneController::class)->except(['index', 'show']);
     Route::get('room-scenes', [RoomSceneController::class, 'index']);
     Route::get('room-scenes/{id}', [RoomSceneController::class, 'show']);
+    Route::get('room-scenes/{id}/review', [RoomSceneController::class, 'review']);
     Route::post('room-scenes/{id}/share', [RoomSceneController::class, 'share']);
     Route::post('room-scenes/{id}/convert-to-order', [RoomSceneController::class, 'convertToOrder']);
     Route::post('room-scenes/{id}/add-to-cart', [RoomSceneController::class, 'addToCart']);
