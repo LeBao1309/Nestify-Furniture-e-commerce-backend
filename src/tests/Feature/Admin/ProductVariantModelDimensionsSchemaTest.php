@@ -67,6 +67,8 @@ class ProductVariantModelDimensionsSchemaTest extends TestCase
         $admin = (new AdminProductVariantResource($variant))->toArray($request);
 
         $this->assertSame('https://models.example.test/model.glb', $public['model_3d_url']);
+        $this->assertTrue($public['model_scale_confirmed']);
+        $this->assertFalse($public['model_variant_fidelity_confirmed']);
         $this->assertArrayNotHasKey('model_3d_key', $public);
         $this->assertArrayNotHasKey('model_scale_factor', $public);
         $this->assertArrayNotHasKey('width_cm', $public);
