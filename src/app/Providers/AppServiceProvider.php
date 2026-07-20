@@ -119,6 +119,16 @@ class AppServiceProvider extends ServiceProvider
             ];
         });
 
+        RateLimiter::for('room-draft-claim', function (Request $request) {
+            $token = (string) $request->header('X-Room-Draft-Token');
+
+            return [
+                // A bearer draft secret gets its own budget even when an attacker rotates accounts or IPs.
+                Limit::perMinute(5)->by('draft-token|'.hash('sha256', $token)),
+                Limit::perMinute(20)->by('draft-ip|'.$request->ip()),
+            ];
+        });
+
         // AI chat: expensive downstream LLM calls — cap per user to bound cost.
         RateLimiter::for('ai', function (Request $request) {
             return Limit::perMinute(15)->by($request->user()?->id ?: $request->ip());

@@ -66,8 +66,8 @@ Route::get('products/{slug}/reviews', [ReviewController::class, 'index']);
 
 Route::get('room-scenes/share/{token}', [RoomSceneController::class, 'showByToken']);
 Route::post('room-drafts', [RoomDraftController::class, 'store'])->middleware('throttle:30,1');
-Route::get('room-drafts/{token}', [RoomDraftController::class, 'show'])->middleware('throttle:60,1');
-Route::put('room-drafts/{token}', [RoomDraftController::class, 'update'])->middleware('throttle:30,1');
+Route::get('room-drafts/current', [RoomDraftController::class, 'show'])->middleware('throttle:60,1');
+Route::put('room-drafts/current', [RoomDraftController::class, 'update'])->middleware('throttle:30,1');
 
 Route::post('webhooks/payment/payos', [PaymentWebhookController::class, 'payos']);
 
@@ -111,7 +111,7 @@ Route::middleware(['auth:sanctum', 'verified'])->group(function () {
     Route::post('room-scenes/{id}/convert-to-order', [RoomSceneController::class, 'convertToOrder']);
     Route::post('room-scenes/{id}/add-to-cart', [RoomSceneController::class, 'addToCart']);
     Route::post('room-scenes/{id}/preview', [RoomSceneController::class, 'uploadPreview']);
-    Route::post('room-drafts/{token}/claim', [RoomDraftController::class, 'claim'])->middleware('throttle:20,1');
+    Route::post('room-drafts/claim', [RoomDraftController::class, 'claim'])->middleware('throttle:room-draft-claim');
 
     Route::post('ai/chat', [ChatbotController::class, 'chat'])->middleware('throttle:ai');
     Route::post('media/sign', [PaymentWebhookController::class, 'signMedia']);

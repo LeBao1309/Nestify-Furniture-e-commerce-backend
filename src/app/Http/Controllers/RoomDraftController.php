@@ -33,23 +33,24 @@ class RoomDraftController extends Controller
         return response()->json(['data' => ['token' => $token, 'expires_at' => now()->addDays(30)->toIso8601String()]], 201);
     }
 
-    public function show(string $token): JsonResponse
+    public function show(Request $request): JsonResponse
     {
-        $draft = $this->activeDraft($token);
+        $draft = $this->activeDraft($this->token($request));
 
         return response()->json(['data' => $this->presentDraft($draft)]);
     }
 
-    public function update(StoreRoomSceneRequest $request, string $token): JsonResponse
+    public function update(StoreRoomSceneRequest $request): JsonResponse
     {
-        $draft = $this->activeDraft($token);
+        $draft = $this->activeDraft($this->token($request));
         $draft->update(['payload' => $request->validated(), 'expires_at' => now()->addDays(30)]);
 
         return response()->json(['data' => ['expires_at' => $draft->expires_at->toIso8601String()]]);
     }
 
-    public function claim(Request $request, string $token): JsonResponse
+    public function claim(Request $request): JsonResponse
     {
+        $token = $this->token($request);
         $scene = DB::transaction(function () use ($request, $token) {
             $draft = RoomDraft::query()
                 ->where('token_hash', hash('sha256', $token))
@@ -75,6 +76,14 @@ class RoomDraftController extends Controller
             ->whereNull('claimed_at')
             ->where('expires_at', '>', now())
             ->firstOrFail();
+    }
+
+    private function token(Request $request): string
+    {
+        $token = (string) $request->header('X-Room-Draft-Token');
+        abort_unless((bool) preg_match('/^[A-Za-z0-9]{64}$/', $token), 404);
+
+        return $token;
     }
 
     private function presentDraft(RoomDraft $draft): array
