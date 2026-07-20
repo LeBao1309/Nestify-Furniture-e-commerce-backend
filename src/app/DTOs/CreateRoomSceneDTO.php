@@ -22,16 +22,21 @@ final readonly class CreateRoomSceneDTO
 
     public static function fromRequest(StoreRoomSceneRequest $request): self
     {
+        return self::fromArray($request->validated());
+    }
+
+    public static function fromArray(array $data): self
+    {
         return new self(
-            name:        $request->validated('name'),
-            description: $request->validated('description'),
-            width:       (float) $request->validated('width'),
-            depth:       (float) $request->validated('depth'),
-            height:      (float) $request->validated('height'),
-            wallBack:    (bool) $request->validated('wall_back', true),
-            wallLeft:    (bool) $request->validated('wall_left', true),
-            wallRight:   (bool) $request->validated('wall_right', true),
-            items:       array_map(self::flattenItem(...), $request->validated('items') ?? []),
+            name:        $data['name'],
+            description: $data['description'] ?? null,
+            width:       (float) $data['width'],
+            depth:       (float) $data['depth'],
+            height:      (float) $data['height'],
+            wallBack:    (bool) ($data['wall_back'] ?? true),
+            wallLeft:    (bool) ($data['wall_left'] ?? true),
+            wallRight:   (bool) ($data['wall_right'] ?? true),
+            items:       array_map(self::flattenItem(...), $data['items'] ?? []),
         );
     }
 
