@@ -56,7 +56,7 @@ RBAC: roles + permissions, nhiều role cho 1 user. Permission check qua middlew
 - Thêm variant vào giỏ, áp voucher, chọn địa chỉ, đặt hàng.
 - **Checkout = toàn bộ cart** — không checkout từng item riêng lẻ.
 - Cart xóa sau khi checkout thành công. Thiết kế từng nêu cleanup cart bỏ quên sau 90 ngày, nhưng scheduler hiện **không có job này**; cart tồn tại cho tới khi checkout/luồng nghiệp vụ xóa. **Needs human confirmation:** production có automation ngoài repo hay không.
-- `unit_price_snapshot` lưu giá lúc thêm vào giỏ → hiển thị badge "Giá thay đổi" nếu giá variant thay đổi sau đó (giá thanh toán vẫn là giá hiện tại).
+- `unit_price_snapshot` lưu giá lúc thêm vào giỏ → hiển thị badge "Giá thay đổi" nếu giá variant thay đổi sau đó và hiện là giá checkout dùng tính subtotal/order snapshot; tồn kho vẫn được reserve lại lúc tạo order.
 - **Shipping address snapshot tại thời điểm đặt** — bất biến dù user sau này xóa địa chỉ.
 - **Giá sản phẩm snapshot tại thời điểm mua** — bất biến dù giá thay đổi.
 - Một order có thể **retry thanh toán nhiều lần** nếu lần trước fail.

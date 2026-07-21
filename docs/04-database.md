@@ -181,7 +181,7 @@ SELECT * FROM products WHERE attributes @> '{"brand": "IKEA", "wood_type": "Sồ
 
 - `carts.user_id` UNIQUE — 1 user 1 cart active.
 - `cart_items` UNIQUE `(cart_id, variant_id)` — cùng variant trong cart chỉ có 1 dòng, quantity cộng dồn.
-- `cart_items.unit_price_snapshot DECIMAL(12,2)` — giá variant tại thời điểm thêm vào giỏ. Dùng để hiển thị badge "Giá tăng" / "Giá giảm" trên cart UI so với giá hiện tại. Không ảnh hưởng giá thanh toán — checkout luôn dùng giá hiện tại của variant.
+- `cart_items.unit_price_snapshot DECIMAL(12,2)` — giá variant tại thời điểm thêm vào giỏ. Dùng để hiển thị badge "Giá tăng" / "Giá giảm" so với giá hiện tại **và** là giá `OrderService::create` dùng tính subtotal/order-item snapshot; checkout hiện không đọc lại giá variant live. Stock vẫn được kiểm tra/reserve lại atomically lúc tạo order, nên price snapshot không đồng nghĩa giữ hàng.
 
 Sau checkout: xóa `cart_items`, giữ `carts` record.
 

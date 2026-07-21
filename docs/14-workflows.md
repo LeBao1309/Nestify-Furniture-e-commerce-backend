@@ -72,7 +72,7 @@ sequenceDiagram
 ### 1.5. Quên / đặt lại mật khẩu (KHÁC verify email — cái này CÓ token ký + TTL)
 - `POST /auth/forgot-password` → `Password::sendResetLink` (**Laravel Password broker** chuẩn) gửi mail chứa token đặt lại. Không lộ email tồn tại hay không (trả 200 chung).
 - `POST /auth/reset-password` `{email, token, password}` → `Password::reset` kiểm token trong bảng `password_reset_tokens`. **Token hết hạn sau 60'** (`config/auth.php` `passwords.users.expire=60`) + throttle 60s. Đặt lại xong → **xoá toàn bộ Sanctum token** của user (`$user->tokens()->delete()`) để đá mọi phiên cũ.
-- ⚠️ Đây mới là luồng có "**TTL 60'**"; verify email (1.2) thì **không** — đừng nhầm 2 cái khi phản biện.
+- Cả hai luồng đều có TTL 60 phút nhưng **khác cơ chế và kho lưu**: verify email dùng HMAC stateless trên `id|email|expires` với `APP_KEY`; reset password dùng token do Laravel broker phát và đối chiếu qua `password_reset_tokens`. Không dùng token/cách verify của luồng này thay cho luồng kia.
 
 ### 1.6. Profile / mật khẩu
 - `PATCH /auth/profile`: đổi tên; đổi mật khẩu **bắt `current_password`** (chống chiếm phiên); mật khẩu mới chỉ đổi khi có nhập.
@@ -108,7 +108,7 @@ sequenceDiagram
 
 **Actor:** Customer. **Entry:** `POST /cart/items`, `PATCH/DELETE /cart/items/{id}`, `POST /cart/apply-voucher`.
 
-- Thêm variant vào cart → lưu **`unit_price_snapshot`** (giá lúc thêm). Nếu giá variant đổi sau đó → FE hiện badge "Giá thay đổi" (giá thanh toán vẫn là giá hiện tại lúc đặt).
+- Thêm variant vào cart → lưu **`unit_price_snapshot`** (giá lúc thêm). Nếu giá variant đổi sau đó → FE hiện badge "Giá thay đổi"; checkout hiện tính tiền theo snapshot này, không tự đổi sang giá live.
 - **Voucher** (`ApplyVoucher` action): 2 loại percentage (có max cap) / fixed; có ngưỡng min order; giới hạn tổng lượt dùng toàn hệ thống + lượt/user.
 
 > **Phản biện:** Vì sao snapshot giá ở cart? Để minh bạch với khách khi giá biến động, nhưng không "khóa" giá (tránh lạm dụng). Chống race khi nhiều người dùng cùng voucher → atomic UPDATE lúc consume (xem §5).
@@ -116,7 +116,7 @@ sequenceDiagram
 ### 3.1 Cơ chế thật, chốt chặn và khoảng hở
 
 - `CartService::getOrCreate` dùng một cart bền vững cho mỗi user. `addItem` chỉ nhận variant active, tính `available_stock = stock_quantity - reserved_quantity`, từ chối số lượng sau khi gộp nếu vượt phần còn bán được, rồi `updateOrCreate` theo `(cart_id, variant_id)`. Nếu item đến từ Room Planner, `room_scene_id` chỉ là provenance; cùng variant vẫn gộp thành một dòng nên provenance cuối cùng có thể bị ghi đè. `updateItem` lặp lại kiểm tra tồn; `removeItem`/`updateItem` đều scope qua cart của user nên không sửa được dòng của người khác.
-- Giá trong cart có hai vai trò khác nhau: `unit_price_snapshot` ghi giá lúc thêm để cảnh báo biến động, còn checkout đọc lại giá variant hiện hành khi tạo snapshot order. **Không có reservation khi thêm cart**: kiểm tra cart chỉ là ảnh chụp tức thời; nhiều khách vẫn có thể cùng thấy đủ hàng. Chốt chống oversell thật nằm ở `ReserveInventory` trong transaction tạo order.
+- `unit_price_snapshot` vừa là mốc để UI báo giá variant đã thay đổi, vừa là giá đầu vào mà `OrderService::create` dùng tính subtotal/order snapshot. Checkout **không đọc lại giá variant hiện hành**; vì vậy thay đổi giá sau khi item đã vào cart không tự đổi số tiền của dòng đó. Đây chỉ là price snapshot, không phải stock lock: **không có reservation khi thêm cart**, nhiều khách vẫn có thể cùng thấy đủ hàng; chốt chống oversell thật nằm ở `ReserveInventory` trong transaction tạo order.
 - `ApplyVoucher` chuẩn hoá code, chỉ chấp nhận voucher active, đúng cửa sổ `starts_at/expires_at`, đạt `min_order_amount`, chưa vượt global `usage_limit` và per-user limit. Percentage tính trên subtotal và bị chặn bởi `max_discount_amount`; fixed bị chặn không cho discount lớn hơn subtotal. `applyVoucher` chỉ trả phép tính, **không consume lượt**; `ConsumeVoucher` mới lock/cập nhật trong order transaction, nên voucher có thể hợp lệ khi xem cart nhưng thất bại lúc checkout nếu người khác dùng hết trước.
 - `clearAfterCheckout` xoá item sau khi order, nhưng rollback cùng transaction nếu reserve/snapshot/consume voucher thất bại. Client có `stockShortfall` để disable/giải thích sớm; đó là UX, không thay thế server validation.
 
@@ -590,7 +590,7 @@ Toàn bộ ở `app/Actions/`. **Không đọc-rồi-ghi** — mỗi thao tác l
 | 2 | `OrderService::create` (mọi item) | **giữ chỗ** | `ReserveInventory` | luôn khi tạo đơn |
 | 3 | `OrderService::create` (COD) | **bán đứt ngay** | `CommitInventory` | `payment_method=cod` (đơn vào thẳng `processing`) |
 | 4 | `PaymentService::recordTransaction` (webhook/reconcile success) | **bán đứt** | `CommitInventory` | chỉ khi `$updated>0` (đơn vừa từ PendingPayment→Paid) |
-| 5 | `OrderService::cancel` (owner) | nhả/cộng | `Release` **hoặc** `Restock` | chỉ đơn `PendingPayment` (owner) |
+| 5 | `OrderService::cancel` (owner) | nhả/cộng | `Release` **hoặc** `Restock` | owner; `PendingPayment` release, `Paid/Processing` restock; chặn từ `Shipped` |
 | 6 | `OrderService::transition` (admin huỷ) | nhả/cộng | `Release` **hoặc** `Restock` | khi chuyển sang `cancelled` |
 | 7 | `ReleaseExpiredReservations` (cron 5') | nhả giữ chỗ | `ReleaseInventory` | đơn `PendingPayment` quá **30'** |
 | 8 | `PaymentService::refund` (full) | cộng lại | `RestockInventory` | hoàn **toàn phần** đơn đang `Paid` |
@@ -622,7 +622,7 @@ foreach ($order->items as $item) {
 }
 if ($order->voucher_id) ReleaseVoucher(...);  // luôn hoàn lượt dùng voucher
 ```
-- **Owner huỷ** (`cancel`): chỉ cho `PendingPayment` (→ luôn nhánh Release) + kiểm sở hữu (403 nếu không phải chủ) + 422 nếu đơn đã qua pending.
+- **Owner huỷ** (`cancel`): kiểm owner trước (403 nếu sai); cho `PendingPayment`, `Paid`, `Processing`, nhưng chặn `Shipped/Delivered/Cancelled` bằng 422. Pending chỉ release reservation; Paid/Processing đã commit nên restock. Nếu có captured PayOS payment, service ghi full refund nội bộ và báo admin hoàn tiền tay; COD không có Payment row để refund.
 - **Admin huỷ** (`transition`): theo bảng chuyển trạng thái hợp lệ; đơn `Paid/Processing` → Restock. Ghi `audit_logs` (`order.status_transition`).
 - **Hết hạn 30'** (`ReleaseExpiredReservations`, cron mỗi 5'): `chunkById(100)` chỉ quét ID ứng viên `Order::expired()`. Trong transaction, action đọc lại đơn bằng `lockForUpdate`, rồi kiểm tra lại trạng thái vẫn đúng `pending_payment` và tuổi vẫn quá 30 phút **sau khi có khóa**; chỉ tiến trình thắng khóa mới Release từng item + nhả voucher + set `cancelled`. Tiến trình thứ hai hoặc reconciliation đã đổi sang `paid` sẽ bỏ qua trước mọi side effect. `withoutOverlapping()` chặn chồng lịch cùng scheduler; row lock + re-check mới là bảo vệ giữa nhiều host.
 - **Refund toàn phần**: là **điểm restock của luồng thanh toán** — full refund vừa cộng stock vừa set `cancelled` (nên KHÔNG restock 2 lần); partial refund chỉ ghi tiền, không đụng kho.
