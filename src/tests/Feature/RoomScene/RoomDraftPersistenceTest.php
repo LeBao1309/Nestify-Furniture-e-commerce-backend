@@ -29,6 +29,23 @@ class RoomDraftPersistenceTest extends TestCase
             ->assertJsonPath('data.width', 4);
     }
 
+    public function test_draft_token_transport_uses_the_header_and_not_the_url_path(): void
+    {
+        $token = $this->postJson('/api/room-drafts', $this->payload())->json('data.token');
+        $updatedPayload = [...$this->payload(), 'name' => 'Phòng đã chỉnh'];
+
+        $this->putJson("/api/room-drafts/{$token}", $updatedPayload)->assertNotFound();
+
+        $this->withHeader('X-Room-Draft-Token', $token)
+            ->putJson('/api/room-drafts/current', $updatedPayload)
+            ->assertOk();
+
+        $this->withHeader('X-Room-Draft-Token', $token)
+            ->getJson('/api/room-drafts/current')
+            ->assertOk()
+            ->assertJsonPath('data.name', 'Phòng đã chỉnh');
+    }
+
     public function test_customer_claims_a_draft_once_and_receives_a_saved_room(): void
     {
         $user = User::factory()->create(['email_verified_at' => now()]);
