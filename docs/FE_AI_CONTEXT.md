@@ -273,6 +273,7 @@ voucher-listing endpoint; voucher CRUD is admin-only (see Admin/Vouchers).
 - **Auth:** Sanctum + verified
 - **Request:** `variant_id: integer, required, exists:product_variants,id` · `notify_on_restock: boolean, optional`
 - **Response:** `201` `{ "data": WishlistItemResource }`
+- **Idempotency:** one item per `(wishlist, product)`; posting another variant of an already-saved product updates the existing item's `variant_id` instead of inserting a duplicate.
 
 #### `DELETE /api/wishlist/items/{id}` — Remove a wishlist item
 - **Auth:** Sanctum + verified (own)

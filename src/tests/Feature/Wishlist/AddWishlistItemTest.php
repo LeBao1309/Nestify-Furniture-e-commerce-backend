@@ -89,6 +89,41 @@ class AddWishlistItemTest extends TestCase
         $this->assertDatabaseCount('wishlist_items', 1);
     }
 
+    public function test_adding_same_product_again_updates_the_saved_variant(): void
+    {
+        $user = User::factory()->verified()->create();
+        $initialLowest = ProductVariant::factory()->create(['price' => 100000]);
+        $newLowest = ProductVariant::factory()->create([
+            'product_id' => $initialLowest->product_id,
+            'price' => 200000,
+        ]);
+
+        $this->actingAs($user)
+            ->postJson('/api/wishlist/items', ['variant_id' => $initialLowest->id])
+            ->assertCreated();
+
+        // A catalog price change makes the other active variant deterministic-lowest.
+        $initialLowest->update(['price' => 300000]);
+        $newLowest->update(['price' => 50000]);
+        $deterministicVariant = ProductVariant::query()
+            ->where('product_id', $initialLowest->product_id)
+            ->where('is_active', true)
+            ->orderBy('price')
+            ->orderBy('id')
+            ->firstOrFail();
+
+        $this->actingAs($user)
+            ->postJson('/api/wishlist/items', ['variant_id' => $deterministicVariant->id])
+            ->assertCreated()
+            ->assertJsonPath('data.variant.id', $newLowest->id);
+
+        $this->assertDatabaseCount('wishlist_items', 1);
+        $this->assertDatabaseHas('wishlist_items', [
+            'product_id' => $initialLowest->product_id,
+            'variant_id' => $newLowest->id,
+        ]);
+    }
+
     // ─── Validation ──────────────────────────────────────────────────────────
 
     public function test_add_item_fails_when_variant_id_missing(): void

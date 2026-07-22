@@ -202,7 +202,7 @@ sequenceDiagram
 
 **Actor:** Customer. **Entry:** `POST /wishlist/items`, `POST /wishlist/items/{id}/move-to-cart`, `PATCH .../{id}` (`notify_on_restock`).
 
-- **Thêm:** `WishlistService::addItem` = `updateOrCreate` (idempotent), `notify_on_restock` mặc định **true**. Thêm được **cả khi hết hàng** (khác cart) — wishlist là "để dành".
+- **Thêm:** `WishlistService::addItem` dùng atomic database `upsert` theo `(wishlist_id, product_id)`; add lại cùng product cập nhật `variant_id` hiện hành, không nhân đôi kể cả khi request đồng thời. `notify_on_restock` mặc định **true**. Thêm được **cả khi hết hàng** (khác cart) — wishlist là "để dành".
 - **Move-to-cart:** `moveToCart` trong `DB::transaction` → gọi `cartService->addItem` (**validate `available_stock`**, thiếu hàng ném `InsufficientStockException`) → xoá wishlist item. Lỗi thì rollback (không mất item).
 - **Báo hàng về:** `notify_on_restock=true` → khi variant chuyển **available ≤0 → >0** thì `ProductVariantObserver::updated` dispatch **`VariantRestocked`** → `SendRestockNotifications` mail mọi user có wishlist item đó bật cờ.
   - ⚠️ **Chỉ bắn khi `stock_quantity` đổi qua Eloquent save** (`wasChanged('stock_quantity')`) — tức **admin nhập kho tay** (sửa variant). 4 Action tồn kho ở luồng đơn dùng `DB::update` thô (§13) nên **KHÔNG** trigger observer → không spam mail khi chỉ reserve/commit/release trong lúc mua-bán. Điều kiện tính trên **available** (`stock−reserved`), không chỉ `stock`.

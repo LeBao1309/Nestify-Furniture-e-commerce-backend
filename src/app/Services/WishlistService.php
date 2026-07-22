@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Models\ProductVariant;
 use App\Models\User;
 use App\Models\Wishlist;
 use App\Models\WishlistItem;
@@ -27,11 +28,27 @@ class WishlistService
         ]);
 
         $wishlist = Wishlist::firstOrCreate(['user_id' => $user->id]);
+        $variant = ProductVariant::query()->findOrFail($variantId);
 
-        $item = $wishlist->items()->firstOrCreate(
-            ['variant_id' => $variantId],
-            ['notify_on_restock' => $notifyOnRestock, 'added_at' => now()],
+        $timestamp = now();
+
+        WishlistItem::query()->upsert(
+            [[
+                'wishlist_id' => $wishlist->id,
+                'product_id' => $variant->product_id,
+                'variant_id' => $variant->id,
+                'notify_on_restock' => $notifyOnRestock,
+                'added_at' => $timestamp,
+                'created_at' => $timestamp,
+                'updated_at' => $timestamp,
+            ]],
+            ['wishlist_id', 'product_id'],
+            ['variant_id', 'notify_on_restock', 'added_at', 'updated_at'],
         );
+
+        $item = $wishlist->items()
+            ->where('product_id', $variant->product_id)
+            ->firstOrFail();
 
         return $item->load('variant.product.media');
     }
