@@ -199,11 +199,16 @@ chế đang chạy. **Needs human confirmation:** production có external cron r
 
 ### `wishlist_items`
 
-- `variant_id` FK `product_variants` — wishlist theo variant cụ thể (user chọn màu/chất liệu trước khi wishlist).
-- UNIQUE(`wishlist_id`, `variant_id`) — mỗi variant chỉ 1 lần trong wishlist.
+- `product_id` FK `products`, UNIQUE(`wishlist_id`, `product_id`) — mỗi sản phẩm chỉ có 1 dòng trong wishlist.
+- `variant_id` FK `product_variants` — biến thể hiện đang được lưu; add lại cùng product sẽ cập nhật tham chiếu này thay vì tạo dòng thứ hai.
 - `notify_on_restock BOOLEAN DEFAULT TRUE` — khi variant về hàng (`stock_quantity - reserved_quantity > 0`), gửi email thông báo cho user.
 - `added_at TIMESTAMP DEFAULT NOW()` — ngày thêm, hiển thị trên UI.
 - Không có expiry — wishlist tồn tại vô thời hạn cho đến khi user tự xóa.
+
+Migration cutover `2026_07_22_000001`: backfill `product_id` qua `variant_id`; nếu dữ liệu cũ có nhiều
+variant cùng product thì giữ dòng được thêm gần nhất (tie-break bằng `id`) trước khi đổi unique key.
+Rollback phục hồi unique theo variant và bỏ `product_id`; các dòng trùng product đã được gộp không thể
+tự khôi phục, vì vậy cần backup trước khi chạy trên production. User vận hành migration production.
 
 **Phân biệt Cart vs Wishlist:**
 

@@ -15,6 +15,7 @@ class OrderItemResource extends JsonResource
             'id'               => $this->id,
             'variant_id'       => $this->variant_id,
             'variant_snapshot' => $this->variant_snapshot,
+            'room'             => $this->room_snapshot,
             'quantity'         => $this->quantity,
             'unit_price'       => (float) $this->unit_price,
             'subtotal'         => (float) $this->unit_price * $this->quantity,

@@ -273,6 +273,7 @@ voucher-listing endpoint; voucher CRUD is admin-only (see Admin/Vouchers).
 - **Auth:** Sanctum + verified
 - **Request:** `variant_id: integer, required, exists:product_variants,id` · `notify_on_restock: boolean, optional`
 - **Response:** `201` `{ "data": WishlistItemResource }`
+- **Idempotency:** one item per `(wishlist, product)`; posting another variant of an already-saved product updates the existing item's `variant_id` instead of inserting a duplicate.
 
 #### `DELETE /api/wishlist/items/{id}` — Remove a wishlist item
 - **Auth:** Sanctum + verified (own)
@@ -333,9 +334,9 @@ voucher-listing endpoint; voucher CRUD is admin-only (see Admin/Vouchers).
 > On `PATCH`, sending `items`
 > **replaces** all placed items (delete + recreate) — the editor state is the source of truth, no per-item diff. Which products
 > are placeable is driven by **`model_3d_url`** on `ProductVariantResource`: only variants with a real `.glb` show in the catalog
-> tray (`GET /products` already eager-loads active variants). The planner's **"Thêm vào giỏ"** saves the scene then calls
-> **add-to-cart** (Planner→Cart handoff). **List**, **share** (`/share`, `share/{token}`) and
-> **convert-to-order** exist on the BE but are **not yet consumed by the FE** (deferred past MVP).
+> tray (`GET /products` already eager-loads active variants). The planner's sole commerce exit reviews availability, then
+> calls **add-to-cart**. List/share and guest-draft resume are consumed by the current FE; convert-to-order remains available
+> for older clients but is not the storefront commerce path.
 
 #### `GET /api/room-scenes` — List the user's own scenes (offset pagination)
 - **Auth:** Sanctum + verified
@@ -389,6 +390,15 @@ voucher-listing endpoint; voucher CRUD is admin-only (see Admin/Vouchers).
 - **Request:** none
 - **Response:** `200` `{ "data": CartResource, "meta": { "skipped": string[] } }` — adds each placed item (aggregating duplicate placements into `quantity` by variant) tagged with this scene so each line's `room` field is populated. Does **not** clear the cart (unlike convert-to-order). **Best-effort:** items whose stock is insufficient are skipped and their product names returned in `meta.skipped` (the rest still go in); `meta.skipped: []` means everything was added.
 - **Errors:** `404 NOT_FOUND` (scene missing or not owned)
+
+#### Guest room drafts — continue across authentication/devices
+
+- `POST /api/room-drafts` — public; accepts the same payload as scene create and returns `201 {data:{token,expires_at}}`. Token is 64 alphanumeric characters, returned once; only its SHA-256 hash is stored. Draft expires after 30 days.
+- `GET /api/room-drafts/current` — public; send `X-Room-Draft-Token: <token>`. Returns a scene-shaped draft with current variant display data. The token is kept out of the request URL so normal access logs do not capture it.
+- `PUT /api/room-drafts/current` — public; same header and scene payload. Refreshes the 30-day expiry.
+- `POST /api/room-drafts/claim` — Sanctum + verified; same header. Creates an owned Room Scene and invalidates the draft in one transaction. One-shot: a second claim returns 404.
+- Claim abuse limits: 5 attempts/minute per token hash and 20 attempts/minute per IP, in addition to the global API limiter.
+- `404` is used for malformed, expired, claimed, or unknown secrets so the API does not disclose which condition applied.
 
 ---
 

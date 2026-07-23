@@ -17,6 +17,10 @@ class ProductVariantResource extends JsonResource
             'price'           => (float) $this->price,
             'available_stock' => $this->available_stock, // accessor: stock_quantity - reserved_quantity
             'model_3d_url'    => $this->model_3d_url,
+            // Public booleans communicate decision confidence without exposing
+            // storage keys or internal model-processing metadata.
+            'model_scale_confirmed' => $this->model_scaled_at !== null,
+            'model_variant_fidelity_confirmed' => false,
             'is_active'       => $this->is_active,
             // Parent product context — present when `product` is eager-loaded
             // (cart/wishlist queries). Lets the storefront show a thumbnail,
