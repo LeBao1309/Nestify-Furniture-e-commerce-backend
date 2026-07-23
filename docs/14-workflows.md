@@ -4,7 +4,7 @@
 > teammate đọc, hiểu hệ thống, và **phản biện** (trả lời câu hỏi hội đồng).
 > **Cách đọc mỗi mục:** *Actor → Entry point → Luồng qua các tầng → Side-effect/Event →
 > Lỗi → **Điểm phản biện*** (vì sao thiết kế thế, câu hỏi hay bị hỏi).
-> **Last updated:** 2026-07-17 · **See also:** [`03-architecture.md`](03-architecture.md), [`06-api.md`](06-api.md), [`04-database.md`](04-database.md), [`12-payment.md`](12-payment.md), [`11-ai-rag.md`](11-ai-rag.md).
+> **Last updated:** 2026-07-22 (xác minh code toàn bộ purchase lifecycle + thêm ngân hàng câu hỏi phản biện) · **See also:** [`03-architecture.md`](03-architecture.md), [`06-api.md`](06-api.md), [`04-database.md`](04-database.md), [`12-payment.md`](12-payment.md), [`11-ai-rag.md`](11-ai-rag.md), [`defense-question-bank.md`](defense-question-bank.md).
 
 ---
 
@@ -68,39 +68,175 @@ sequenceDiagram
 - Sai email/mật khẩu → 401. Tài khoản `Archived` (khoá) → **403 `ACCOUNT_INACTIVE`** (xem §13b).
 - **Chưa verify VẪN đăng nhập được** (trả token) — để gọi resend & verify; chặn nằm ở route `verified`, không ở login.
 - Xoá token cũ cùng tên trước khi cấp token mới (1 phiên/thiết-bị-loại). Rate-limit `auth` = 5/phút theo `email+ip` + 20/phút theo `ip`.
-
 ### 1.5. Quên / đặt lại mật khẩu (KHÁC verify email — cái này CÓ token ký + TTL)
-- `POST /auth/forgot-password` → `Password::sendResetLink` (**Laravel Password broker** chuẩn) gửi mail chứa token đặt lại. Không lộ email tồn tại hay không (trả 200 chung).
-- `POST /auth/reset-password` `{email, token, password}` → `Password::reset` kiểm token trong bảng `password_reset_tokens`. **Token hết hạn sau 60'** (`config/auth.php` `passwords.users.expire=60`) + throttle 60s. Đặt lại xong → **xoá toàn bộ Sanctum token** của user (`$user->tokens()->delete()`) để đá mọi phiên cũ.
-- Cả hai luồng đều có TTL 60 phút nhưng **khác cơ chế và kho lưu**: verify email dùng HMAC stateless trên `id|email|expires` với `APP_KEY`; reset password dùng token do Laravel broker phát và đối chiếu qua `password_reset_tokens`. Không dùng token/cách verify của luồng này thay cho luồng kia.
+
+**Forgot password:** `POST /auth/forgot-password` → `PasswordResetController::sendLink` → `Password::sendResetLink` (Laravel Password broker chuẩn). Gửi mail chứa token đặt lại. Không lộ email tồn tại hay không (trả 200 chung). Rate limit: `throttle:auth`.
+**Reset password:** `POST /auth/reset-password {email, token, password}` → `PasswordResetController::reset` → `Password::reset` kiểm token trong bảng `password_reset_tokens`.
+- **Token hết hạn sau 60'** (`config/auth.php` `passwords.users.expire=60`).
+- **Throttle 60s** (`throttle:60,1` ở route).
+- **Side effect:** Đặt lại xong → `$user->tokens()->delete()` (xoá toàn bộ Sanctum token) → đá mọi phiên cũ.
+- **Khác với verify email:** Verify dùng HMAC stateless trên `id|email|expires` với `APP_KEY`; reset dùng token do Laravel broker phát và đối chiếu qua `password_reset_tokens`. Không dùng token/cách verify của luồng này thay cho luồng kia.
+- **FE:** `ForgotPasswordPage` → form email → luôn nhận 200. `ResetPasswordPage` → đọc token từ query param → form password mới + confirm → thành công redirect `/login`.
+- **Code evidence:** `PasswordResetController.php`, `config/auth.php`, route `POST /auth/forgot-password` + `POST /auth/reset-password`. Middleware: `throttle:auth`.
 
 ### 1.6. Profile / mật khẩu
 - `PATCH /auth/profile`: đổi tên; đổi mật khẩu **bắt `current_password`** (chống chiếm phiên); mật khẩu mới chỉ đổi khi có nhập.
+
+### 1.7 GET /auth/me - Lấy thông tin người dùng hiện tại (A7)
+**Trigger:** FE page load hoặc auth store hydration.
+**Route:** `GET /auth/me`, middleware `auth:sanctum` + `verified`.
+**Controller:** `LoginController::me` -> user->load('roles.permissions') -> UserResource.
+**Response:** `{data: {id, name, email, email_verified_at, status, roles[{name, permissions[{slug}]}]}}`.
+**Security:** Không serialize `password`. Token revoked/expired -> 401.
+**Code evidence:** `LoginController.php:44-49`, `UserResource.php`, `User.php:44-65`.
 
 > **Phản biện (nói thật khi bị hỏi):** (1) **Verify email dùng HMAC ký + TTL 60'** (`hash_hmac(sha256, id|email|expires, APP_KEY)`): không biết APP_KEY thì không forge được link, và link hết hạn sau 60'. *(Bản đầu dùng `sha1(email)` không ký/không hạn — đã vá 2026-07-04 vì email không bí mật thì ai cũng tự dựng được link.)* Cùng ý tưởng Laravel signed URL nhưng tự implement để hợp mô hình SPA (link về FE, FE forward params). (2) Vì sao cấp token ngay lúc đăng ký thay vì bắt verify trước? UX mượt; rủi ro chặn ở tầng route `verified` (không mua được khi chưa verify) nên vẫn an toàn nghiệp vụ. (3) Vì sao mail best-effort + queued? Đăng ký đã commit; mail hỏng không được làm hỏng việc tạo tài khoản. (4) `hash_equals` thay vì `==`? Timing-safe. (5) Token lưu **hash** phía server (Sanctum), không plaintext.
 
 ---
 
-## 2. Catalog (duyệt sản phẩm)
+## 2. Catalog (duyệt sản phẩm) — CHI TIẾT TỪNG OPERATION
 
 **Actor:** Guest+. **Entry:** `GET /products`, `GET /products/{slug}`, `GET /categories`.
 
-- **Entry:** `GET /products` → `ProductService::list(ProductFilterDTO)` → **cursor pagination** (`cursorPaginate` — hợp infinite-scroll storefront). Chi tiết bộ lọc (mỗi cái độc lập, cộng dồn):
-  | Filter | Cài đặt |
-  |---|---|
-  | `category` | `whereHas('category', slug=?)` |
-  | `brand` | JSONB containment `attributes @> '{"brand":..}'` (dùng GIN index) |
-  | `wood_type` | `attributes->>'wood_type' = ?` |
-  | `price_min`/`price_max` | `whereHas('variants', active & price >=/<= ?)` — lọc theo **giá variant thật** |
-  | `search` | **`search_vector @@ websearch_to_tsquery('simple', ?)`** — dùng `websearch_to_tsquery` (KHÔNG `to_tsquery`) để nhận chuỗi người dùng tự do mà không crash cú pháp |
-- **Sort:** cú pháp `-field`=desc / `field`=asc; chỉ nhận **whitelist** cột (`name`,`created_at`,`price`). `price`/`base_price` map sang cột **denormalized `products.min_price`** (không sort trên bảng variant) → keyset cursor ổn định. Ngoài whitelist → mặc định `created_at desc`.
-- **`min_price` đồng bộ thế nào:** `ProductVariantObserver::saved/deleted` gọi `Product::refreshMinPrice()` (= `min(price)` các variant `is_active`, update **không bắn event** tránh đệ quy). Nên sort/hiển thị giá luôn khớp variant active rẻ nhất.
-- **Best-sellers:** `ProductService::bestSellers` xếp theo **số lượng bán thật** (tổng qty trên order `paid/processing/shipped/delivered`), inner join loại item có variant đã xoá, chỉ product active.
-- **Cấu trúc dữ liệu:** **Category** (2 cấp) → **Product** → **Variant** (đơn vị bán: SKU, giá, tồn kho, model 3D). `attributes` JSONB ở cả product (style/brand/wood_type) và variant (color/size) cho **faceted filter**. Biến thể Shopify-style: `products.variant_options` định nghĩa option, `product_variants.attributes` map `{option: label}` (xem `use-cases-and-erd.md`).
+### 2.1 Danh sách sản phẩm (L1) — `GET /products`
 
-> **Phản biện:** (1) Vì sao JSONB + GIN thay vì bảng EAV? Linh hoạt thêm thuộc tính không migrate, GIN đủ nhanh cho faceted ở quy mô đồ án. (2) Vì sao sort giá qua `min_price` denormalized thay vì join min(variant.price)? Để cursor keyset trên **1 cột index được** (join-aggregate không keyset ổn định) — sync bằng observer. (3) Vì sao `websearch_to_tsquery`? Nhận input thô của người dùng (dấu cách, "or", cụm) không ném lỗi cú pháp như `to_tsquery`. Giá hiển thị = `min(price)` các variant active.
+**Trigger:** `CategoryPage` load hoặc infinite scroll. **FE:** `useInfiniteProducts(filters)` → `useCursorQuery` → `catalogApi.getProducts({category, brand, woodType, priceMin, priceMax, sort, cursor, limit, search})`.
 
-> **⚠️ Bẫy test jsonb (Postgres):** cột `jsonb` của Postgres **KHÔNG bảo toàn thứ tự key** trong object — nó chuẩn hoá lại (key ngắn trước, vd `hex` trước `label`). Khi test so sánh dữ liệu đọc lại từ cột jsonb **phải dùng `assertEquals` (`==`, bỏ qua thứ tự key), KHÔNG `assertSame` (`===`)**. SQLite (runbook test local) giữ nguyên thứ tự chèn nên bug **chỉ lộ trên CI/Postgres** → dễ "xanh local, đỏ CI". Thứ tự **phần tử mảng** (list) thì jsonb vẫn giữ.
+**API:** `GET /products?filter[category]=&filter[brand]=&filter[wood_type]=&filter[price_min]=&filter[price_max]=&filter[search]=&sort=&cursor=&limit=` (public, không auth).
+
+**Controller:** `ProductController::index` → `ProductFilterDTO::fromRequest($request)` → `ProductService::list($dto)`.
+
+**Service — ProductService::list (code: `ProductService.php:23-89`):**
+```php
+$query = Product::active()
+    ->with(['category', 'variants'=>active(), 'media'=>orderBy('sort_order')->limit(1)]);
+
+// Filter: category → whereHas('category', slug=?)
+// Filter: brand → attributes @> '{"brand":...}' (JSONB containment, GIN index)
+// Filter: woodType → attributes->>'wood_type' = ?
+// Filter: priceMin/Max → whereHas('variants', active & price >=/<= ?)
+// Search: search_vector @@ websearch_to_tsquery('simple', ?)  (GIN index, không crash cú pháp)
+// Sort: whitelist {created_at, name, slug, price→min_price, base_price→min_price}; default created_at DESC
+return $query->cursorPaginate($dto->limit);
+```
+
+**DB reads:** `products` (active, với GIN index `search_vector` + `attributes`), `categories`, `product_variants` (active). `min_price` denormalized được observer sync.
+
+**Response:** `{data: ProductResource[], meta: {pagination: {next_cursor, has_more, limit}}}`.
+
+**Pagination:** Cursor (không offset) — mỗi page trả `next_cursor`. FE gửi cursor để lấy page tiếp. Keyset dựa trên cột sort + `id` (fallback unique key). Limit: max 100/item.
+
+**FE state:** `useInfiniteQuery` nối page result. `queryKey` thay đổi theo filter → tự refetch. Loading: spinner/skeleton. Empty: hiện "Không tìm thấy sản phẩm".
+
+**Failure:** Lỗi mạng → retry 1 lần (TanStack default). Filter không hợp lệ → bỏ qua (không crash). Sort ngoài whitelist → fallback `created_at DESC`.
+
+**Concurrency:** Không áp dụng (read-only). Kết quả có thể stale ngay sau response (variant bị archive/đổi giá).
+
+**Security:** Public endpoint — không auth, không rate limit đặc biệt.
+
+### 2.2 Best sellers (L2) — `GET /products/best-sellers`
+
+**Trigger:** `HomePage` load. **FE:** `useBestSellers(limit=8)` → `catalogApi.getBestSellers({limit})`.
+
+**API:** `GET /products/best-sellers?limit=` (public, limit clamp 1–24).
+
+**Service — ProductService::bestSellers (code: `ProductService.php:100-134`):**
+```sql
+SELECT product_variants.product_id, SUM(order_items.quantity) as sold
+FROM order_items
+JOIN orders ON orders.id = order_items.order_id
+JOIN product_variants ON product_variants.id = order_items.variant_id
+WHERE orders.status IN (paid, processing, shipped, delivered)
+GROUP BY product_variants.product_id
+ORDER BY sold DESC
+LIMIT ?
+```
+Sau đó load `Product::active()->whereIn(id, $orderedIds)` với eager-load category + variants + media, rồi sort theo thứ tự ranking.
+
+**DB reads:** `order_items`, `orders`, `product_variants`, `products`. INNER JOIN → loại variant đã xóa.
+
+**Response:** `{data: ProductResource[]}` (không pagination).
+
+### 2.3 Chi tiết sản phẩm (L3) — `GET /products/{slug}`
+
+**Trigger:** `ProductPage` load. **FE:** `useProduct(slug)` → `catalogApi.getProduct(slug)`.
+
+**API:** `GET /products/{slug}` (public).
+
+**Service — ProductService::findBySlug (code: `ProductService.php:141-153`):**
+```php
+Product::active()
+    ->with(['category', 'variants'=>active(), 'media'])
+    ->where('slug', $slug)
+    ->firstOrFail();
+```
+
+**DB reads:** `products` (active, where slug), `categories`, `product_variants` (active), `product_media` (with asset). `available_stock = stock_quantity - reserved_quantity` qua accessor.
+
+**Response:** `{data: ProductResource}`. Chứa `variant_options`, `variants[].available_stock`, `variants[].attributes`, `media[].asset.url`, `category.slug`. **KHÔNG** serialize `cloudinary_id`, `reserved_quantity`.
+
+**Error:** 404 `NOT_FOUND` nếu slug không tồn tại hoặc product archived.
+
+**FE:** `ProductPage` render variant selector (Shopify-style nếu có `variant_options`), gallery ảnh/video theo `sort_order`, mô tả HTML sanitized bằng DOMPurify. `available_stock=0` → disable nút Add-to-cart. SEO: `<title>`, `<meta>`, Product JSON-LD.
+
+**Concurrency:** Read-only — không lock, không transaction. `available_stock` có thể stale ngay sau response.
+
+### 2.4 Cây danh mục (L4) — `GET /categories`
+
+**Trigger:** `Header` mega-menu + `CategoryPage`. **FE:** `useCategories()` → `catalogApi.getCategories()`.
+
+**API:** `GET /categories` (public).
+
+**Service — CategoryService::allWithChildren (code: `CategoryService.php:29-36`):**
+```php
+Category::root()->with(['asset', 'children.asset'])->get();
+```
+`scopeRoot` = `whereNull('parent_id')`. Load 2 cấp (root + children). Mỗi node có `asset.url` (nếu gắn qua Media Library) hoặc `image_url` (backward-compat).
+
+**Response:** `{data: CategoryResource[]}` dạng cây lồng `children`.
+
+**FE:** Cache `['categories']`. `CategoryNav` dùng để render mega-menu. `CategoryPage` dùng làm filter. `Breadcrumb` dùng `findCategoryPath(tree, slug)` để tạo breadcrumb trail.
+
+### 2.5 Chi tiết danh mục (L5) — `GET /categories/{slug}`
+
+**API:** `GET /categories/{slug}` (public). **Service:** `CategoryService::findBySlug` → `Category::where('slug', $slug)->with(['asset', 'children.asset'])->firstOrFail()`.
+
+**Response:** `{data: CategoryResource}` với children. **Error:** 404 nếu không tồn tại.
+
+### 2.6 Product reviews (L6) — `GET /products/{slug}/reviews`
+
+**Trigger:** `ProductPage` scroll xuống section đánh giá. **FE:** `useProductReviews(slug)` → `useCursorQuery` → `catalogApi.getProductReviews(slug, {cursor})`.
+
+**API:** `GET /products/{slug}/reviews?cursor=&limit=` (public).
+
+**Service:** `ReviewService::listForProduct(productId, limit=20)` → `Review::where('product_id', $id)->approved()->with(['user', 'comments.user'])->orderByDesc('created_at')->cursorPaginate(limit)`.
+
+**Response:** `{data: ReviewResource[], meta: {pagination: {next_cursor, has_more}}}`. Mỗi review có `user.name`, `rating`, `body`, `created_at`, `comments[]`.
+
+**Filter:** Chỉ review `status=approved`. Review pending/rejected không hiện.
+
+### 2.7 min_price đồng bộ (OB1)
+
+**Trigger:** `ProductVariantObserver::saved` và `::deleted`. **Code:** `ProductVariantObserver.php:21-38`.
+- `saved`: sau mỗi create/update variant → `Product::refreshMinPrice()` = `min(price)` các variant `is_active=true`.
+- `deleted`: sau khi xóa variant → tương tự.
+- **Không bắn event** → tránh đệ quy observer. Dùng `$this->newQuery()->whereKey($id)->update([...])` để bypass Eloquent events.
+- **Không transaction riêng** — chạy trong cùng transaction với thao tác variant nếu có, hoặc standalone nếu observer trigger từ Eloquent save đơn lẻ.
+
+### 2.8 Code evidence
+
+| Item | File |
+|---|---|
+| Product list | `ProductController.php:18-33`, `ProductService.php:23-89`, `ProductFilterDTO.php` |
+| Best sellers | `ProductController.php:38-46`, `ProductService.php:100-134` |
+| Product detail | `ProductController.php:51-64`, `ProductService.php:141-153` |
+| Category tree | `CategoryController.php:17-24`, `CategoryService.php:29-36` |
+| Category detail | `CategoryController.php:29-42`, `CategoryService.php:43-50` |
+| Product reviews | `ReviewService.php:22-31` |
+| Model variant | `ProductVariant.php:62-75` (available_stock accessor, scopeInStock, scopeActive) |
+| min_price refresh | `Product.php:17-25`, `ProductVariantObserver.php:21-38` |
+| FE catalog hooks | `features/catalog/hooks.js` |
+| FE catalog API | `features/catalog/api.js` |
 
 ---
 
@@ -126,7 +262,14 @@ sequenceDiagram
 
 ## 4. Đặt hàng (Order)
 
-**Actor:** Customer. **Entry:** `POST /orders` → `OrderService::create` (1 transaction).
+**Actor:** Customer. **Entry:** `GET/POST /orders`, `GET/POST /orders/{id}`.
+
+### 4.0 Order — List (O1) & Detail (O3)
+**List (O1):** `GET /orders` → `OrderService::list($user)` → `$user->orders()->with('items')->latest()->paginate(10)`. Owner scope tự động qua Eloquent relationship. Response: `{data: OrderResource[], meta: {total, last_page}}`.
+**Detail (O3):** `GET /orders/{id}` → `OrderService::show($id, $user)` → `Order::with(['items','shippingAddress'])->findOrFail($id); abort_unless($user->id === $order->user_id, 403)`. Items đọc từ `variant_snapshot` (JSONB bất biến). Response: `{data: OrderResource}`.
+**Code evidence:** `OrderService.php:261-280`, `OrderController.php:27-38, 75-80`.
+
+### 4.1 Create order
 
 Luồng:
 0. Nếu có `Idempotency-Key`: lock user row, tìm `(user_id,key)` trước khi đọc cart. Cùng fingerprint → trả order cũ; khác fingerprint → `409 DUPLICATE_IDEMPOTENCY_KEY`. Unique DB index là invariant cuối cùng.
@@ -198,16 +341,30 @@ sequenceDiagram
 
 ---
 
-## 7. Wishlist
+## 7. Wishlist — CHI TIẾT TỪNG OPERATION
 
-**Actor:** Customer. **Entry:** `POST /wishlist/items`, `POST /wishlist/items/{id}/move-to-cart`, `PATCH .../{id}` (`notify_on_restock`).
+**Actor:** Customer (auth:sanctum + verified). **Entry:** `GET /wishlist`, `POST /wishlist/items`, `DELETE /wishlist/items/{id}`, `PATCH /wishlist/items/{id}`, `POST /wishlist/items/{id}/move-to-cart`.
 
-- **Thêm:** `WishlistService::addItem` dùng atomic database `upsert` theo `(wishlist_id, product_id)`; add lại cùng product cập nhật `variant_id` hiện hành, không nhân đôi kể cả khi request đồng thời. `notify_on_restock` mặc định **true**. Thêm được **cả khi hết hàng** (khác cart) — wishlist là "để dành".
-- **Move-to-cart:** `moveToCart` trong `DB::transaction` → gọi `cartService->addItem` (**validate `available_stock`**, thiếu hàng ném `InsufficientStockException`) → xoá wishlist item. Lỗi thì rollback (không mất item).
-- **Báo hàng về:** `notify_on_restock=true` → khi variant chuyển **available ≤0 → >0** thì `ProductVariantObserver::updated` dispatch **`VariantRestocked`** → `SendRestockNotifications` mail mọi user có wishlist item đó bật cờ.
-  - ⚠️ **Chỉ bắn khi `stock_quantity` đổi qua Eloquent save** (`wasChanged('stock_quantity')`) — tức **admin nhập kho tay** (sửa variant). 4 Action tồn kho ở luồng đơn dùng `DB::update` thô (§13) nên **KHÔNG** trigger observer → không spam mail khi chỉ reserve/commit/release trong lúc mua-bán. Điều kiện tính trên **available** (`stock−reserved`), không chỉ `stock`.
+### 7.1 Show wishlist
+`WishlistService::show`: `Wishlist::firstOrCreate(['user_id' => $user->id])` → load `items.variant.product.media`. 1 user luôn có 1 wishlist (tự tạo nếu chưa có).
 
-> **Phản biện:** (1) Vì sao Observer + Event? Tách side-effect khỏi luồng cập nhật kho, retry/queue được. (2) Vì sao restock notify chỉ theo Eloquent save mà không theo atomic action? Cố ý: "hàng về" nghĩa là **admin bổ sung stock**, không phải reserved dao động khi khách đặt/huỷ — tránh mail sai. (3) Vì sao move-to-cart trong transaction? Xoá-khỏi-wishlist và thêm-vào-cart phải cùng thành/bại.
+### 7.2 Add item ← `WishlistService::addItem`
+**Input:** `variant_id`, `notify_on_restock` (default true).
+**Logic:** `Wishlist::firstOrCreate` → find variant → `WishlistItem::upsert` theo unique `(wishlist_id, product_id)` (migration 2026-07-22). Thêm được **cả khi hết hàng**. Add lại cùng product → update `variant_id` hiện hành, không nhân đôi. Atomic upsert → chống race 2 request cùng add.
+**Response:** `WishlistItem` có variant.product.media.
+
+### 7.3 Remove item ← `WishlistService::removeItem`
+**Ownership:** `WishlistItem::whereHas('wishlist', fn($q) => $q->where('user_id', $user->id))->findOrFail($itemId)`. Xoá cứng, không ảnh hưởng stock.
+
+### 7.4 Update notify_on_restock ← `WishlistService::updateItem`
+**Input:** `notify_on_restock` (boolean). Cập nhật trường này — không đụng variant_id.
+
+### 7.5 Move to cart ← `WishlistService::moveToCart`
+**Transaction:** `DB::transaction` → `CartService::addItem(user, variant_id, 1)` (có validate available_stock, ném `InsufficientStockException` nếu hết) → `$item->delete()`. Lỗi → rollback, wishlist item không bị mất.
+**Response:** Không trả body (cart đã thay đổi — FE invalidate cả `['cart']` và `['wishlist']`).
+
+### 7.6 Restock notification
+Khi variant chuyển `available ≤ 0 → > 0` qua **Eloquent save** (admin sửa variant), `ProductVariantObserver::updated` bắn `VariantRestocked` event → `SendRestockNotifications` listener (queued) gửi mail cho mọi user có wishlist item đó + `notify_on_restock=true`. Các Action inventory (Reserve/Commit/Release/Restock) dùng `DB::update` thô → **không** trigger observer → không spam mail khi dao động reserved.
 
 ---
 
@@ -225,25 +382,61 @@ sequenceDiagram
 
 ---
 
-## 9. 3D Room Planner (BE persistence/order bridge; FE hiện đã có planner)
+## 9. 3D Room Planner (BE persistence/order bridge) — CHI TIẾT TỪNG OPERATION
 
-**Actor:** Customer. **Entry:** `room-scenes` CRUD, `POST /room-scenes/{id}/share`, `POST /room-scenes/{id}/convert-to-order`, public `GET /room-scenes/share/{token}`.
+**Actor:** Customer (auth:sanctum+verified). **Service:** `RoomSceneService`. **Entry:** `room-scenes` prefix.
 
-- Tạo phòng (kích thước) + đặt variant với transform (position/rotation/scale). `create` trong transaction, mặc định `is_public=false`, `share_token=null`.
-- **Truy cập:** `findForUser` cho owner; người khác chỉ xem được nếu `is_public` (không thì **403**). `findByToken` phục vụ link công khai.
-- **Share:** `share()` set `is_public=true` + `share_token = share_token ?? Str::random(32)` (**idempotent** — share lại giữ nguyên token). Revoke = `is_public=false` (token **không tự hết hạn**).
-- **Save/update:** dimension phòng `0.01–999999.99`; variant phải tồn tại. Khi request update có `items`, service delete/recreate toàn bộ items trong transaction; bỏ field `items` thì giữ nguyên. Mỗi scale component nếu gửi phải nằm trong `1 ± 0.000001`.
-- **Convert → order** (`convertToOrder`, trong `DB::transaction`):
-  1. `cartService->clearAfterCheckout($cart)` — dọn giỏ hiện tại.
-  2. Với mỗi item trong scene: `cartService->addItem(variant_id, 1)` (**validate tồn kho** như luồng cart thường).
-  3. `orderService->create(dto{source:'scene', sceneId})` — **tái dùng NGUYÊN luồng đặt hàng** (reserve/snapshot/voucher/commit).
-  - `OrderService::create` mở transaction lồng (savepoint) → nếu bước 3 lỗi (vd hết hàng) **rollback cả việc dọn+nạp giỏ** → giỏ cũ của khách không bị xoá oan.
+### 9.0 Shared scene (RP11)
+`GET /room-scenes/share/{token}` (public, no auth) → `RoomSceneController::showByToken` → `RoomSceneService::findByToken($token)` → `RoomScene::with('items.variant.product.media')->where('share_token', $token)->where('is_public', true)->firstOrFail()` → 404 nếu không tồn tại hoặc không public.
 
-> **Phản biện:** (1) Vì sao convert đi qua cart thay vì tạo order thẳng? Tái dùng toàn bộ guard đã kiểm thử (reserve chống oversell, snapshot giá/địa chỉ, voucher) — không viết lại. (2) Vì sao bọc transaction quanh clear+repopulate? Convert hỏng không được để mất giỏ hàng hiện có. (3) Token share `Str::random(32)` idempotent — chia sẻ lại không đổi link đã gửi.
+### 9.1 List my scenes (RP1)
+`GET /room-scenes` → `RoomSceneController::index` → `RoomSceneService::listForUser($user)` → `$user->roomScenes()->with('items.variant.product.media')->latest()->paginate(10)`. Response: paginated `RoomSceneResource[]`.
 
-> **Reconciliation 2026-07-17:** câu “FE UI đang hoãn” đã lỗi thời. Frontend hiện có scene editor.
-> Backend chỉ persist transform: scale phải identity, nhưng bounds/Y/rotation/collision không được server
-> kiểm tra. Wall clamp và overlap warning là client-only; direct API có thể lưu position ngoài phòng.
+### 9.2 Create scene (RP2)
+`POST /room-scenes` → `CreateRoomSceneDTO` → `RoomSceneController::store` → `RoomSceneService::create($dto, $user)`.
+**Transaction:** tạo `RoomScene` (name, width/depth/height 0.01–999999.99, wall flags, is_public=false, share_token=null) → tạo từng `RoomSceneItem` (variant_id, position/rotation/scale). Scale mỗi axis phải `1 ± 0.000001`.
+**Response:** 201 `RoomSceneResource`.
+
+### 9.3 Show scene (RP3)
+`GET /room-scenes/{id}` → `RoomSceneController::show` → `RoomSceneService::findForUser($id, $user)`. **Ownership:** owner luôn xem được; người khác chỉ xem nếu `is_public=true`, nếu không → 403.
+
+### 9.4 Update scene (RP4)
+`PATCH /room-scenes/{id}` → `UpdateRoomSceneDTO` → `RoomSceneController::update` → `RoomSceneService::update($scene, $dto)`.
+**Transaction:** nếu `attributes` có → update scene fields. Nếu `items` có → **delete toàn bộ items cũ + create mới** (replace all). Nếu không có `items` → giữ nguyên items.
+**Scale guard:** mỗi scale component `1 ± 0.000001`. Backend chỉ validate numeric — không bounds-check hay overlap.
+
+### 9.5 Delete scene (RP5)
+`DELETE /room-scenes/{id}` → `RoomSceneController::destroy` → `RoomSceneService::delete($scene)`: cleanup preview Cloudinary (best-effort) → `$scene->delete()` (cascade items). Ownership: route model binding scope.
+
+### 9.6 Review scene (RP6)
+`GET /room-scenes/{id}/review` → `RoomSceneController::review` → check `available_stock` cho từng item variant → trả danh sách purchasable/unavailable.
+
+### 9.7 Share scene (RP7)
+`POST /room-scenes/{id}/share` → `RoomSceneService::share($scene)`: `is_public=true`, `share_token = share_token ?? Str::random(32)` (**idempotent** — token giữ nguyên nếu đã có). Revoke: set `is_public=false` (token không tự hết hạn).
+
+### 9.8 Convert to order (RP8)
+`POST /room-scenes/{id}/convert-to-order` → `RoomSceneService::convertToOrder($scene, $user, $addressId)`.
+**Transaction:** `DB::transaction` → `CartService::clearAfterCheckout(cart)` → `CartService::addItem(user, variant_id, 1)` từng item trong scene → `OrderService::create(dto{source:'scene'})`. Transaction lồng (savepoint) — nếu order creation fail → rollback cả clear+repopulate → cart cũ không bị mất.
+
+### 9.9 Add scene to cart (RP9)
+`POST /room-scenes/{id}/add-to-cart` → `RoomSceneService::addSceneToCart($scene, $user)`. **Best-effort:** từng item gọi `CartService::addItem(user, variant_id, 1, sceneId)`. Nếu `InsufficientStockException` → ghi vào `skipped[]`, tiếp tục item khác. **Không clear cart cũ.** Response: `{cart, skipped[]}`.
+
+### 9.10 Upload preview (RP10)
+`POST /room-scenes/{id}/preview` → `RoomSceneService::attachPreview($scene, $file)`: upload ảnh qua `Cloudinary uploadRaw` → destroy preview cũ (best-effort) → update `preview_url`, `preview_public_id`.
+
+### 9.11 Code evidence
+| Op | Code path |
+|---|---|
+| RP1 | `RoomSceneService.php:44-50` |
+| RP2 | `RoomSceneService.php:55-77` |
+| RP3 | `RoomSceneService.php:85-94` |
+| RP4 | `RoomSceneService.php:110-127` |
+| RP5 | `RoomSceneService.php:151-157` |
+| RP7 | `RoomSceneService.php:163-171` |
+| RP8 | `RoomSceneService.php:180-203` |
+| RP9 | `RoomSceneService.php:217-237` |
+| RP10 | `RoomSceneService.php:133-145` |
+| RP11 | `RoomSceneService.php:99-105` |
 
 ### 9.1 Xác nhận kích thước thật của GLB (admin)
 
@@ -319,44 +512,73 @@ docker exec nestify_app php artisan ai:embeddings-sync --drain-only
 
 ---
 
-## 10c. Trợ lý SEO AI (sinh mô tả + meta, tới sinh hàng loạt)
+## 10c. Trợ lý SEO AI (sinh mô tả + meta, tới sinh hàng loạt) — CHI TIẾT TỪNG OPERATION
 
-### 10c.1 Công thức điểm và vòng đời draft
+**Actor:** Admin (perm `manage_products`). Core service: `ProductDescriptionGenerator`. LLM: Vertex/Gemini `gemini-2.5-flash`, **tắt thinking** (`thinkingBudget=0`) + `maxOutputTokens=4096`.
 
-`SeoScoreCalculator` cho tối đa 100 điểm từ sáu check: title length 20 (pass 50–60, warn 30–70), meta description 20 (pass 140–160, warn 100–180), keyword trong title/meta/đoạn `<p>` đầu tiên mỗi mục 15, và structure 15 (`<h2>` + `<ul>` pass, có một warn). Pass nhân 1, warn 0.5, fail 0; thiếu focus keyword làm ba check keyword ở mức warn chứ không fail, tổng được `round` rồi clamp 0–100. PHP dùng `mb_strlen`/`mb_stripos`; live editor JavaScript đếm UTF-16 code units, vì vậy emoji/surrogate pair có thể làm score biên khác nhau.
+### 10c.1 Sinh theo yêu cầu (1 SP) — ASEO1
+`POST /admin/products/ai/description` (throttle:ai 15/phút) → `ProductAiController::generate`:
+- `field ∈ {all, description, meta_title, meta_description}`. Nếu single-field, truyền description hiện tại làm context.
+- `tone ∈ {sang_trong, than_thien, toi_gian}` → 1 dòng systemInstruction.
+- `count > 1` → `generateVariations()` trả nhiều phương án (`responseSchema` ARRAY).
+- `image_urls` (≤4) → fetch ảnh Cloudinary làm `inlineData` cho vision context. **SSRF guard:** chỉ fetch `https://res.cloudinary.com`, `allow_redirects=false`.
+- **JSON response:** parse `candidates[0].content.parts[0].text` → decode JSON → validate fields.
+- **Response:** `{data: {description, meta_title, meta_description, focus_keyword}}`.
+- **Error:** Vertex fail → `AiServiceUnavailableException` → 503. Malformed JSON → log + 503.
 
-Live score ở form chỉ phản ánh field chưa save trong browser. Bulk job đọc product đã persist, gọi Vertex, rồi server tự tính `pending_draft_score`; nó không sửa product. `GenerateSeoDraftJob` bỏ qua batch cancelled/draft đã pending, dùng limiter `ai-seo`, tối đa ba attempt với backoff phân loại; lỗi vĩnh viễn ghi draft `failed`, lỗi retryable được ném lại cho queue.
+### 10c.2 Sinh hàng loạt (Bulk) — ASEO2
+`POST /admin/products/seo/bulk {scope: missing|selected, product_ids?}` → `BulkSeoController::bulk`:
+1. `scope=missing`: `Product::active()->whereNull('meta_title')->orWhereNull('meta_description')`. `scope=selected`: `Product::whereIn(id, product_ids)`.
+2. Loại SP đã có draft pending (`whereDoesntHave('seoDraft', status=pending)`).
+3. `Bus::batch($ids->map(fn => new GenerateSeoDraftJob($id)))->allowFailures()->dispatch()`.
+4. **Queue:** `GenerateSeoDraftJob` (tries=3, backoff [30,60,120], middleware `RateLimited('ai-seo')` 10/phút global).
+5. **Job logic:** build input từ Product (name/category/attributes/keyword/desc/media_urls) → `ProductDescriptionGenerator::generate(input, 'all')` → validate 4 field bắt buộc (thiếu → `InvalidArgumentException` → `$this->fail($e)` → permanent fail). Thành công → `ProductSeoDraft::updateOrCreate` (status=pending).
+6. **Failed:** sau 3 retry → `failed()` callback → `ProductSeoDraft::updateOrCreate` (status=failed, error message).
+**Response:** `{batch_id, queued}`.
 
-`updateDraft` chỉ sửa nội dung draft và tính lại score server. `apply` copy các field draft sang product và đổi status applied; `dismiss` giữ product nguyên vẹn và đổi status dismissed. UI review/poll batch chỉ là orchestration; quyền `manage_products` và validation nằm server. **Khoảng hở:** action apply hiện không khóa cứng mọi status về pending trước khi apply, nên caller trực tiếp có thể thử apply một draft non-pending nếu record vẫn tồn tại; đây không phải bảo đảm workflow ở UI.
-**Actor:** Admin (perm `manage_products`). Chạy trên Vertex/Gemini `gemini-2.5-flash`, **tắt thinking** (`thinkingBudget=0`) + `maxOutputTokens=4096` — nếu bật, thinking tokens ăn hết ngân sách output làm JSON cụt (từng gây 503). Core service: `ProductDescriptionGenerator`.
+### 10c.3 Danh sách drafts — ASEO3
+`GET /admin/products/seo/drafts?status=pending|failed` → `BulkSeoController::drafts`:
+- `ProductSeoDraft::where('status', $status)->with('product')->latest('generated_at')->paginate(20)`.
+- Map qua: id, product_id, product_name, thumbnail, status, description, meta_title, meta_description, focus_keyword, error, generated_at.
 
-**(a) Sinh theo yêu cầu (1 sản phẩm)** — `POST /admin/products/ai/description` (`throttle:ai` 15/phút):
-- `field ∈ {all, description, meta_title, meta_description}` — sinh full hoặc **từng ô** (single-field lấy mô tả hiện tại làm ngữ cảnh để title/meta bám nội dung thật).
-- `tone ∈ {sang_trong, than_thien, toi_gian}` — 1 dòng vào `systemInstruction`.
-- `count>1` → `generateVariations()` trả **nhiều phương án** (`responseSchema` ARRAY) để admin chọn.
-- `image_urls` (≤4) → **đa phương thức**: tải ảnh sản phẩm làm `inlineData` để model tả đúng chất liệu/màu. **SSRF guard:** chỉ fetch `https` trên allowlist host `res.cloudinary.com` (qua `parse_url`) + `allow_redirects=false`; host lạ bị bỏ.
-- **Chấm điểm SEO client-side:** `lib/seoScore.js` (`computeSeoScore`) — 6 check có trọng số (độ dài title/meta, từ khóa trong title/meta/đoạn mở đầu, cấu trúc H2+UL), 0-100, không gọi AI.
+### 10c.4 Tiến độ batch — ASEO4
+`GET /admin/products/seo/bulk/{batchId}` → `BulkSeoController::batch`:
+- `Bus::findBatch($batchId)` → trả `{id, total, pending, processed, failed, finished}`.
+- FE poll mỗi 3s để hiện tiến độ.
 
-**(b) Sinh HÀNG LOẠT (Phase 4)** — nền qua queue, đáp vào **bảng staging**, admin duyệt từng SP:
-```
-Admin bấm "Sinh cho SP thiếu SEO" (hoặc tick chọn tay ở list)
-  → POST /admin/products/seo/bulk {scope: missing|selected, product_ids?}
-     • missing = active + (meta_title OR meta_description null); cả 2 scope BỎ SP đã có draft pending (không sinh trùng)
-     • Bus::batch( GenerateSeoDraftJob mỗi SP )->allowFailures()  → trả {batch_id, queued}
-  → mỗi GenerateSeoDraftJob (queue, RateLimited 'ai-seo' 10/phút, tries=3 backoff [30,60,120]):
-     • build input TỪ Product (name/category/attributes/keyword/description/ảnh media Cloudinary)
-     • generate($input,'all') → upsert product_seo_drafts(status=pending)
-     • lỗi sau 3 lần → draft status=failed + error (không kéo cả batch nhờ allowFailures)
-  → Màn "Duyệt SEO" (/admin/products/seo): tab Chờ duyệt / Lỗi
-     • GET /admin/products/seo/drafts?status=... (kèm điểm SEO tính ở FE)
-     • Áp dụng → POST .../seo/draft/apply (ghi các field CÓ GIÁ TRỊ lên product, draft=applied)
-     • Bỏ → .../seo/draft/dismiss ; Lỗi → "Sinh lại" (bulk scope=selected 1 id)
-     • poll GET /admin/products/seo/bulk/{batchId} mỗi 3s để hiện tiến độ
-```
-- **Bảng `product_seo_drafts`:** `unique(product_id)` (1 draft sống/SP, upsert khi sinh lại), `status pending|applied|failed|dismissed`, `batch_id`. **Không chạm SP thật** cho tới khi admin Áp dụng.
-- **Điều kiện vận hành:** cần queue worker (`queue:work`) chạy — prod đã có trong `docker-compose.prod.yml`. RateLimiter `ai-seo` là **global** (không per-user) để cả đợt lớn rút đều dưới rate quota LLM.
+### 10c.5 Sửa draft — ASEO5
+`PATCH /admin/products/{product}/seo/draft` → `BulkSeoController::updateDraft`:
+- Chỉ cho phép nếu draft tồn tại và `status === 'pending'`.
+- Update fields → recalculate `pending_draft_score` bằng `SeoScoreCalculator::compute`.
 
-> **Phản biện:** (1) Vì sao staging + duyệt thay vì ghi thẳng? An toàn — AI có thể sai, không đè nội dung biên tập tay cho tới khi người duyệt. (2) Vì sao queue + RateLimited + backoff? Gemini có **rate quota** (429 theo request/phút, độc lập với credit $300); sinh hàng trăm SP mà bắn thẳng sẽ 429 hàng loạt → xếp hàng, giới hạn 10/phút, lỗi thì lùi `[30,60,120]` rồi thử lại. (3) Vì sao `Bus::batch` + `allowFailures`? Có bộ đếm tiến độ sẵn (bảng `job_batches`) cho màn duyệt, và 1 SP lỗi không dừng cả đợt. (4) Vì sao tắt thinking? gemini-2.5-flash mặc định bật thinking, tokens đó tính vào `maxOutputTokens` → JSON bị cắt cụt (đây là copywriting, không cần reasoning).
+### 10c.6 Áp dụng draft — ASEO6
+`POST /admin/products/{product}/seo/draft/apply` → `BulkSeoController::apply`:
+- Chặn nếu draft không tồn tại hoặc `status === 'applied'` (404).
+- Copy **non-empty fields** từ draft sang product: `description`, `meta_title`, `meta_description`, `focus_keyword`.
+- `$product->fill($fields)->save()` + `$draft->update(['status' => 'applied'])`.
+- **Gap:** Không kiểm `status === 'pending'` — có thể apply failed/dismissed draft nếu record còn.
+
+### 10c.7 Bỏ draft — ASEO7
+`POST /admin/products/{product}/seo/draft/dismiss` → `BulkSeoController::dismiss`:
+- Draft phải tồn tại (404 nếu không).
+- `$draft->update(['status' => 'dismissed'])`.
+
+### 10c.8 Rate limiting & retry
+- Single generation: `throttle:ai` (15/phút per user).
+- Bulk generation: `RateLimited('ai-seo')` **global** (10/phút toàn hệ thống).
+- Job backoff: [30, 60, 120] giây. `InvalidArgumentException` → permanent fail (không retry).
+- `allowFailures()` → 1 SP lỗi không dừng batch.
+
+### 10c.9 Code evidence
+| Op | File |
+|---|---|
+| ASEO1 | `ProductAiController.php:18-28`, `ProductDescriptionGenerator.php:40-80` |
+| ASEO2 | `BulkSeoController.php:29-51`, `GenerateSeoDraftJob.php:70-136` |
+| ASEO3 | `BulkSeoController.php:57-82` |
+| ASEO4 | `BulkSeoController.php:150-165` |
+| ASEO5 | `BulkSeoController.php:85-110` |
+| ASEO6 | `BulkSeoController.php:116-134` |
+| ASEO7 | `BulkSeoController.php:137-147` |
 
 ---
 
@@ -385,9 +607,74 @@ Admin bấm "Sinh cho SP thiếu SEO" (hoặc tick chọn tay ở list)
 
 > **Phản biện:** (1) Vì sao repurpose `product_media` thành junction thay vì bảng mới song song? Giữ nguyên `product.media()`, `ProductMediaResource`, và toàn bộ route media hiện có — chỉ đổi **nguồn** của `url`/`type`/`alt_text` sang asset, tránh viết lại logic đã test kỹ. (2) Vì sao detach ≠ delete? Reuse là mục tiêu chính — gỡ khỏi 1 SP không được phép xoá ảnh nếu SP/danh mục khác còn dùng; xoá cứng chỉ cho phép khi `usage_count=0`, có `restrictOnDelete` ở DB làm lớp chặn cuối. (3) Vì sao `whereDoesntHave` thay vì `having()` cho filter `unused`? SQLite (môi trường test) từ chối HAVING không gắn GROUP BY trên query con của pagination — `whereDoesntHave` chạy đúng trên cả SQLite/MySQL/Postgres. (4) Vì sao SQLite bỏ qua bước tighten NOT NULL? Giới hạn kỹ thuật của SQLite (không ALTER COLUMN tại chỗ) — chấp nhận nullable ở môi trường test, prod (MySQL/Postgres) vẫn siết đúng.
 
-### 10d.1 Asset, attachment và external side effect
+### 10d.1 Asset, attachment và external side effect — CHI TIẾT TỪNG OPERATION
 
-`media_assets` là object tái sử dụng; `product_media` chỉ là attachment có sort order/variant scope. Upload library tạo Cloudinary object rồi DB asset; attach tạo nhiều attachment nhưng không upload lại. Detach chỉ xoá attachment. Delete asset trước hết tính usage và từ chối khi còn product/category dùng; khi được phép, DB delete và Cloudinary delete là hai hệ thống riêng nên failure/timeout ngoài transaction có thể tạo DB row trỏ object lỗi hoặc object mồ côi tuỳ thời điểm. `cloudinary_id` chỉ dùng server để destroy và **không serialize** qua API.
+#### Upload media kèm attach vào SP (AM1)
+`POST /admin/products/{product}/media` → `UploadMediaRequest` (validate file type/size) → `ProductMediaController::store` → `MediaService::upload(MediaUploadDTO)`:
+1. `uploadToLibrary(file, type, null)` → Cloudinary upload API → tạo `MediaAsset` row (`cloudinary_id`, `url`, `type`, `alt_text`, `width`, `height`, `bytes`, `original_filename`)
+2. **Transaction:** tạo `ProductMedia` row (`product_id`, `media_asset_id`, `variant_id`, `sort_order = max+1`)
+**Response:** 201 `ProductMediaResource`. **Error:** Cloudinary fail → `MediaUploadException` → 503 `MEDIA_UPLOAD_FAILED`.
+**Side effect:** Cloudinary upload ngoài transaction → nếu DB insert fail sau khi Cloudinary OK → orphan asset trên Cloudinary. Không có distributed transaction.
+
+#### Attach asset từ thư viện vào SP (AM2)
+`POST /admin/products/{product}/media/attach` → `AttachMediaRequest` (`media_asset_ids[]` phải `exists:media_assets,id`) → `ProductMediaController::attach` → `MediaService::attachToProduct(product, ids, ?variantId)`:
+**Transaction:** `DB::transaction` → tìm max `sort_order` → tạo batch `ProductMedia` rows nối tiếp.
+**Validation:** `variant_id` nếu có phải `exists:product_variants,id` scope theo `product_id`.
+**Response:** 200 `ProductMediaResource[]` (full list sau attach).
+
+#### Reorder media (AM3)
+`PATCH /admin/products/{product}/media/reorder` → `ProductMediaController::reorder` → validate `ids[]` array → `MediaService::reorder(product, ids)`:
+1. Pluck tất cả `product.media.id` → check `array_diff` → nếu có ID lạ → 422.
+2. **Transaction:** loop `ids` → update `sort_order` từng row.
+**Response:** 200 `ProductMediaResource[]` (list đã sắp xếp).
+
+#### Cập nhật tag variant cho media (AM4)
+`PATCH /admin/products/{product}/media/{media}` → `ProductMediaController::update`:
+1. **Ownership check:** `$media->product_id !== $product->id` → 403.
+2. Validate `variant_id` (nullable, phải `exists:product_variants,id` WHERE `product_id`).
+3. `$media->update(['variant_id' => $data['variant_id']])`.
+**Response:** 200 `ProductMediaResource`.
+
+#### Detach media khỏi SP (AM5)
+`DELETE /admin/products/{product}/media/{media}` → `ProductMediaController::destroy`:
+1. **Ownership:** `$media->product_id !== $product->id` → 403.
+2. `MediaService::detach($media)` → **chỉ xoá row junction** (`$attachment->delete()`). Asset + Cloudinary file sống.
+**Response:** 204.
+
+#### Library — List (ML1)
+`GET /admin/media?type=&search=&unused=1` → `MediaLibraryController::index`:
+- `MediaAsset::withCount(['attachments','categories'])->latest()`
+- Filter `type` (image/video), `search` (LIKE `original_filename`/`alt_text`), `unused` (`whereDoesntHave` cả 2 quan hệ — portable SQLite/MySQL/Postgres)
+- Paginate 24/trang. `usage_count = attachments_count + categories_count` gán tay.
+**Response:** `{data: MediaAssetResource[], meta: {pagination}}`.
+
+#### Library — Upload (ML2)
+`POST /admin/media` → `UploadLibraryMediaRequest` (validate `type in:image,video`, file mimes/size) → `MediaLibraryController::store` → `MediaService::uploadToLibrary(file, type, alt)` → Cloudinary upload → `MediaAsset::create(...)`.
+**Response:** 201 `MediaAssetResource`. **Error:** 503 `MEDIA_UPLOAD_FAILED`.
+
+#### Library — Update alt_text (ML3)
+`PATCH /admin/media/{asset}` → validate `alt_text` (nullable, max:255) → `$asset->update(...)` → 200.
+
+#### Library — Delete asset (ML4)
+`DELETE /admin/media/{asset}` → `MediaLibraryController::destroy` → `MediaService::deleteAsset($asset)`:
+1. `$asset->usageCount()` (attachments + categories) > 0 → `MediaInUseException` → 409 `MEDIA_IN_USE` + `usage_count`.
+2. Cloudinary `destroy` (best-effort: `try/catch` → `Log::warning`).
+3. `$asset->delete()` (hard delete).
+**DB guard:** FK `product_media.media_asset_id` → `media_assets` `restrictOnDelete` — chặn xoá asset khi còn attachment.
+**Rủi ro:** Cloudinary delete fail → DB row vẫn bị xoá → orphan item trên Cloudinary. Ngược lại, DB delete fail → Cloudinary object đã bị xoá → broken URL.
+
+#### Code evidence
+| Op | File |
+|---|---|
+| AM1 | `ProductMediaController.php:43-63`, `MediaService.php:47-61` |
+| AM2 | `ProductMediaController.php:105-120`, `MediaService.php:227-240` |
+| AM3 | `ProductMediaController.php:170-194`, `MediaService.php:161-185` |
+| AM4 | `ProductMediaController.php:132-161` |
+| AM5 | `ProductMediaController.php:77-95`, `MediaService.php:245-248` |
+| ML1 | `MediaLibraryController.php:20-57` |
+| ML2 | `MediaLibraryController.php:59-73`, `MediaService.php:196-222` |
+| ML3 | `MediaLibraryController.php:76-81` |
+| ML4 | `MediaLibraryController.php:83-95`, `MediaService.php:262-278` |
 
 Reorder kiểm tất cả ID thuộc đúng product rồi cập nhật sort order; route literal `/media/reorder` đứng trước wildcard `{media}` để không bị route-model binding hiểu `reorder` là ID. Variant attachment phải thuộc product tương ứng. **Needs human confirmation:** Cloudinary lifecycle, backup, CDN invalidation và production upload preset/CORS không suy ra được từ repository.
 
@@ -395,9 +682,36 @@ Reorder kiểm tất cả ID thuộc đúng product rồi cập nhật sort orde
 
 `products.variant_options` định nghĩa tập option/giá trị hợp lệ. Server canonical hoá attributes theo option order thành `variantSignature`, yêu cầu không thiếu/thừa option và mọi value phải nằm trong danh sách; tên variant được derive từ các label theo cùng order. Create/bulk/update đều chạy lại invariant và unique combination, nên frontend Cartesian generator chỉ là UX preview—không thể bypass server bằng direct API. Bulk chạy transaction: một row sai/duplicate làm rollback cả batch. JSON object key order không phải identity; signature canonical mới là identity.
 
-### 10f. Địa chỉ mặc định (cơ chế ngắn)
+### 10f. Address CRUD & địa chỉ mặc định
 
-`AddressService::setDefault` xác nhận address thuộc user rồi chạy transaction: bỏ cờ default của các address khác và bật row đích. PostgreSQL partial unique index trên `user_id WHERE is_default=true` là invariant cuối cùng nếu hai request race; một transaction thua sẽ nhận conflict thay vì để hai default. `store` không nhận `is_default` từ client và tự gắn address đầu tiên làm default, nhưng check-then-create này không lock user: hai request tạo “địa chỉ đầu tiên” đồng thời có thể khiến một request vướng unique conflict. **Server + DB cùng enforce**, frontend không phải nguồn chân lý.
+**Actor:** Customer (auth:sanctum + verified). **Entry:** `GET/POST /addresses`, `PATCH/DELETE /addresses/{id}`, `PATCH /addresses/{id}/default`.
+
+#### List ← `AddressService::list`
+`$user->addresses()->orderByDesc('is_default')->get()` — collection, không paginate.
+
+#### Create ← `AddressService::store`
+```php
+if (! $user->addresses()->exists()) { $data['is_default'] = true; }
+$user->addresses()->create($data);
+```
+Client KHÔNG gửi `is_default`. Địa chỉ đầu tự động default. Race: 2 request đồng thời tạo "đầu tiên" → check-then-create không lock → 1 request vướng unique conflict partial index `WHERE is_default=true`. DB index là backstop.
+
+#### Update ← `AddressService::update`
+`$address->update($data)` — đơn giản, không transaction. Ownership qua route model binding scope `$user->addresses()`.
+
+#### Delete ← `AddressService::delete`
+`$address->delete()` — xoá cứng. Nếu xoá default, user không còn default tới khi tạo/set mới.
+
+#### Set default ← `AddressService::setDefault` (có transaction)
+```php
+DB::transaction(function () use ($user, $address) {
+    $user->addresses()->update(['is_default' => false]);
+    $address->update(['is_default' => true]);
+});
+```
+Ownership: `$user->addresses()->findOrFail($addressId)`. Invariant: partial unique index. 2 request race → 1 thua rollback.
+
+**Code evidence:** `AddressService.php:15-62`, `AddressController.php`, route `routes/api.php:80-82`, middleware `auth:sanctum`+`verified`.
 
 ---
 
@@ -405,34 +719,206 @@ Reorder kiểm tất cả ID thuộc đúng product rồi cập nhật sort orde
 
 **Actor:** Admin (mỗi nhóm 1 permission). **Entry:** prefix `/admin/*`.
 
-- **Catalog:** `apiResource products` (CRUD + `show` cho trang edit), `categories` (CRUD, không `show`), `variants`, media upload (`POST /admin/products/{id}/media`) + **Media Library dùng chung** (§10d).
-- **Order:** list + detail (`GET /admin/orders/{id}`) + `PATCH /admin/orders/{id}/status` (state machine: Paid→Processing→Shipped→Delivered…).
-- **Voucher:** `apiResource vouchers`.
-- **Review moderation:** approve/reject (§8).
-- **SEO AI:** sinh mô tả/meta 1 SP + **sinh hàng loạt qua queue + màn duyệt** (§10c).
-- **Người dùng:** gán role (§12), **khóa/mở khóa tài khoản** (§13b).
-- **Dashboard:** `GET /admin/dashboard` (perm `view_dashboard`) — đếm đơn theo trạng thái, doanh thu, catalog, khách, review chờ duyệt.
-- **Users/roles:** gán role cho user; **quản lý role động** (tạo/sửa/xoá role + tập permission — §12b);
-  **Audit log:** `GET /admin/audit-logs`.
+### 11.1 Admin Category CRUD
+| Op | Route | Method | Permission | Controller | Service | DB | Dependency rule | FE |
+|---|---|---|---|---|---|---|---|---|
+| List | `/admin/categories` | GET | manage_categories | AdminCategoryController::index | — | SELECT categories (tree) | — | useCategories → admin nav |
+| Create | `/admin/categories` | POST | manage_categories | AdminCategoryController::store | CategoryService::create | INSERT categories | Max 2 cấp (parent_id nested); gắn media_asset_id nếu có | CategoryFormModal → invalidate |
+| Update | `/admin/categories/{id}` | PATCH | manage_categories | AdminCategoryController::update | CategoryService::update | UPDATE categories | Cleanup Cloudinary old image (best-effort) | CategoryFormModal → invalidate |
+| Delete | `/admin/categories/{id}` | DELETE | manage_categories | AdminCategoryController::destroy | CategoryService::delete | DELETE categories | Chặn nếu còn active products hoặc children | Confirm → invalidate |
 
-> **Phản biện:** Order status là **state machine** (`OrderService::transition` chỉ cho phép chuyển hợp lệ) → chống đổi trạng thái lung tung. Chuyển trạng thái admin sang `cancelled` hoàn kho/nhả voucher nhưng **không** tự chuyển hay ghi nhận tiền hoàn; đơn PayOS cần hoàn tiền dùng endpoint `/refund` riêng. Media upload hiện đi **server-side** qua Laravel (endpoint ký Cloudinary direct-upload có sẵn nhưng FE chưa dùng — divergence đã ghi nhận).
+### 11.2 Admin Voucher CRUD
+| Op | Route | Method | Permission | Controller | Service | DB | Validation | FE |
+|---|---|---|---|---|---|---|---|---|
+| List | `/admin/vouchers` | GET | manage_vouchers | AdminVoucherController::index | VoucherService | SELECT vouchers (paginate) | — | useVouchers → table |
+| Create | `/admin/vouchers` | POST | manage_vouchers | AdminVoucherController::store | VoucherService::create | INSERT vouchers | code unique; type in [percentage,fixed]; value > 0; max_usage_per_user ≥ 1 | VoucherFormModal → invalidate |
+| Show | `/admin/vouchers/{id}` | GET | manage_vouchers | AdminVoucherController::show | — | SELECT voucher | — | Edit form prefill |
+| Update | `/admin/vouchers/{id}` | PATCH | manage_vouchers | AdminVoucherController::update | VoucherService::update | UPDATE vouchers | Same rules as create | VoucherFormModal → invalidate |
+| Delete | `/admin/vouchers/{id}` | DELETE | manage_vouchers | AdminVoucherController::destroy | VoucherService::delete | DELETE vouchers | — | Confirm → invalidate |
+
+### 11.3 Admin Order Management
+**List:** `GET /admin/orders` → `AdminOrderController::index` — filter theo status, offset pagination. **Show:** `GET /admin/orders/{id}` → detail kèm items, payments, shipping address.
+**Transition:** `PATCH /admin/orders/{id}/status {status}` → `OrderService::transition`. State machine: `PendingPayment→Cancelled`, `Paid→Processing|Cancelled`, `Processing→Shipped|Cancelled`, `Shipped→Delivered`. Cancelled → gọi `reverseOrderHolds` (release/restock inventory + release voucher). AuditLog ghi `order.status_transition`. Không tự refund.
+**Refund:** `POST /admin/orders/{id}/refund {amount?, reason?}` (perm `refund`) → `PaymentService::refund` — partial chỉ ghi tiền; full restock + cancel order.
+
+### 11.4 Admin User List
+`GET /admin/users` → `UserController::index` → `UserService::list(search?, type?, role?, perPage=20)`. Filter: `type=staff` (has non-customer role), `type=customer` (only customer role), `role=<name>` (narrow to role). Pagination offset 20/trang. Response: `UserResource` kèm roles.
+
+### 11.5 Admin Dashboard
+`GET /admin/dashboard` (perm `view_dashboard`) → `DashboardController::index`. Aggregation queries: COUNT orders by status, SUM revenue (paid/processing/shipped/delivered), COUNT products/categories, COUNT customers, COUNT pending reviews.
+
+### 11.6 Health Check (AD2)
+**Actor:** Admin (perm `view_health`). **Trigger:** Monitoring system polling.
+**Route:** `GET /admin/health/deep`, auth:sanctum, check.permission:view_health.
+**Controller:** `HealthController::deep`.
+**Checks:** (1) DB: `DB::select('SELECT 1')`, (2) Redis: `Cache::set('health', 1)` then `Cache::get`, (3) Queue connection check.
+**Response:** JSON health status. Failure -> 500 (từng check riêng ném exception).
+**Rủi ro:** Response có thể leak infrastructure details nếu không sanitize. Không chứng minh queue worker/scheduler đang chạy.
+**Code evidence:** `HealthController.php`.
+
+### 11.7 Review Moderation
+| Op | Route | Method | Permission | Controller | Service | DB | Side effect | FE |
+|---|---|---|---|---|---|---|---|---|
+| List | `/admin/reviews` | GET | moderate_reviews | ReviewModerationController::index | ReviewService::listPending | SELECT reviews (pending, cursor) | — | AdminReviewsPage |
+| Approve | `/admin/reviews/{id}/approve` | PATCH | moderate_reviews | ReviewModerationController::approve | ReviewService::approve | UPDATE reviews.status=approved | Notify user (ReviewApprovedNotification); Observer → Outbox (RAG index) | Toggle → invalidate |
+| Reject | `/admin/reviews/{id}/reject` | PATCH | moderate_reviews | ReviewModerationController::reject | ReviewService::reject | UPDATE reviews.status=rejected | — | Toggle → invalidate |
+
+### 11.8 Room Drafts (guest → customer bridge)
+| Op | Route | Method | Auth | Controller | Service | DB |
+|---|---|---|---|---|---|---|
+| Store | `/room-drafts` | POST | public (throttle:30,1) | RoomDraftController::store | RoomDraftService | INSERT room_drafts (token-based, 30-day expiry) |
+| Show | `/room-drafts/current` | GET | public (throttle:60,1) | RoomDraftController::show | RoomDraftService | SELECT by draft_token (header/cookie) |
+| Update | `/room-drafts/current` | PUT | public (throttle:30,1) | RoomDraftController::update | RoomDraftService | UPDATE room_drafts |
+| Claim | `/room-drafts/claim` | POST | auth:sanctum, verified (throttle:room-draft-claim) | RoomDraftController::claim | RoomDraftService | UPDATE room_drafts.user_id = auth()->id() (one-shot) |
+
+### 11.9 Cloudinary Sign (CL1)
+**Actor:** Customer (auth:sanctum+verified). **Trigger:** Rich-text editor cần upload ảnh qua Cloudinary trực tiếp.
+**Route:** `POST /media/sign {timestamp, folder?}`, auth:sanctum+verified, không có throttle riêng.
+**Controller:** `PaymentWebhookController::signMedia` -> validate timestamp (required, integer), folder (optional, string).
+**Logic:** `ksort($params)` -> nối `key=value&...` -> `sha1(string . API_SECRET)`.
+**Response:** `{data: {signature, api_key, cloud_name, timestamp}}`.
+**Security:** `API_SECRET` chỉ ở server. Client dùng response để POST trực tiếp Cloudinary. Timestamp cũ -> Cloudinary từ chối.
+**Code evidence:** `PaymentWebhookController.php:27-55`.
+
+### 11.10 Generic Upload (AG1)
+**Actor:** Admin (auth:sanctum). **Trigger:** Form upload trong admin panel.
+**Route:** `POST /admin/uploads`, auth:sanctum (không verified middleware, không permission middleware - authorize trong Request).
+**Validation:** `UploadAssetRequest` authorize `manage_products` hoặc `manage_categories`. Validate file MIME, size.
+**Controller:** `UploadController::store` -> kind-driven routing.
+**Logic:** Kind `image`/`video` -> MediaService (Cloudinary). Kind `model` -> VariantModelStorage (R2).
+**Response:** URL của file đã upload. **Error:** Cloudinary/R2 fail -> 503. Validation fail -> 422.
+**Security:** File size và MIME được validate server-side. Không cho phép upload script/executable.
+**Code evidence:** `UploadController.php`, `UploadAssetRequest.php`.
+
+### 11.11 Admin Product CRUD — CHI TIẾT
+
+**Actor:** Admin (perm `manage_products`). **Entry:** `/admin/products` prefix.
+
+#### List (AP1)
+`GET /admin/products` → `AdminProductController::index` → `Product::with(['category', 'variants'])->latest()->paginate(20)`. Offset pagination. Response: `{data: AdminProductResource[], meta: {total, last_page, page}}`.
+
+#### Create (AP2)
+`POST /admin/products` → `AdminProductController::store` → `CreateProductRequest` validates (`name`,`slug`,`category_id` required; `slug` unique; `description`,`meta_title`,`meta_description`,`focus_keyword`,`attributes`,`variant_options`,`status` optional) → `ProductService::create($data)` → `DB::transaction` → `Product::create($data)` → load category → return 201.
+- **Observer:** `ProductObserver::created` → ghi `outbox_events` (product index).
+- **FE:** `AdminProductCreatePage` → 4 tabs (Thông tin · Biến thể · Mô tả & SEO · Hình ảnh). Tab Biến thể + Hình ảnh disabled đến khi product_id có. Slug tự động từ name (qua `slugify`) cho đến khi user chỉnh tay.
+
+#### Show (AP3)
+`GET /admin/products/{product}` → implicit binding → `AdminProductController::show` → load `category`, `variants`, `media`, `seoDraft`. Response: `AdminProductResource`. Dùng cho admin edit page (deep-link/refresh).
+
+#### Update (AP4)
+`PATCH /admin/products/{product}` → `AdminProductController::update` → `UpdateProductRequest` → `ProductService::update($id, $data)` → `Product::findOrFail($id)` → `$product->update($data)` → fresh + load category.
+- **Observer:** `ProductObserver::updated` → ghi `outbox_events` nếu name/description/attributes thay đổi.
+- **min_price ảnh hưởng:** Không trực tiếp — chỉ variant thay đổi mới trigger `refreshMinPrice`.
+- **Validation:** `slug` unique (bỏ qua chính nó).
+
+#### Archive (AP5)
+`DELETE /admin/products/{id}` → `AdminProductController::destroy` → `ProductService::delete($id)` → `Product::findOrFail($id)` → `$product->delete()` (soft delete — Laravel `SoftDeletes` nếu có, hoặc hard delete tùy migration). Response: 204.
+- **Không gọi Cloudinary** — media assets vẫn sống trong library.
+
+### 11.12 Admin Variant — CHI TIẾT
+
+#### Create variant (AV1)
+`POST /admin/products/{id}/variants` → `AdminProductVariantController::store` → validate inline (`sku` optional unique, `price` required ≥0, `stock_quantity` required ≥0, `attributes` nullable array) → `ProductService::createVariant($id, $data)`.
+**Service logic (ProductService.php:201-242):**
+1. Nếu product có `variant_options`: bắt buộc `attributes` không rỗng → validate labels thuộc option values → validate đủ tất cả option → derive variant name từ labels → tạo `options_key` bằng `variantSignature` (nối label theo option order, sep `\x01`) → check trùng signature (422 nếu có).
+2. Nếu product không có options: `options_key=null`, tên variant phải nhập tay.
+3. SKU trống → auto-generate: `Str::upper(Str::slug(product.slug))` + sequence `-01,-02...` (loop đến khi unique).
+4. `$product->variants()->create($data)`.
+5. **Observer:** `ProductVariantObserver::saved` → `refreshMinPrice()`.
+**Response:** 201 `AdminProductVariantResource`.
+**Error:** 404 (product ko tồn tại), 422 (validation: trùng combination, thiếu option), UniqueConstraintViolationException (race → 422 "Tổ hợp thuộc tính này đã có biến thể").
+
+#### Bulk create variants (AV2)
+`POST /admin/products/{id}/variants/bulk` → `AdminProductVariantController::bulkStore` → validate `variants[]` array (mỗi item: attributes, price, stock_quantity) → pre-validate attributes match options → `ProductService::bulkCreateVariants($productId, $rows)`.
+**Service logic (ProductService.php:317-344, trong transaction):**
+1. Load existing variants → map to signatures.
+2. Với mỗi row: tạo signature → skip nếu đã tồn tại (idempotent).
+3. Gọi `createVariant` cho từng row mới.
+4. Transaction: nếu 1 row sai/duplicate → rollback cả batch.
+**Response:** 201 collection tất cả variants của product.
+
+#### Update variant (AV3)
+`PATCH /admin/variants/{id}` → `AdminProductVariantController::update` → validate inline (`name`,`price`,`stock_quantity`,`attributes`,`model_3d_url`,`is_active` — tất cả optional) → `ProductService::updateVariant($id, $data)`.
+**Service logic (ProductService.php:351-382):**
+1. Nếu `attributes` thay đổi và product có options: re-validate match + cover + derive name + signature + check trùng (loại trừ chính nó).
+2. `$variant->update($data)`.
+3. **Observer:** `ProductVariantObserver::saved` → `refreshMinPrice()`. `::updated` → nếu `wasChanged('stock_quantity')` và available chuyển ≤0→>0 → dispatch `VariantRestocked`.
+**Response:** `AdminProductVariantResource`.
+
+### 11.13 Code evidence
+
+| Op | Controller | Service method | File |
+|---|---|---|---|
+| AP1 | AdminProductController::index | (inline query) | `Admin/ProductController.php:22-36` |
+| AP2 | AdminProductController::store | ProductService::create | `Admin/ProductController.php:55-62`, `ProductService.php:158-168` |
+| AP3 | AdminProductController::show | (implicit binding) | `Admin/ProductController.php:45-50` |
+| AP4 | AdminProductController::update | ProductService::update | `Admin/ProductController.php:67-80`, `ProductService.php:175-183` |
+| AP5 | AdminProductController::destroy | ProductService::delete | `Admin/ProductController.php:85-96`, `ProductService.php:190-196` |
+| AV1 | AdminProductVariantController::store | ProductService::createVariant | `Admin/ProductVariantController.php:22-57`, `ProductService.php:201-242` |
+| AV2 | AdminProductVariantController::bulkStore | ProductService::bulkCreateVariants | `Admin/ProductVariantController.php:62-84`, `ProductService.php:317-344` |
+| AV3 | AdminProductVariantController::update | ProductService::updateVariant | `Admin/ProductVariantController.php:89-111`, `ProductService.php:351-382` |
+| OB1 | (observer) | ProductVariantObserver::saved/deleted | `ProductVariantObserver.php:21-38` |
+
+### 11.14 Scheduler — Prune failed jobs (S4)
+`queue:prune-failed` (daily, no `withoutOverlapping`) → Laravel built-in `QueuePruneCommand`. Xoá bản ghi `failed_jobs` cũ hơn 24 giờ. Không có business logic tùy chỉnh, không side effect khác ngoài DELETE. Idempotent — chạy nhiều lần không thay đổi kết quả.
+
+### 11.15 Observer operations (OB2-OB4)
+- **OB2 (Restock notify):** `ProductVariantObserver::updated` → `wasChanged('stock_quantity')` + available ≤0→>0 → `VariantRestocked::dispatch` → `SendRestockNotifications` (queued mail). Chỉ trigger với Eloquent `save()`, không trigger với `DB::update` thô.
+- **OB3 (Product Outbox):** `ProductObserver::created` (luôn) + `::updated` (khi `wasChanged(['name','description','attributes'])`). Ghi `outbox_events`.
+- **OB4 (Review Outbox):** `ReviewObserver::updated` → khi status chuyển sang `approved`. Ghi `outbox_events`.
 
 ---
 
-## 12. RBAC (phân quyền 3 lớp)
+## 12. RBAC (phân quyền 3 lớp) — CHI TIẾT TỪNG OPERATION
 
-Mỗi lớp đều có thể từ chối:
-1. **Middleware** `check.permission:<slug>` — có quyền hay không (thô).
-2. **Policy/ownership** — sở hữu tài nguyên + đúng trạng thái (mịn).
-3. **Action** — luật nghiệp vụ (verified purchase, còn hàng).
+### 12.0 Permission middleware — cách hoạt động
+`CheckPermission::handle` (alias `check.permission:<slug>`):
+1. `$user = $request->user()` → null → 401.
+2. `Gate::before`: nếu `$user->hasRole('super_admin')` → bypass mọi check.
+3. `$user->can($permission)` → `$user->hasPermission($slug)` → kiểm `$roles->permissions->contains('slug', $slug)` (bất kỳ role nào có).
+4. Từ chối → `logDenied(...)` → `AuditLog::create(action='access.denied', new_values={permission, method, path})` (try/catch → nuốt lỗi) → 403.
+5. **Chỉ ghi denial cho user đã login** — 401 không ghi (tránh bot spam).
 
-- **Cơ chế:** permission = **slug** (vd `manage_products`, `manage_orders`, `moderate_reviews`, `view_dashboard`, `manage_users`, `refund`, `view_audit`…); role gom slug; user có nhiều role. `Gate::before` cho `super_admin` **bypass mọi check**; ngược lại grant nếu **bất kỳ role nào của user** mang slug đang hỏi (`$user->hasPermission($ability)`). Middleware `check.permission:<slug>` chặn ở tầng route.
-- **7 role seed sẵn** (`RolePermissionSeeder`, `firstOrCreate`+sync → idempotent, chạy lại prod an toàn): `super_admin` (toàn quyền qua Gate::before), `customer` (khách), và **5 role nhân viên**: `admin`, `store_manager`, `order_staff` (`manage_orders`,`view_dashboard`), `catalog_staff` (`manage_categories`,`manage_products`,`view_dashboard`), `moderator` (`moderate_reviews`,`view_dashboard`). Admin gán role qua `PATCH /admin/users/{id}/roles` + `GET /admin/roles`. [[staff-role-assignment]]
-- **isStaff = role ≠ customer** → gate khu admin; và **chỉ `customer` mới mua được hàng** (chặn `StaffCannotPurchaseException` tại `OrderService::create`).
+### 12.1 Role list (AR1)
+`GET /admin/roles` → `RoleController::index` → `Role::withCount('users')->with('permissions')->orderBy('id')->get()`. Response: `RoleResource[]` với `locked` (bool = `name ∈ {super_admin,customer}`), `permissions[]` (slug), `users_count`.
 
-> **Phản biện:** Vì sao tự implement RBAC (không `spatie/laravel-permission`)? Phụ thuộc ít, đủ cho scope. Vì sao `Gate::before` cho super_admin? Tránh trường hợp seed thiếu 1 slug làm khoá cả admin. *Nợ đã biết:* các Policy class tồn tại nhưng ownership hiện check ad-hoc bằng query-scoping (`$user->roomScenes()->find()`), chưa gọi `$this->authorize()` — xem `internal/AI_CONTEXT.md`.
+### 12.2 Role create (AR2)
+`POST /admin/roles {display_name, permissions[]?}` → `StoreRoleRequest` → `name = Str::slug(display_name, '_')` → validate unique → `RoleService::create(name, displayName, permissions)`.
+**Transaction:** `DB::transaction` → `Role::create` + `permissions()->sync(ids)` + `AuditLog(action='role.create')`.
 
-> ⚠️ **Vận hành:** sau khi thêm/sửa role-permission phải **seed lại** trên prod: `docker exec nestify_app php artisan db:seed --class=RolePermissionSeeder` (idempotent).
+### 12.3 Role update (AR3)
+`PATCH /admin/roles/{role} {display_name, permissions[]}` → `UpdateRoleRequest` → `RoleService::update`:
+- `assertMutable`: chặn `super_admin`, `customer` (403).
+- **Transaction:** update `display_name` + `permissions()->sync` + `AuditLog(action='role.update')`. **Name bất biến.**
+
+### 12.4 Role delete (AR4)
+`DELETE /admin/roles/{role}` → `RoleService::delete`:
+- `assertMutable` (403 nếu system role).
+- `$role->users()->count()` > 0 → `RoleInUseException` → 409 `ROLE_IN_USE` + `users_count`.
+- **Transaction:** `AuditLog(action='role.delete')` → `$role->delete()` (cascade pivot).
+
+### 12.5 Permission catalogue (AR5)
+`GET /admin/permissions` → `PermissionController::index` → `Permission::orderBy('slug')->get()` → `PermissionResource {slug, display_name}`. Read-only catalogue cho ma trận checkbox FE.
+
+### 12.6 Audit log list (AA1)
+`GET /admin/audit-logs?entity_type=&action=` → `AuditLogController::index` → `AuditLogService::list($entityType, $action, perPage=50)`.
+- Filter `entity_type` AND `action`. Exclude `BEHAVIORAL_ACTIONS = ['product_viewed']` (lọc trước).
+- Paginate 50/trang. Response: `{data: AuditLogResource[], meta: {pagination}}`.
+
+### 12.7 Audit write failure
+- `CheckPermission::logDenied`: bọc `try/catch` → nếu DB fail, `Log::warning` → **vẫn trả 403**.
+- Các AuditLog khác (order cancel, role update, payment refund...): **không** bọc try/catch → lỗi sẽ propagate.
+
+### 12.8 Code evidence
+| Op | File |
+|---|---|
+| AR1 | `RoleController::index` |
+| AR2 | `RoleController::store`, `RoleService.php:18-29` |
+| AR3 | `RoleController::update`, `RoleService.php:32-48` |
+| AR4 | `RoleController::destroy`, `RoleService.php:50-63` |
+| AR5 | `PermissionController::index` |
+| AA1 | `AuditLogController::index`, `AuditLogService::list` |
+| Permission gate | `CheckPermission.php`, `User.php:44-65`, `AppServiceProvider.php` (Gate::before) |
 
 ---
 
