@@ -39,7 +39,8 @@ services:
   # ----- Nginx (prod config, HTTPS via Let's Encrypt) -----
   nginx:
     restart: unless-stopped
-    ports:
+    # Replace base port 8080 completely; production only exposes HTTP/HTTPS.
+    ports: !override
       - "80:80"
       - "443:443"
     volumes:
@@ -53,8 +54,9 @@ services:
   db:
     restart: unless-stopped
     # QUAN TRỌNG: KHÔNG expose port 5432 ra ngoài host trên production
-    # Override ports từ base file (base có ${DB_PORT:-5432}:5432)
-    ports: []
+    # Compose normally appends unique ports while merging; !reset is required
+    # to remove the base `${DB_PORT:-5432}:5432` mapping.
+    ports: !reset []
     environment:
       POSTGRES_DB: ${DB_DATABASE:-furniture}
       POSTGRES_USER: ${DB_USERNAME:-furniture}
@@ -72,7 +74,7 @@ services:
   redis:
     restart: unless-stopped
     # QUAN TRỌNG: KHÔNG expose port 6379 ra ngoài host trên production
-    ports: []
+    ports: !reset []
     volumes:
       - nestify_redis_data:/data
     # Persist data với appendonly
