@@ -95,6 +95,7 @@ class TransactionalEmailTest extends TestCase
         $wishlist   = Wishlist::create(['user_id' => $subscriber->id]);
         WishlistItem::create([
             'wishlist_id'      => $wishlist->id,
+            'product_id'       => $variant->product_id,
             'variant_id'       => $variant->id,
             'notify_on_restock' => true,
             'added_at'         => now(),
@@ -104,6 +105,7 @@ class TransactionalEmailTest extends TestCase
         $wishlist2  = Wishlist::create(['user_id' => $optedOut->id]);
         WishlistItem::create([
             'wishlist_id'      => $wishlist2->id,
+            'product_id'       => $variant->product_id,
             'variant_id'       => $variant->id,
             'notify_on_restock' => false,
             'added_at'         => now(),
