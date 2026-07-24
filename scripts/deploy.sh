@@ -33,21 +33,36 @@ export IMAGE_TAG
 echo "→ [1/5] Pulling new images..."
 $COMPOSE_CMD pull app queue scheduler nginx
 
-# ─── [2/5] Restart app containers — db + redis giữ nguyên ─────────────────────
+# ─── [2/5] Restart HTTP app — db + redis giữ nguyên ────────────────────────────
+# Dừng background workers cho tới khi operator migrate xong thủ công; nếu image
+# mới cần schema mới, queue/scheduler không được chạy trước migration.
 # up --no-deps: KHÔNG restart db/redis (tránh downtime + data risk)
 # KHÔNG dùng --build: phải dùng image đã pull, không build lại trên server
 echo "→ [2/5] Restarting app containers..."
-$COMPOSE_CMD up -d --no-deps --no-build app queue scheduler nginx
+$COMPOSE_CMD stop queue scheduler
+$COMPOSE_CMD up -d --no-deps --no-build app nginx
 
-# ─── [3/5] Đợi app container healthy (thay thế sleep cứng) ────────────────────
+# ─── [3/5] Đợi PHP-FPM healthcheck thật sự healthy ────────────────────────────
 echo "→ [3/5] Waiting for app container to be ready..."
 MAX_WAIT=60  # giây
 WAITED=0
 INTERVAL=3
+APP_CONTAINER_ID=$($COMPOSE_CMD ps -q app)
+
+if [ -z "$APP_CONTAINER_ID" ]; then
+  echo "ERROR: App container was not created"
+  exit 1
+fi
 
 while true; do
-  # Thử chạy php artisan --version để verify PHP-FPM đã boot
-  if $COMPOSE_CMD exec -T app php artisan --version > /dev/null 2>&1; then
+  # `docker exec php artisan` có thể chạy khi entrypoint vẫn chưa start PHP-FPM,
+  # dẫn tới deploy script và entrypoint cùng ghi bootstrap/cache. Chỉ tiếp tục
+  # khi healthcheck `nc -z 127.0.0.1 9000` xác nhận FPM đang listen.
+  HEALTH_STATUS=$(docker inspect \
+    --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' \
+    "$APP_CONTAINER_ID")
+
+  if [ "$HEALTH_STATUS" = "healthy" ]; then
     echo "→ [3/5] App container is ready (${WAITED}s elapsed)"
     break
   fi
@@ -64,13 +79,12 @@ while true; do
   WAITED=$((WAITED + INTERVAL))
 done
 
-# ─── [4/5] Cache config/routes/events + storage link + restart queue workers ──
-echo "→ [4/5] Caching, storage link & restarting queue..."
+# ─── [4/5] Cache config/routes/events + storage link ───────────────────────────
+echo "→ [4/5] Caching config/routes/events & refreshing storage link..."
 $COMPOSE_CMD exec -T app php artisan config:cache
 $COMPOSE_CMD exec -T app php artisan route:cache
 $COMPOSE_CMD exec -T app php artisan event:cache
 $COMPOSE_CMD exec -T app php artisan storage:link --force
-$COMPOSE_CMD exec -T app php artisan queue:restart
 
 # ─── [5/5] Cleanup image cũ — giữ lại 5 image gần nhất ──────────────────────
 # Tránh disk đầy sau nhiều lần deploy (mỗi image ~200-500MB)
@@ -83,4 +97,6 @@ else
   echo "→ [5/5] No old images to clean up"
 fi
 
-echo "✓ Deploy complete: $IMAGE_TAG"
+echo "✓ Image deploy complete: $IMAGE_TAG"
+echo "NOTICE: queue and scheduler remain stopped until the operator completes"
+echo "        the manual production migration and starts them explicitly."
