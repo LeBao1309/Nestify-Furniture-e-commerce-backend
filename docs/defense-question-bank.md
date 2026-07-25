@@ -2,7 +2,11 @@
 
 > **Mục đích:** Chuẩn bị cho buổi bảo vệ đồ án tốt nghiệp.
 > Mỗi câu hỏi kiểm tra hiểu biết về code thực tế, không phải lý thuyết chung.
-> **Last updated:** 2026-07-22
+> **Last updated:** 2026-07-25
+>
+> **Phản biện vận hành production:** setup VM/Docker, CI/CD, migration, HTTPS,
+> Vertex AI, backup và recovery được tách thành
+> [`15-production-operations-defense.md`](15-production-operations-defense.md).
 
 ---
 
