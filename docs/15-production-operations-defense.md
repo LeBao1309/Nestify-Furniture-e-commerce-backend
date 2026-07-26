@@ -1,4 +1,4 @@
-# 15 — Production Operations Defense Guide
+# 15 — Production Operations Defense Guidex
 
 > Bộ trả lời phản biện cho setup, Docker, CI/CD, migration, TLS, Vertex AI,
 > backup và recovery. Nội dung dựa trên môi trường production đã kiểm chứng ngày
