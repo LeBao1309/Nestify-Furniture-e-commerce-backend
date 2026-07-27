@@ -6,6 +6,7 @@ namespace App\Http\Requests\RoomScene;
 
 use App\Rules\IdentityFurnitureScale;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 class UpdateRoomSceneRequest extends FormRequest
 {
@@ -19,6 +20,7 @@ class UpdateRoomSceneRequest extends FormRequest
         return [
             'name' => ['sometimes', 'string', 'max:255'],
             'description' => ['sometimes', 'nullable', 'string', 'max:1000'],
+            'room_type' => ['sometimes', 'string', Rule::in(['living_room', 'bedroom', 'dining_room', 'kitchen', 'workspace', 'nursery', 'entryway', 'other'])],
             'width' => ['sometimes', 'numeric', 'min:0.01', 'max:999999.99'],
             'depth' => ['sometimes', 'numeric', 'min:0.01', 'max:999999.99'],
             'height' => ['sometimes', 'numeric', 'min:0.01', 'max:999999.99'],
@@ -44,6 +46,7 @@ class UpdateRoomSceneRequest extends FormRequest
     {
         return [
             'items.*.variant_id.exists' => 'Sản phẩm không tồn tại.',
+            'room_type.in' => 'Loại phòng không hợp lệ.',
         ];
     }
 }

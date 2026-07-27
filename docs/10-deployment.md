@@ -63,23 +63,18 @@ The server deploy script:
 
 1. pulls the new app image;
 2. stops queue and scheduler;
-3. recreates only app and nginx (`db`/`redis` remain running);
-4. waits for the real PHP-FPM health check;
-5. builds Laravel config/route/event caches and refreshes `storage:link`;
-6. removes old images while keeping five recent images;
-7. deliberately leaves queue and scheduler stopped.
+3. runs `migrate --force --no-interaction` once in a release container using
+   the new image while the old HTTP app remains available;
+4. aborts immediately on migration failure, before replacing the HTTP app;
+5. recreates only app and nginx (`db`/`redis` remain running);
+6. waits for the real PHP-FPM health check;
+7. builds Laravel config/route/event caches, refreshes `storage:link`, and
+   recreates queue/scheduler with the new image;
+8. removes old images while keeping five recent images.
 
-### Why migration is not automatic
-
-Neither the image entrypoint nor `deploy.sh` runs a production migration.
-Schema changes are an explicit operator action because:
-
-- the generated SQL can be reviewed first;
-- a fresh backup can be confirmed before mutation;
-- background jobs cannot consume code that expects a not-yet-applied schema;
-- migration failure does not silently happen inside container startup.
-
-This is an intentional safety boundary, not a missing pipeline step.
+Migration is deliberately a **deploy release step**, not an entrypoint side
+effect. This guarantees one runner and prevents app/queue/scheduler replicas
+from racing the same migration.
 
 ---
 
@@ -93,7 +88,8 @@ git merge dev
 git push origin production
 ```
 
-After GitHub Actions succeeds, SSH from the **local computer**:
+After GitHub Actions succeeds, routine deployment is complete; no SSH is
+required. For optional diagnosis, SSH from the **local computer**:
 
 ```bash
 ssh -i ~/.ssh/nestify_deploy deploy@34.126.67.230
@@ -105,14 +101,6 @@ Inspect the stack:
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.prod.yml ps -a
 docker compose -f docker-compose.yml -f docker-compose.prod.yml logs --tail=50 app
-```
-
-If the release contains no migration, start/recreate the background services
-with the new immutable image:
-
-```bash
-docker compose -f docker-compose.yml -f docker-compose.prod.yml \
-  up -d --no-deps --no-build --force-recreate queue scheduler
 ```
 
 Smoke-test:
@@ -136,51 +124,19 @@ Expected health response: `{"status":"up"}`.
 - Make data migrations restartable/idempotent.
 - Run the complete test suite.
 
-### 4.2 Create and verify a fresh backup
+### 4.2 Deploy and migrate automatically
 
-On the VM, use the root-owned backup script:
+Push to `production` and wait for the three GitHub Actions jobs to pass.
+The deploy job stops background writers, applies pending migrations once,
+replaces the HTTP app, rebuilds caches and restarts workers. A failed migration
+makes the Actions job fail and leaves the previous HTTP container serving.
 
-```bash
-sudo /usr/local/sbin/nestify-db-backup
-sudo ls -lh /opt/nestify/backups
-sudo /snap/bin/gcloud storage ls \
-  gs://nestify-production-backups-616641293020/postgresql/
-```
+The scheduled off-site backup remains the recovery baseline. For destructive,
+large-table or irreversible data migrations, create and verify an additional
+fresh backup before pushing; those releases still require deliberate operator
+review.
 
-Do not proceed unless the script reports that it created the local file and
-uploaded it to GCS.
-
-### 4.3 Deploy code
-
-Push to `production` and wait for the three GitHub Actions jobs to pass. The
-deploy job intentionally stops queue and scheduler.
-
-### 4.4 Preview and apply migration manually
-
-On the VM as `deploy`:
-
-```bash
-cd /opt/nestify
-
-docker compose -f docker-compose.yml -f docker-compose.prod.yml \
-  exec -T app php artisan migrate --force --no-interaction --pretend
-```
-
-Review the output, then apply:
-
-```bash
-docker compose -f docker-compose.yml -f docker-compose.prod.yml \
-  exec -T app php artisan migrate --force --no-interaction
-```
-
-Start/recreate workers only after migration succeeds:
-
-```bash
-docker compose -f docker-compose.yml -f docker-compose.prod.yml \
-  up -d --no-deps --no-build --force-recreate queue scheduler
-```
-
-### 4.5 Verify
+### 4.3 Verify when needed
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.prod.yml \
@@ -362,6 +318,6 @@ Expected output: `1536`.
 | Laravel still shows old env | container retains old `env_file` values or cached config | recreate containers, then rebuild config cache |
 | deploy exits 137 during cache step | concurrent containers wrote `bootstrap/cache` | current entrypoint no longer caches; deploy serializes app then workers |
 | app log misses `routes-v7.php` | cache race/incomplete cache generation | recreate app and run cache commands once |
-| queue/scheduler are Exited after deploy | expected migration safety behavior | migrate manually, then recreate both services |
+| deploy stops at migration step | migration failed; old HTTP app is still serving | inspect Actions/release-container output, fix or restore as appropriate, then redeploy |
 | Vertex returns unavailable | wrong project, missing IAM/API/scope, or stale container env | check metadata identity/scope, project ID, IAM, then recreate app |
 | GCS upload gets `storage.objects.get` 403 | `gcloud storage cp` checks destination but account only has Creator | add bucket-level `Storage Object Viewer`, retain Creator |

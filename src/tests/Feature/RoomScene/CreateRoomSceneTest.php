@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Feature\RoomScene;
 
 use App\Models\ProductVariant;
+use App\Models\RoomScene;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -17,6 +18,7 @@ class CreateRoomSceneTest extends TestCase
     {
         return array_merge([
             'name'   => 'Phòng khách',
+            'room_type' => 'living_room',
             'width'  => 5.5,
             'depth'  => 4.2,
             'height' => 2.8,
@@ -40,6 +42,7 @@ class CreateRoomSceneTest extends TestCase
             ->postJson('/api/room-scenes', $this->payload())
             ->assertCreated()
             ->assertJsonPath('data.name', 'Phòng khách')
+            ->assertJsonPath('data.room_type', 'living_room')
             ->assertJsonPath('data.width', '5.50')
             ->assertJsonPath('data.is_public', false)
             ->assertJsonPath('data.items', []);
@@ -47,7 +50,32 @@ class CreateRoomSceneTest extends TestCase
         $this->assertDatabaseHas('room_scenes', [
             'user_id' => $user->id,
             'name'    => 'Phòng khách',
+            'room_type' => 'living_room',
         ]);
+    }
+
+    public function test_user_cannot_create_more_than_eight_rooms_in_their_home(): void
+    {
+        $user = User::factory()->verified()->create();
+        RoomScene::factory()->count(8)->for($user)->create();
+
+        $this->actingAs($user)
+            ->postJson('/api/room-scenes', $this->payload())
+            ->assertUnprocessable()
+            ->assertJsonPath('error.code', 'VALIDATION_FAILED')
+            ->assertJsonPath('error.details.fields.room.0', 'Mỗi căn hộ được lưu tối đa 8 phòng.');
+
+        $this->assertDatabaseCount('room_scenes', 8);
+    }
+
+    public function test_room_type_must_be_a_supported_home_space(): void
+    {
+        $user = User::factory()->verified()->create();
+
+        $this->actingAs($user)
+            ->postJson('/api/room-scenes', $this->payload(['room_type' => 'warehouse']))
+            ->assertUnprocessable()
+            ->assertJsonStructure(['error' => ['details' => ['fields' => ['room_type']]]]);
     }
 
     public function test_user_can_create_room_scene_with_items(): void

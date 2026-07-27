@@ -6,7 +6,7 @@
 #   - KHÔNG dùng docker compose down (gây downtime + nguy cơ xóa volume)
 #   - KHÔNG dùng up --build (phải dùng image đã pull từ ghcr.io)
 #   - KHÔNG dùng -v hay --volumes trong bất kỳ lệnh nào
-#   - KHÔNG tự chạy production migration; operator chạy thủ công sau backup/review
+#   - Migration chạy một lần trong release step, không chạy trong entrypoint
 #   - exec -T là bắt buộc cho non-interactive exec trong script
 # =============================================================
 set -euo pipefail
@@ -29,21 +29,32 @@ cd "$WORKDIR"
 # Export để docker compose đọc trong ${IMAGE_TAG:-latest}
 export IMAGE_TAG
 
-# ─── [1/5] Pull image mới (chỉ app containers, không pull db/redis) ───────────
-echo "→ [1/5] Pulling new images..."
+# ─── [1/7] Pull image mới (chỉ app containers, không pull db/redis) ───────────
+echo "→ [1/7] Pulling new images..."
 $COMPOSE_CMD pull app queue scheduler nginx
 
-# ─── [2/5] Restart HTTP app — db + redis giữ nguyên ────────────────────────────
-# Dừng background workers cho tới khi operator migrate xong thủ công; nếu image
-# mới cần schema mới, queue/scheduler không được chạy trước migration.
+# ─── [2/7] Dừng worker trước migration ────────────────────────────────────────
+# App HTTP cũ vẫn phục vụ trong khi release image mới migrate. Queue/scheduler
+# phải dừng để không ghi dữ liệu bằng code cũ trong lúc schema đổi.
+echo "→ [2/7] Stopping background workers..."
+$COMPOSE_CMD stop queue scheduler
+
+# ─── [3/7] Chạy migration bằng image mới ──────────────────────────────────────
+# `run` tạo release container riêng. Nếu migration lỗi, set -e dừng deploy trước
+# khi thay HTTP app, nhờ đó app cũ vẫn đang phục vụ và lỗi hiện rõ trong Actions.
+# Migration phải backward-compatible vì app cũ còn sống trong khoảng ngắn này.
+echo "→ [3/7] Running production migrations..."
+$COMPOSE_CMD run --rm --no-deps app \
+  php artisan migrate --force --no-interaction
+
+# ─── [4/7] Restart HTTP app — db + redis giữ nguyên ───────────────────────────
 # up --no-deps: KHÔNG restart db/redis (tránh downtime + data risk)
 # KHÔNG dùng --build: phải dùng image đã pull, không build lại trên server
-echo "→ [2/5] Restarting app containers..."
-$COMPOSE_CMD stop queue scheduler
+echo "→ [4/7] Restarting app containers..."
 $COMPOSE_CMD up -d --no-deps --no-build app nginx
 
-# ─── [3/5] Đợi PHP-FPM healthcheck thật sự healthy ────────────────────────────
-echo "→ [3/5] Waiting for app container to be ready..."
+# ─── [5/7] Đợi PHP-FPM healthcheck thật sự healthy ────────────────────────────
+echo "→ [5/7] Waiting for app container to be ready..."
 MAX_WAIT=60  # giây
 WAITED=0
 INTERVAL=3
@@ -63,7 +74,7 @@ while true; do
     "$APP_CONTAINER_ID")
 
   if [ "$HEALTH_STATUS" = "healthy" ]; then
-    echo "→ [3/5] App container is ready (${WAITED}s elapsed)"
+    echo "→ [5/7] App container is ready (${WAITED}s elapsed)"
     break
   fi
 
@@ -74,21 +85,22 @@ while true; do
     exit 1
   fi
 
-  echo "→ [3/5] Waiting... (${WAITED}s/${MAX_WAIT}s)"
+  echo "→ [5/7] Waiting... (${WAITED}s/${MAX_WAIT}s)"
   sleep "$INTERVAL"
   WAITED=$((WAITED + INTERVAL))
 done
 
-# ─── [4/5] Cache config/routes/events + storage link ───────────────────────────
-echo "→ [4/5] Caching config/routes/events & refreshing storage link..."
+# ─── [6/7] Cache, storage link và khởi động worker ─────────────────────────────
+echo "→ [6/7] Caching config/routes/events & refreshing storage link..."
 $COMPOSE_CMD exec -T app php artisan config:cache
 $COMPOSE_CMD exec -T app php artisan route:cache
 $COMPOSE_CMD exec -T app php artisan event:cache
 $COMPOSE_CMD exec -T app php artisan storage:link --force
+$COMPOSE_CMD up -d --no-deps --no-build queue scheduler
 
-# ─── [5/5] Cleanup image cũ — giữ lại 5 image gần nhất ──────────────────────
+# ─── [7/7] Cleanup image cũ — giữ lại 5 image gần nhất ──────────────────────
 # Tránh disk đầy sau nhiều lần deploy (mỗi image ~200-500MB)
-echo "→ [5/5] Cleaning up old images (keeping last 5)..."
+echo "→ [7/7] Cleaning up old images (keeping last 5)..."
 OLD_IMAGES=$(docker images "$IMAGE" --format "{{.ID}}" | tail -n +6)
 if [ -n "$OLD_IMAGES" ]; then
   echo "$OLD_IMAGES" | xargs docker rmi --force 2>/dev/null || true
@@ -98,5 +110,4 @@ else
 fi
 
 echo "✓ Image deploy complete: $IMAGE_TAG"
-echo "NOTICE: queue and scheduler remain stopped until the operator completes"
-echo "        the manual production migration and starts them explicitly."
+echo "✓ Migrations applied; app, queue and scheduler are running."

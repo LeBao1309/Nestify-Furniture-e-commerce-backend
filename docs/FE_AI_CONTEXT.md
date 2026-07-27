@@ -329,6 +329,11 @@ voucher-listing endpoint; voucher CRUD is admin-only (see Admin/Vouchers).
 
 ### Room Scenes (3D design)
 
+> **Home model:** one authenticated account represents one home/apartment. Each
+> `room_scene` is one rectangular room inside that home; an account can persist
+> at most **8 rooms**. This is intentionally not a free-form floor-plan/CAD
+> project model. Guest continuation remains one draft room.
+
 > **FE consumption status (Room Planner MVP):** the FE 3D editor (`/room-planner`, `features/roomPlanner`) consumes
 > **`GET /room-scenes/{id}`**, **`POST /room-scenes`**, **`PATCH /room-scenes/{id}`** and **`POST /room-scenes/{id}/add-to-cart`**.
 > On `PATCH`, sending `items`
@@ -341,13 +346,14 @@ voucher-listing endpoint; voucher CRUD is admin-only (see Admin/Vouchers).
 #### `GET /api/room-scenes` — List the user's own scenes (offset pagination)
 - **Auth:** Sanctum + verified
 - **Request:** pagination query params
-- **Response:** `200` `{ "data": [RoomSceneResource], "meta": { "pagination": { "total", "page", "last_page", "per_page" } } }` — `RoomSceneResource`: `id, name, description, width, depth, height, is_public, share_token, items: [RoomSceneItemResource], created_at`. `RoomSceneItemResource`: `id, variant: {id, sku, model_3d_url}, position: {x,y,z}, rotation: {x,y,z}, scale: {x,y,z}`
+- **Response:** `200` `{ "data": [RoomSceneResource], "meta": { "limits": { "max_rooms", "remaining_rooms" }, "pagination": { "total", "page", "last_page", "per_page" } } }` — `RoomSceneResource`: `id, name, description, room_type, width, depth, height, is_public, share_token, items: [RoomSceneItemResource], created_at`. `RoomSceneItemResource`: `id, variant: {id, sku, model_3d_url}, position: {x,y,z}, rotation: {x,y,z}, scale: {x,y,z}`
 
 #### `POST /api/room-scenes` — Create a scene
 - **Auth:** Sanctum + verified
-- **Request:** `name: string, required, max:255` · `description: string, optional, max:1000` · `width, depth, height: numeric, required, min:0.01, max:999999.99` · `items: array, optional` with `items.*.variant_id: integer, required, exists:product_variants,id` and optional `position/rotation/scale` `{x,y,z}` per item
+- **Request:** `name: string, required, max:255` · `description: string, optional, max:1000` · `room_type: optional, default=other`, one of `living_room|bedroom|dining_room|kitchen|workspace|nursery|entryway|other` · `width, depth, height: numeric, required, min:0.01, max:999999.99` · `items: array, optional` with `items.*.variant_id: integer, required, exists:product_variants,id` and optional `position/rotation/scale` `{x,y,z}` per item
 - **Geometry enforcement:** every supplied scale component must equal identity within `±0.000001`; non-identity scale returns 422. The server does **not** clamp X/Z to room bounds, force Y=0, normalize rotation, detect overlap, or require a confirmed model. Those guards/warnings are client-side only, so a direct API caller can persist out-of-room geometry but cannot persist customer scale.
 - **Response:** `201` `{ "data": RoomSceneResource }`
+- **Errors:** `422 VALIDATION_FAILED` with `error.details.fields.room` when the home already has 8 rooms.
 
 #### `GET /api/room-scenes/{id}` — Scene detail (owner only)
 - **Auth:** Sanctum + verified (own)
@@ -406,9 +412,10 @@ voucher-listing endpoint; voucher CRUD is admin-only (see Admin/Vouchers).
 
 #### `POST /api/ai/chat` — Send a chatbot message (RAG over the product catalog)
 - **Auth:** Sanctum + verified. Rate-limited to 10/min + 50/day per user.
-- **Request:** `message: string, required, min:1, max:1000`
-- **Response:** `200` `{ "data": { "reply": "string", "sources": [{ "entity_type": "string", "entity_id": "number", "product_name"?: "string", "product_slug"?: "string" }] } }`
-  - `product_name` / `product_slug` chỉ có khi `entity_type === "product"`; link tới trang sản phẩm qua `/p/{product_slug}`.
+- **Request:** `message: string, required, min:1, max:1000`; `history?: Array<{role:"user"|"assistant",text:string}>`, tối đa 6 lượt gần nhất, mỗi `text` tối đa 1000 ký tự.
+- **Response:** `200` `{ "data": { "reply": "string", "sources": [{ "entity_type": "string", "entity_id": "number", "product_name"?: "string", "product_slug"?: "string", "product_price"?: number|null, "product_thumbnail"?: string|null }] } }`
+  - Các field `product_*` chỉ có khi `entity_type === "product"`; `product_price` là giá thấp nhất hiện tại, ảnh lấy từ thumbnail chung rồi fallback media đầu tiên. Không trả `cloudinary_id`.
+  - AI dùng lịch sử để hiểu câu hỏi nối tiếp; có thể tư vấn bố trí/tỷ lệ/phối màu/cách đo bằng kiến thức phổ thông, nhưng mọi thông tin cụ thể về sản phẩm Nestify phải dựa trên catalog context.
 - **Errors:** `429 AI_TOKEN_BUDGET_EXCEEDED` (daily/per-minute budget exceeded) · `5xx` (AI provider unavailable)
 
 ---

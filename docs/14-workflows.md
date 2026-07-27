@@ -423,15 +423,24 @@ Khi variant chuyển `available ≤ 0 → > 0` qua **Eloquent save** (admin sử
 
 **Actor:** Customer (auth:sanctum+verified). **Service:** `RoomSceneService`. **Entry:** `room-scenes` prefix.
 
+**Boundary:** một user là một căn hộ; mỗi `RoomScene` là một phòng chữ nhật
+trong căn hộ, tối đa 8 phòng. Không có entity project thứ hai và không có dữ
+liệu tường tự do/polygon. `room_type` chỉ phân loại không gian, không thay đổi
+geometry.
+
 ### 9.0 Shared scene (RP11)
 `GET /room-scenes/share/{token}` (public, no auth) → `RoomSceneController::showByToken` → `RoomSceneService::findByToken($token)` → `RoomScene::with('items.variant.product.media')->where('share_token', $token)->where('is_public', true)->firstOrFail()` → 404 nếu không tồn tại hoặc không public.
 
 ### 9.1 List my scenes (RP1)
-`GET /room-scenes` → `RoomSceneController::index` → `RoomSceneService::listForUser($user)` → `$user->roomScenes()->with('items.variant.product.media')->latest()->paginate(10)`. Response: paginated `RoomSceneResource[]`.
+`GET /room-scenes` → `RoomSceneController::index` → `RoomSceneService::listForUser($user)` → `$user->roomScenes()->with('items.variant.product.media')->latest()->paginate(10)`. Response: paginated `RoomSceneResource[]` + `meta.limits {max_rooms: 8, remaining_rooms}` để FE khóa entry tạo mới.
 
 ### 9.2 Create scene (RP2)
 `POST /room-scenes` → `CreateRoomSceneDTO` → `RoomSceneController::store` → `RoomSceneService::create($dto, $user)`.
-**Transaction:** tạo `RoomScene` (name, width/depth/height 0.01–999999.99, wall flags, is_public=false, share_token=null) → tạo từng `RoomSceneItem` (variant_id, position/rotation/scale). Scale mỗi axis phải `1 ± 0.000001`.
+**Transaction:** lock row user → đếm room hiện có → nếu đã có 8 thì 422
+`error.details.fields.room` → tạo `RoomScene` (name, `room_type`,
+width/depth/height 0.01–999999.99, wall flags, is_public=false,
+share_token=null) → tạo từng `RoomSceneItem` (variant_id,
+position/rotation/scale). Scale mỗi axis phải `1 ± 0.000001`.
 **Response:** 201 `RoomSceneResource`.
 
 ### 9.3 Show scene (RP3)
@@ -525,6 +534,14 @@ docker exec nestify_app php artisan ai:embeddings-sync --drain-only
 > `ai:embeddings-sync` = `ai:backfill-embeddings` (enqueue outbox) + lặp `process:outbox` (50 event/round) cho đến khi không còn pending. Nếu có `Failed` event sau khi chạy → xem `laravel.log` tìm `[AI] outbox event processing failed` (thường do Vertex API lỗi/creds sai).
 
 **(b) Truy vấn (online):** `POST /ai/chat` (auth+verified, throttle 10/phút·50/ngày) → `ChatbotService::chat`:
+
+- FE gửi tối đa 6 lượt `history`; hai câu user gần nhất được ghép vào retrieval query để các câu nối tiếp như
+  “kích thước của nó?” vẫn truy hồi đúng sản phẩm. Toàn bộ history hợp lệ được đưa vào Gemini theo role.
+- Trợ lý được phép tư vấn không gian phổ thông (bố trí, tỷ lệ, phối màu, cách đo, chăm sóc) ngay cả khi không
+  tìm thấy catalog context. Riêng tên/giá/kích thước/tồn kho/vật liệu/bảo hành/giao hàng của sản phẩm Nestify
+  vẫn bắt buộc bám context, thiếu dữ liệu phải nói rõ chưa xác nhận được.
+- Source sản phẩm trả thêm `product_price` và `product_thumbnail` để FE dựng card thay vì chip tên đơn lẻ;
+  ảnh chỉ serialize URL, không bao giờ lộ `cloudinary_id`.
 1. `checkBudget` (đếm Cache theo phút/ngày) — vượt → 429 `AI_TOKEN_BUDGET_EXCEEDED`.
 2. `GenerateEmbedding` câu hỏi.
 3. `RetrieveContext`: cosine distance `<0.4`, top 5 (chỉ chạy pgsql/pgvector).

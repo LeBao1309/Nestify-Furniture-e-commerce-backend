@@ -99,7 +99,7 @@ RUN mkdir -p bootstrap/cache \
 # [Decision Log] Drop to non-root — PHP-FPM không cần root trong production.
 USER www-data
 
-# FIX CRITICAL-4: Entrypoint chờ DB ready, chạy migration, rồi start php-fpm
+# Entrypoint chỉ chờ DB ready rồi start process; release migration ở deploy.sh.
 # Không có ENTRYPOINT → container start ngay, DB chưa ready → 500 error
 ENTRYPOINT ["/entrypoint.sh"]
 CMD ["php-fpm"]

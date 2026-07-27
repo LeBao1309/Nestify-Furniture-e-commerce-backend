@@ -17,9 +17,12 @@ use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 class RoomSceneService
 {
+    public const MAX_ROOMS_PER_HOME = 8;
+
     public function __construct(
         private readonly CartService $cartService,
         private readonly OrderService $orderService,
@@ -55,9 +58,18 @@ class RoomSceneService
     public function create(CreateRoomSceneDTO $dto, User $user): RoomScene
     {
         return DB::transaction(function () use ($dto, $user) {
+            User::query()->whereKey($user->id)->lockForUpdate()->firstOrFail();
+
+            if ($user->roomScenes()->count() >= self::MAX_ROOMS_PER_HOME) {
+                throw ValidationException::withMessages([
+                    'room' => ['Mỗi căn hộ được lưu tối đa 8 phòng.'],
+                ]);
+            }
+
             $scene = $user->roomScenes()->create([
                 'name' => $dto->name,
                 'description' => $dto->description,
+                'room_type' => $dto->roomType,
                 'width' => $dto->width,
                 'depth' => $dto->depth,
                 'height' => $dto->height,

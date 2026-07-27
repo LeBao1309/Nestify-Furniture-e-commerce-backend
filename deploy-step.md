@@ -177,9 +177,10 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d db redis
 docker compose -f docker-compose.yml -f docker-compose.prod.yml ps
 ```
 
-Start application/nginx, run migrations manually, seed only the explicitly
-approved baseline roles/permissions, then start queue/scheduler. Production
-migrations are never delegated to container startup.
+Start application/nginx and seed only the explicitly approved baseline
+roles/permissions during first provisioning. Routine production migrations run
+automatically as a single release step in `scripts/deploy.sh`; they are never
+delegated to each container startup.
 
 Use [`docs/10-deployment.md`](docs/10-deployment.md) for the current commands
 and verification checklist.
