@@ -35,9 +35,14 @@ class ListRoomScenesTest extends TestCase
             ->assertJsonCount(3, 'data')
             ->assertJsonStructure([
                 'data' => [['id', 'name', 'description', 'width', 'depth', 'height', 'is_public', 'share_token', 'items', 'created_at']],
-                'meta' => ['pagination' => ['total', 'page', 'last_page', 'per_page']],
+                'meta' => [
+                    'limits' => ['max_rooms', 'remaining_rooms'],
+                    'pagination' => ['total', 'page', 'last_page', 'per_page'],
+                ],
             ])
-            ->assertJsonPath('meta.pagination.total', 3);
+            ->assertJsonPath('meta.pagination.total', 3)
+            ->assertJsonPath('meta.limits.max_rooms', 8)
+            ->assertJsonPath('meta.limits.remaining_rooms', 5);
     }
 
     public function test_listed_scene_items_include_name_and_price(): void

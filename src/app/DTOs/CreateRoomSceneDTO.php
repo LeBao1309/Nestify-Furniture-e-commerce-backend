@@ -11,6 +11,7 @@ final readonly class CreateRoomSceneDTO
     public function __construct(
         public string $name,
         public ?string $description,
+        public string $roomType,
         public float $width,
         public float $depth,
         public float $height,
@@ -30,6 +31,7 @@ final readonly class CreateRoomSceneDTO
         return new self(
             name:        $data['name'],
             description: $data['description'] ?? null,
+            roomType:    $data['room_type'] ?? 'other',
             width:       (float) $data['width'],
             depth:       (float) $data['depth'],
             height:      (float) $data['height'],

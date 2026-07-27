@@ -30,6 +30,10 @@ class RoomSceneController extends Controller
         return response()->json([
             'data' => RoomSceneResource::collection($scenes->items()),
             'meta' => [
+                'limits' => [
+                    'max_rooms' => RoomSceneService::MAX_ROOMS_PER_HOME,
+                    'remaining_rooms' => max(0, RoomSceneService::MAX_ROOMS_PER_HOME - $scenes->total()),
+                ],
                 'pagination' => [
                     'total'     => $scenes->total(),
                     'page'      => $scenes->currentPage(),

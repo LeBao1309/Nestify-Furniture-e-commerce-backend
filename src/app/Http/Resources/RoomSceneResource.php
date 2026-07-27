@@ -15,6 +15,7 @@ class RoomSceneResource extends JsonResource
             'id'          => $this->id,
             'name'        => $this->name,
             'description' => $this->description,
+            'room_type'   => $this->room_type,
             'width'       => $this->width,
             'depth'       => $this->depth,
             'height'      => $this->height,

@@ -423,15 +423,24 @@ Khi variant chuyển `available ≤ 0 → > 0` qua **Eloquent save** (admin sử
 
 **Actor:** Customer (auth:sanctum+verified). **Service:** `RoomSceneService`. **Entry:** `room-scenes` prefix.
 
+**Boundary:** một user là một căn hộ; mỗi `RoomScene` là một phòng chữ nhật
+trong căn hộ, tối đa 8 phòng. Không có entity project thứ hai và không có dữ
+liệu tường tự do/polygon. `room_type` chỉ phân loại không gian, không thay đổi
+geometry.
+
 ### 9.0 Shared scene (RP11)
 `GET /room-scenes/share/{token}` (public, no auth) → `RoomSceneController::showByToken` → `RoomSceneService::findByToken($token)` → `RoomScene::with('items.variant.product.media')->where('share_token', $token)->where('is_public', true)->firstOrFail()` → 404 nếu không tồn tại hoặc không public.
 
 ### 9.1 List my scenes (RP1)
-`GET /room-scenes` → `RoomSceneController::index` → `RoomSceneService::listForUser($user)` → `$user->roomScenes()->with('items.variant.product.media')->latest()->paginate(10)`. Response: paginated `RoomSceneResource[]`.
+`GET /room-scenes` → `RoomSceneController::index` → `RoomSceneService::listForUser($user)` → `$user->roomScenes()->with('items.variant.product.media')->latest()->paginate(10)`. Response: paginated `RoomSceneResource[]` + `meta.limits {max_rooms: 8, remaining_rooms}` để FE khóa entry tạo mới.
 
 ### 9.2 Create scene (RP2)
 `POST /room-scenes` → `CreateRoomSceneDTO` → `RoomSceneController::store` → `RoomSceneService::create($dto, $user)`.
-**Transaction:** tạo `RoomScene` (name, width/depth/height 0.01–999999.99, wall flags, is_public=false, share_token=null) → tạo từng `RoomSceneItem` (variant_id, position/rotation/scale). Scale mỗi axis phải `1 ± 0.000001`.
+**Transaction:** lock row user → đếm room hiện có → nếu đã có 8 thì 422
+`error.details.fields.room` → tạo `RoomScene` (name, `room_type`,
+width/depth/height 0.01–999999.99, wall flags, is_public=false,
+share_token=null) → tạo từng `RoomSceneItem` (variant_id,
+position/rotation/scale). Scale mỗi axis phải `1 ± 0.000001`.
 **Response:** 201 `RoomSceneResource`.
 
 ### 9.3 Show scene (RP3)

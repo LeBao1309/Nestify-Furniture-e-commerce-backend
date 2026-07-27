@@ -20,6 +20,7 @@ class RoomSceneFactory extends Factory
             'user_id'     => User::factory(),
             'name'        => fake()->words(3, true),
             'description' => fake()->sentence(),
+            'room_type'   => 'other',
             'width'       => fake()->randomFloat(2, 2, 10),
             'depth'       => fake()->randomFloat(2, 2, 10),
             'height'      => fake()->randomFloat(2, 2, 4),

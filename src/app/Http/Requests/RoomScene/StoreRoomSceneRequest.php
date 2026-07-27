@@ -6,6 +6,7 @@ namespace App\Http\Requests\RoomScene;
 
 use App\Rules\IdentityFurnitureScale;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 class StoreRoomSceneRequest extends FormRequest
 {
@@ -19,6 +20,7 @@ class StoreRoomSceneRequest extends FormRequest
         return [
             'name' => ['required', 'string', 'max:255'],
             'description' => ['nullable', 'string', 'max:1000'],
+            'room_type' => ['sometimes', 'string', Rule::in(['living_room', 'bedroom', 'dining_room', 'kitchen', 'workspace', 'nursery', 'entryway', 'other'])],
             'width' => ['required', 'numeric', 'min:0.01', 'max:999999.99'],
             'depth' => ['required', 'numeric', 'min:0.01', 'max:999999.99'],
             'height' => ['required', 'numeric', 'min:0.01', 'max:999999.99'],
@@ -48,6 +50,7 @@ class StoreRoomSceneRequest extends FormRequest
             'depth.required' => 'Vui lòng nhập chiều sâu phòng.',
             'height.required' => 'Vui lòng nhập chiều cao phòng.',
             'items.*.variant_id.exists' => 'Sản phẩm không tồn tại.',
+            'room_type.in' => 'Loại phòng không hợp lệ.',
         ];
     }
 }
