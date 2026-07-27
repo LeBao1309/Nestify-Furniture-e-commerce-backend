@@ -15,8 +15,10 @@ use App\Models\ProductMedia;
 use App\Services\MediaService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Validation\Rule;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
+use Illuminate\Validation\Rule;
+use     Illuminate\Validation\ValidationException;
 
 /**
  * Manages media assets for a product (upload, delete, reorder).
@@ -143,17 +145,37 @@ class ProductMediaController extends Controller
 
         $data = $request->validate([
             'variant_id' => [
-                'present',
+                'sometimes',
                 'nullable',
                 'integer',
                 Rule::exists('product_variants', 'id')->where('product_id', $product->id),
             ],
+            'is_thumbnail' => ['sometimes', 'boolean'],
         ], [
-            'variant_id.present' => 'Thiếu variant_id.',
             'variant_id.exists'  => 'Phiên bản không thuộc sản phẩm này.',
         ]);
 
-        $media->update(['variant_id' => $data['variant_id']]);
+        if (! array_key_exists('variant_id', $data) && ! array_key_exists('is_thumbnail', $data)) {
+            throw ValidationException::withMessages([
+                'media' => 'Cần gửi phạm vi ảnh hoặc trạng thái ảnh đại diện.',
+            ]);
+        }
+
+        DB::transaction(function () use ($data, $media, $product): void {
+            if (($data['is_thumbnail'] ?? false) === true) {
+                $product->media()->lockForUpdate()->get();
+                $product->media()->where('id', '!=', $media->id)->update(['is_thumbnail' => false]);
+            }
+
+            $updates = [];
+            if (array_key_exists('variant_id', $data)) {
+                $updates['variant_id'] = $data['variant_id'];
+            }
+            if (array_key_exists('is_thumbnail', $data)) {
+                $updates['is_thumbnail'] = $data['is_thumbnail'];
+            }
+            $media->update($updates);
+        });
 
         return response()->json([
             'data' => new ProductMediaResource($media->fresh()),

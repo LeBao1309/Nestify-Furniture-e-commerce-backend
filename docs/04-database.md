@@ -163,6 +163,9 @@ SELECT * FROM products WHERE attributes @> '{"brand": "IKEA", "wood_type": "Sồ
 
 ### `product_media`
 
+- `variant_id` nullable — `NULL` là ảnh dùng chung; có giá trị là ảnh riêng của một phiên bản.
+- `is_thumbnail` boolean — vai trò ảnh đại diện sản phẩm/card, độc lập với `variant_id`; controller bảo đảm chỉ một attachment của sản phẩm được đánh dấu tại một thời điểm.
+
 - Attachment product → `media_assets`; `media_asset_id` NOT NULL ở PostgreSQL sau backfill và RESTRICT
   delete. `variant_id` nullable (null = ảnh chung), xóa variant SET NULL. URL/type/Cloudinary ID không còn
   nằm trực tiếp ở bảng này. GLB vẫn gắn với variant và lưu R2.

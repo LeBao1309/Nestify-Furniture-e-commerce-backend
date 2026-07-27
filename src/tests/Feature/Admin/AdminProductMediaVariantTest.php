@@ -115,6 +115,26 @@ class AdminProductMediaVariantTest extends TestCase
             ->assertStatus(422);
     }
 
+    public function test_marks_exactly_one_product_media_as_thumbnail_without_changing_scope(): void
+    {
+        $variant = ProductVariant::factory()->create(['product_id' => $this->product->id]);
+        $oldThumbnail = $this->makeMedia();
+        $oldThumbnail->update(['is_thumbnail' => true]);
+        $variantMedia = $this->makeMedia($variant->id);
+
+        $this->actingAs($this->admin)
+            ->patchJson("/api/admin/products/{$this->product->id}/media/{$variantMedia->id}", [
+                'is_thumbnail' => true,
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.is_thumbnail', true)
+            ->assertJsonPath('data.variant_id', $variant->id);
+
+        $this->assertFalse($oldThumbnail->fresh()->is_thumbnail);
+        $this->assertTrue($variantMedia->fresh()->is_thumbnail);
+        $this->assertSame($variant->id, $variantMedia->fresh()->variant_id);
+    }
+
     public function test_public_product_show_exposes_variant_id_on_media(): void
     {
         $variant = ProductVariant::factory()->create(['product_id' => $this->product->id]);

@@ -160,15 +160,31 @@ Bảng này chỉ dùng làm brief tạo ảnh, không phải field trong schema
 
 1. Đăng nhập admin panel, vào **Products → Add New**.
 
-2. Với từng dòng trong Bảng A, nhập theo thứ tự:
+2. Với từng dòng trong Bảng A, nhập phần **Thông tin** theo thứ tự:
 
    `name` → `slug` → `category` → `status` → `description` → `meta_title` → `focus_keyword` → `meta_description`.
 
    Chọn đúng category con trong dropdown. Với ba field SEO có ký hiệu `∅`, để trống hoàn toàn.
 
-3. Nhấn **Tạo sản phẩm/Save**. Sau khi tạo thành công, hệ thống chuyển sang trang sửa và mở khóa tab **Biến thể** cùng **Hình ảnh**.
+3. Mở tab **Thông số & chính sách** và chuyển phần dữ liệu có cấu trúc trong `description` sang đúng module:
 
-4. Với 35 sản phẩm đơn giản có `Loại option` là `—`:
+   | Module | Cách lấy dữ liệu từ Bảng A |
+   |---|---|
+   | Kích thước tổng thể | Chép riêng cụm kích thước và đơn vị, ví dụ `210 × 88 × 78 cm`; không chép câu mô tả công năng phía sau. |
+   | Vật liệu | Chép phần vật liệu/kết cấu, ví dụ `Khung gỗ cao su, vải dệt và đệm mút đàn hồi vừa`. |
+   | Phong cách | Chỉ nhập khi Bảng A nêu rõ phong cách; không tự suy diễn từ tên sản phẩm. |
+   | Xuất xứ | Để trống nếu nguồn dữ liệu không cung cấp. |
+   | Giao hàng | Để trống nếu chưa có thời gian/phạm vi giao hàng đã xác nhận. |
+   | Đổi trả và hủy đơn | Để trống nếu chưa có chính sách đã xác nhận. |
+   | Chăm sóc | Chỉ nhập hướng dẫn cụ thể có trong nguồn; không dùng câu chung chung “tuân thủ hướng dẫn chăm sóc”. |
+   | Lắp ráp | Để trống nếu chưa xác định giao nguyên kiện hay cần lắp ráp. |
+   | Bảo hành | Để trống nếu chưa có thời hạn và phạm vi bảo hành đã xác nhận. |
+
+   `description` vẫn giữ vai trò nội dung giới thiệu dài. Thông số/chính sách phải được nhập thêm vào module riêng để storefront không hiển thị **Chưa được cung cấp** cho dữ liệu vốn đã có. Không bịa các chính sách còn thiếu để lấp giao diện.
+
+4. Nhấn **Tạo sản phẩm/Save**. Sau khi tạo thành công, hệ thống chuyển sang trang sửa và mở khóa tab **Biến thể** cùng **Hình ảnh**.
+
+5. Với 35 sản phẩm đơn giản có `Loại option` là `—`:
 
    - Mở tab **Biến thể**.
    - Chọn **Thêm biến thể mới**.
@@ -177,7 +193,7 @@ Bảng này chỉ dùng làm brief tạo ảnh, không phải field trong schema
    - Nhập `price` và `stock_quantity` tương ứng trong Bảng B.
    - Nhấn **Thêm biến thể**.
 
-5. Luồng option màu cho `sofa-vom-may`:
+6. Luồng option màu cho `sofa-vom-may`:
 
    - Trong tab **Biến thể**, mở phần cấu hình thuộc tính.
    - Tạo option tên `Màu sắc`, loại `color`.
@@ -190,7 +206,7 @@ Bảng này chỉ dùng làm brief tạo ảnh, không phải field trong schema
    - Nhấn **Lưu và tạo 3 biến thể**. Hệ thống tự lưu cấu hình option trước khi tạo; không cần bấm **Lưu sản phẩm** hoặc mở modal ba lần.
    - Hệ thống tự suy ra tên variant từ lựa chọn màu.
 
-6. Luồng option kích thước cho `giuong-moc-tinh-lang`, `tu-ao-canh-phang` và `ban-tiec-keo-dai`:
+7. Luồng option kích thước cho `giuong-moc-tinh-lang`, `tu-ao-canh-phang` và `ban-tiec-keo-dai`:
 
    - Tạo một option bằng type kỹ thuật `text`. Hệ thống không có type tên `size` hoặc `dimension`.
    - Với `giuong-moc-tinh-lang`, đặt tên option `Kích thước`; thêm các nhãn `140x200`, `160x200`, `180x200`.
@@ -199,7 +215,7 @@ Bảng này chỉ dùng làm brief tạo ảnh, không phải field trong schema
    - Các nhãn này là lựa chọn bán hàng trong `variant_options`, không phải số đo mô hình.
    - Nhập giá và tồn kho cho từng dòng trong ma trận theo Bảng B, sau đó nhấn **Lưu và tạo biến thể**. Hệ thống tự lưu option và ghép tên variant từ lựa chọn.
 
-7. Luồng ma trận hai chiều cho `ban-an-dong-noi`:
+8. Luồng ma trận hai chiều cho `ban-an-dong-noi`:
 
    - Tạo option `Màu sắc`, type `color`, gồm:
      - `Gỗ tự nhiên` — hex `#C9A46C`
@@ -210,16 +226,22 @@ Bảng này chỉ dùng làm brief tạo ảnh, không phải field trong schema
    - Nhấn **Lưu và tạo 4 biến thể**; hệ thống tự lưu cấu hình option trước khi tạo.
    - Không tạo hai variant có cùng một tổ hợp màu và kích thước.
 
-8. Với hai sản phẩm hết hàng:
+9. Với hai sản phẩm hết hàng:
 
    - `ke-man-hinh-bac-ha`
    - `tu-dung-van-suong`
 
    Đảm bảo mọi variant vẫn bật **Đang hoạt động** nhưng có `stock_quantity = 0`. Không chuyển sản phẩm sang `archived`.
 
-9. Hình ảnh không bắt buộc trong luồng tạo. Nếu cần kiểm thử card/listing có ảnh, vào tab **Hình ảnh** sau khi lưu và chọn asset thật từ thư viện media; không nhập URL giả.
+10. Hình ảnh không bắt buộc trong luồng tạo. Nếu cần kiểm thử card/listing có ảnh, vào tab **Hình ảnh** sau khi lưu và chọn asset thật từ thư viện media; không nhập URL giả.
 
-10. Kiểm tra storefront:
+   - **Phạm vi ảnh** và **Ảnh đại diện** là hai cấu hình độc lập.
+   - Chọn **Ảnh dùng chung** cho ảnh bối cảnh/góc tổng quát cần xuất hiện cùng mọi phiên bản.
+   - Chọn một phiên bản cụ thể cho ảnh thể hiện đúng màu/kích thước của phiên bản đó.
+   - Chọn riêng đúng một ảnh bằng **Đặt làm ảnh đại diện** để dùng trên card/listing và SEO. Ảnh đại diện vẫn giữ nguyên phạm vi ảnh đã chọn.
+   - Khi khách chọn phiên bản, gallery hiển thị `ảnh riêng của phiên bản + ảnh dùng chung`; ảnh riêng của phiên bản khác không xuất hiện.
+
+11. Kiểm tra storefront:
 
    - Filter lần lượt theo đủ 10 category con.
    - Sort tăng/giảm theo giá; giá dùng `min_price` được hệ thống đồng bộ từ variant active.

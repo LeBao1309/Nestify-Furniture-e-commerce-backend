@@ -15,9 +15,12 @@ class ProductMedia extends Model
     protected $fillable = [
         'product_id',
         'variant_id',     // nullable — NULL = agnostic (all variants); set = one variant
+        'is_thumbnail',
         'media_asset_id',
         'sort_order',
     ];
+
+    protected $casts = ['is_thumbnail' => 'boolean'];
 
     public function product(): BelongsTo
     {

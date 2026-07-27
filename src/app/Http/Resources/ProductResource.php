@@ -27,7 +27,7 @@ class ProductResource extends JsonResource
             'status'      => $this->status,
             'thumbnail'   => $this->when(
                 $this->relationLoaded('media') && $this->media->isNotEmpty(),
-                fn () => $this->media->first()?->asset?->url,
+                fn () => ($this->media->firstWhere('is_thumbnail', true) ?? $this->media->first())?->asset?->url,
             ),
             'category'    => new CategoryResource($this->whenLoaded('category')),
             'variants'    => ProductVariantResource::collection($this->whenLoaded('variants')),
