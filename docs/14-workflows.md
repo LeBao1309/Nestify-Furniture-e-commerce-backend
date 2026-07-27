@@ -1,5 +1,28 @@
 # 14 — Workflow các chức năng (tài liệu học & phản biện)
 
+> **Cách nối khi bảo vệ:** thứ tự nói/demo nằm trong
+> [Kịch bản 6 thành viên](KICH-BAN-BAO-VE-NESTIFY-6-THANH-VIEN.md); thao tác UI, query key và client state nằm
+> trong [FE workflow](../../Nestify-Furniture-e-commerce-frontend/docs/FE-TEAM-WORKFLOW.md). Tài liệu này giải thích
+> phần server thực sự enforce: route/middleware → controller → service/action → transaction/DB.
+
+| Mã | Hành trình | Kịch bản | Mục FE gọi sang | Mục BE hiện tại |
+|---|---|---|---|---|
+| `J1` | Auth và phân quyền | Chương 2, 4B | FE §1, §10–§11 | §1, §12, §13b |
+| `J2` | Catalog và variant | Chương 2, 4A | FE §2–§3 | §2 |
+| `J3` | Personalization | Chương 4A | FE §9b | §10b |
+| `J4` | AI Chatbot | Chương 4B, 5 | FE §9 | §10 |
+| `J5` | Room Planner | Chương 3, 4B, 5 | FE §10b | §9 |
+| `J6` | Admin product/variant/media/model | Chương 3 | FE §10, §10c | §10d–§10e, §11.11–§11.12 |
+| `J7` | Cart và voucher | Chương 2, 6 | FE §4 | §3 |
+| `J8` | Checkout và create order | Chương 5–6 | FE §6.1–§6.2 | §4.1 |
+| `J9` | PayOS và reconcile | Chương 5–6 | FE §6.3–§6.5 | §5 |
+| `J10` | Order, cancel và inventory | Chương 5–6 | FE §7 | §4b, §13 |
+| `J11` | Review và moderation | Chương 2, hậu demo | FE §8 | §8 |
+| `J12` | Admin, RBAC và audit | Chương 2–3 | FE §10–§10a | §11–§12, §14 |
+
+> Khi trả lời: bắt đầu từ trigger FE ở cột 4, đi theo operation BE ở cột 5, rồi kết bằng invariant hoặc giới hạn thật;
+> không nhận UI validation/disable button là bằng chứng bảo mật hay chống concurrency.
+
 > **Mục đích:** 1 tài liệu duy nhất mô tả **luồng end-to-end** của từng chức năng để
 > teammate đọc, hiểu hệ thống, và **phản biện** (trả lời câu hỏi hội đồng).
 > **Cách đọc mỗi mục:** *Actor → Entry point → Luồng qua các tầng → Side-effect/Event →
@@ -29,6 +52,8 @@ HTTP → Controller → Service → Action → Model/DB
 ---
 
 ## 1. Tài khoản & xác thực — CHI TIẾT
+
+> **Liên kết bảo vệ `J1`:** [Kịch bản Chương 2](KICH-BAN-BAO-VE-NESTIFY-6-THANH-VIEN.md#chương-2--ai-tham-gia-và-hệ-thống-ghi-nhớ-gì) · [FE §1, §10–§11](../../Nestify-Furniture-e-commerce-frontend/docs/FE-TEAM-WORKFLOW.md#1-tài-khoản--xác-thực) · Tài/BE2 ↔ FE3/FE4.
 
 **Actor:** Guest → Customer. Sanctum personal access token (không dùng session cookie — SPA gọi API bằng Bearer token).
 
@@ -95,6 +120,8 @@ sequenceDiagram
 ---
 
 ## 2. Catalog (duyệt sản phẩm) — CHI TIẾT TỪNG OPERATION
+
+> **Liên kết bảo vệ `J2`:** [Kịch bản Chương 2, 4A](KICH-BAN-BAO-VE-NESTIFY-6-THANH-VIEN.md#chương-4a--an-khám-phá) · [FE §2–§3](../../Nestify-Furniture-e-commerce-frontend/docs/FE-TEAM-WORKFLOW.md#2-catalog-trang-chủ--danh-mục--breadcrumb--chi-tiết) · Tài/BE2 ↔ FE1.
 
 **Actor:** Guest+. **Entry:** `GET /products`, `GET /products/{slug}`, `GET /categories`.
 
@@ -242,6 +269,8 @@ Category::root()->with(['asset', 'children.asset'])->get();
 
 ## 3. Giỏ hàng & Voucher
 
+> **Liên kết bảo vệ `J7`:** [Kịch bản Chương 6](KICH-BAN-BAO-VE-NESTIFY-6-THANH-VIEN.md#chương-6--từ-căn-phòng-đến-đơn-hàng) · [FE §4](../../Nestify-Furniture-e-commerce-frontend/docs/FE-TEAM-WORKFLOW.md#4-giỏ-hàng--voucher) · Tài/BE2 ↔ FE2.
+
 **Actor:** Customer. **Entry:** `POST /cart/items`, `PATCH/DELETE /cart/items/{id}`, `POST /cart/apply-voucher`.
 
 - Thêm variant vào cart → lưu **`unit_price_snapshot`** (giá lúc thêm). Nếu giá variant đổi sau đó → FE hiện badge "Giá thay đổi"; checkout hiện tính tiền theo snapshot này, không tự đổi sang giá live.
@@ -261,6 +290,8 @@ Category::root()->with(['asset', 'children.asset'])->get();
 ---
 
 ## 4. Đặt hàng (Order)
+
+> **Liên kết bảo vệ `J8`, `J10`:** [Kịch bản Chương 5–6](KICH-BAN-BAO-VE-NESTIFY-6-THANH-VIEN.md#chương-5--quyết-định-được-bảo-vệ) · [FE §6–§7](../../Nestify-Furniture-e-commerce-frontend/docs/FE-TEAM-WORKFLOW.md#6-thanh-toán-checkout--trang-trả-về) · Bảo/BE1 ↔ FE2.
 
 **Actor:** Customer. **Entry:** `GET/POST /orders`, `GET/POST /orders/{id}`.
 
@@ -297,6 +328,8 @@ Luồng:
 ---
 
 ## 5. Thanh toán (PayOS) & callback
+
+> **Liên kết bảo vệ `J9`:** [Kịch bản Chương 5–6](KICH-BAN-BAO-VE-NESTIFY-6-THANH-VIEN.md#chương-5--quyết-định-được-bảo-vệ) · [FE §6.3–§6.5](../../Nestify-Furniture-e-commerce-frontend/docs/FE-TEAM-WORKFLOW.md#63-tạo-payment-session--post-ordersidpayment-session) · Bảo/BE1 ↔ FE2.
 
 **Actor:** Customer + cổng PayOS (webhook).
 
@@ -370,6 +403,8 @@ Khi variant chuyển `available ≤ 0 → > 0` qua **Eloquent save** (admin sử
 
 ## 8. Review & moderation
 
+> **Liên kết bảo vệ `J11`:** [Kịch bản Chương 2](KICH-BAN-BAO-VE-NESTIFY-6-THANH-VIEN.md#chương-2--ai-tham-gia-và-hệ-thống-ghi-nhớ-gì) · [FE §8](../../Nestify-Furniture-e-commerce-frontend/docs/FE-TEAM-WORKFLOW.md#8-đánh-giá-review) · Tài/BE2 ↔ FE2/FE4.
+
 **Actor:** Customer (đã mua) + Admin. **Entry:** `POST /products/{id}/reviews`, `POST /reviews/{id}/comments`, admin `PATCH /admin/reviews/{id}/approve|reject`.
 
 - **Verified Purchase (logic INLINE trong `ReviewService::create`, không phải Rule riêng):** request **bắt buộc gửi `order_id`**; review chỉ qua khi tồn tại order thoả **cả 3**: `id = order_id` **AND** `user_id = người gửi` **AND** `status = Delivered` **AND** order có item mà variant thuộc `product_id`. Sai bất kỳ điều nào → `NotVerifiedPurchaseException`. Nghĩa là **phải mua VÀ đã nhận hàng (Delivered)** mới review được — chưa giao thì chưa review.
@@ -383,6 +418,8 @@ Khi variant chuyển `available ≤ 0 → > 0` qua **Eloquent save** (admin sử
 ---
 
 ## 9. 3D Room Planner (BE persistence/order bridge) — CHI TIẾT TỪNG OPERATION
+
+> **Liên kết bảo vệ `J5`:** [Kịch bản Chương 3–5](KICH-BAN-BAO-VE-NESTIFY-6-THANH-VIEN.md#chương-4b--an-tìm-hiểu-và-thử-nghiệm) · [FE §10b](../../Nestify-Furniture-e-commerce-frontend/docs/FE-TEAM-WORKFLOW.md#10b-thiết-kế-phòng-3d-room-planner--chức-năng-nâng-cao) · Bảo/BE1 ↔ FE3/FE4.
 
 **Actor:** Customer (auth:sanctum+verified). **Service:** `RoomSceneService`. **Entry:** `room-scenes` prefix.
 
@@ -464,6 +501,8 @@ Model xác nhận sau `2026-07-16T00:00:00+07:00` phải thuộc leaf category; 
 
 ## 10. AI Chatbot RAG (tính năng phân biệt #2)
 
+> **Liên kết bảo vệ `J4`:** [Kịch bản Chương 4B–5](KICH-BAN-BAO-VE-NESTIFY-6-THANH-VIEN.md#chương-4b--an-tìm-hiểu-và-thử-nghiệm) · [FE §9](../../Nestify-Furniture-e-commerce-frontend/docs/FE-TEAM-WORKFLOW.md#9-ai-chatbot-rag--phía-fe) · Bảo/BE1 ↔ FE3.
+
 **Hai pipeline tách rời:**
 
 **(a) Index (offline, qua Outbox):**
@@ -500,6 +539,8 @@ docker exec nestify_app php artisan ai:embeddings-sync --drain-only
 ---
 
 ## 10b. Personalization / Recently Viewed (tính năng cá nhân hoá)
+
+> **Liên kết bảo vệ `J3`:** [Kịch bản Chương 4A](KICH-BAN-BAO-VE-NESTIFY-6-THANH-VIEN.md#chương-4a--an-khám-phá) · [FE §9b](../../Nestify-Furniture-e-commerce-frontend/docs/FE-TEAM-WORKFLOW.md#9b-personalization-cá-nhân-hoá--recently-viewed--suggestions) · Tài/BE2 ↔ FE1.
 
 **Actor:** Customer. **Entry:** ProductPage load → fire `POST /products/{slug}/view` (fire-and-forget); `GET /me/recently-viewed` khi render Recently Viewed strip / suggestions.
 
@@ -717,6 +758,8 @@ Ownership: `$user->addresses()->findOrFail($addressId)`. Invariant: partial uniq
 
 ## 11. Khu vực Admin
 
+> **Liên kết bảo vệ `J6`, `J12`:** [Kịch bản Chương 2–3](KICH-BAN-BAO-VE-NESTIFY-6-THANH-VIEN.md#chương-3--một-khả-năng-được-chuẩn-bị) · [FE §10–§10c](../../Nestify-Furniture-e-commerce-frontend/docs/FE-TEAM-WORKFLOW.md#10-khu-vực-admin-back-office) · Tài/BE2 ↔ FE4.
+
 **Actor:** Admin (mỗi nhóm 1 permission). **Entry:** prefix `/admin/*`.
 
 ### 11.1 Admin Category CRUD
@@ -871,6 +914,8 @@ Ownership: `$user->addresses()->findOrFail($addressId)`. Invariant: partial uniq
 
 ## 12. RBAC (phân quyền 3 lớp) — CHI TIẾT TỪNG OPERATION
 
+> **Liên kết bảo vệ `J1`, `J12`:** [Kịch bản Chương 2–3](KICH-BAN-BAO-VE-NESTIFY-6-THANH-VIEN.md#chương-2--ai-tham-gia-và-hệ-thống-ghi-nhớ-gì) · [FE §10a–§11](../../Nestify-Furniture-e-commerce-frontend/docs/FE-TEAM-WORKFLOW.md#10a-i-quản-lý-role-động-rbac-sub-project-2) · Tài/BE2 ↔ FE4.
+
 ### 12.0 Permission middleware — cách hoạt động
 `CheckPermission::handle` (alias `check.permission:<slug>`):
 1. `$user = $request->user()` → null → 401.
@@ -1023,6 +1068,8 @@ admin **tạo/sửa/xoá role và tinh chỉnh tập permission ngay trên UI**,
 ---
 
 ## 13. Tồn kho & chống oversell (xuyên suốt) — CHI TIẾT
+
+> **Liên kết bảo vệ `J8–J10`:** [Kịch bản Chương 5–6](KICH-BAN-BAO-VE-NESTIFY-6-THANH-VIEN.md#chương-5--quyết-định-được-bảo-vệ) · [FE §4, §6–§7](../../Nestify-Furniture-e-commerce-frontend/docs/FE-TEAM-WORKFLOW.md#4-giỏ-hàng--voucher) · Bảo/BE1 ↔ FE2.
 
 Đây là mục phản biện nặng ký nhất. Trình bày đủ 3 tầng: **mô hình dữ liệu → 4 Action nguyên tử → mọi điểm chạm kho trong hệ thống → vòng đời huỷ/hoàn**.
 

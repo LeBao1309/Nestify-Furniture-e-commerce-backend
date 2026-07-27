@@ -4,7 +4,7 @@ Furniture e-commerce backend (Laravel 13 + PostgreSQL 16 + pgvector) with two di
 
 > **Target:** graduation project, solo BE implementation over a long horizon.
 > **Frontend:** separate repo (React SPA).
-> **Last updated:** 2026-04-16
+> **Last updated:** 2026-07-25
 
 ---
 
@@ -37,10 +37,11 @@ Read in this order — each builds on the previous:
 8. `07-testing.md` 🟢 — PHPUnit 12, pyramid, coverage target.
 9. `08-security.md` 🟢 — Sanctum, RBAC, rate limits, PII.
 10. `09-observability.md` 🟢 — logs, Sentry, health endpoints.
-11. `10-deployment.md` 🟡 — Azure VM; a couple of items in flux.
+11. `10-deployment.md` 🟢 — production deploy, manual migration, TLS, Vertex AI, backup and recovery.
 12. `11-ai-rag.md` 🟢 — outbox → embedding → retrieval → LLM.
 13. `12-payment.md` 🟢 — PayOS (cổng duy nhất; Stripe đã gỡ).
-14. `decisions-pending.md` 🟡 — tracked unresolved choices.
+14. `15-production-operations-defense.md` 🟢 — câu hỏi phản biện setup/deploy/backup/recovery.
+15. `decisions-pending.md` 🟡 — tracked unresolved choices.
 
 ---
 
@@ -57,7 +58,8 @@ Read in this order — each builds on the previous:
 | How to test a race condition | [`07-testing.md`](07-testing.md#concurrency-tests) |
 | Rate limit per endpoint | [`08-security.md`](08-security.md#rate-limiting) |
 | Log key naming | [`09-observability.md`](09-observability.md#conventions) |
-| Deploy to prod | [`10-deployment.md`](10-deployment.md#deploy-flow) |
+| Deploy to prod | [`10-deployment.md`](10-deployment.md) |
+| Phản biện setup, deploy, TLS, Vertex AI, backup | [`15-production-operations-defense.md`](15-production-operations-defense.md) |
 | Chatbot prompt template | [`11-ai-rag.md`](11-ai-rag.md#prompt-template) |
 | Payment webhook signature | [`12-payment.md`](12-payment.md#webhooks) |
 | Furniture bounds, GLB scale, SEO queue được enforce thế nào | [`14-workflows.md`](14-workflows.md) |

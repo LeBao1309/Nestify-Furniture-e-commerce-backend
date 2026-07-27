@@ -136,6 +136,38 @@ OpenTelemetry not in MVP. Request ID + timestamped logs give adequate correlatio
 
 ---
 
+## Production operational checks
+
+The running production environment also has host-level evidence outside
+Laravel:
+
+```bash
+# Container state and recent runtime errors
+cd /opt/nestify
+docker compose -f docker-compose.yml -f docker-compose.prod.yml ps -a
+docker compose -f docker-compose.yml -f docker-compose.prod.yml \
+  logs --tail=100 app queue scheduler nginx
+
+# Public path and TLS redirect
+curl -i https://api.nestify.asia/api/health
+curl -I http://api.nestify.asia/api/health
+
+# Scheduled PostgreSQL backup
+sudo systemctl status cron --no-pager
+sudo tail -n 50 /var/log/nestify-backup.log
+sudo /snap/bin/gcloud storage ls \
+  gs://nestify-production-backups-616641293020/postgresql/
+
+# Certificate renewal
+systemctl status certbot.timer --no-pager
+```
+
+The backup cron runs at 02:00 `Asia/Ho_Chi_Minh`. An active cron daemon alone is
+not proof of backup success: require both a fresh local dump and the matching
+GCS object. See [`10-deployment.md`](10-deployment.md#6-automated-backup).
+
+---
+
 ## Dashboards (stubs for future)
 
 - **Sentry:** planned only; không có project/config được khai báo trong repo.
