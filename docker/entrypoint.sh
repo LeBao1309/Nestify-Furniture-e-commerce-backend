@@ -13,9 +13,9 @@ for i in $(seq 1 30); do
 done
 
 # Production migrations, permission seeding, and cache rebuilds are deliberately
-# NOT run here. The operator runs schema changes explicitly; deploy.sh rebuilds
-# caches only after PHP-FPM is healthy. This keeps container startup side-effect
-# free and prevents concurrent cache writers during a deployment.
+# NOT run here. deploy.sh runs migration once in a dedicated release container
+# and rebuilds caches after PHP-FPM is healthy. Keeping startup side-effect free
+# prevents app/queue/scheduler replicas from racing the same migration.
 
 echo "[entrypoint] Starting: $*"
 exec "$@"

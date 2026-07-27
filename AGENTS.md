@@ -13,7 +13,8 @@ Repo này là 1 nửa của workspace `Do-An-Tot-Nghiep/`. Bản đồ context c
 
 ## Rào chắn cứng
 - **Không commit** cho tới khi user yêu cầu.
-- **User tự chạy migration prod** — migration phải idempotent, KHÔNG chạy prod.
+- Production migration chạy tự động trong `scripts/deploy.sh`; migration phải
+  backward-compatible và idempotent. Agent không tự chạy lệnh trực tiếp trên prod.
 - **`cloudinary_id` không bao giờ serialize.** Lỗi validation dùng envelope `error.details.fields.<field>`.
 - Test chạy trong Docker sqlite (xem `docs/07-testing.md`).
 - Chỉ customer mua được hàng; gate staff bằng `isStaff`.

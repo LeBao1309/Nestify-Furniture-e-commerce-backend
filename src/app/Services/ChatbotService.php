@@ -21,7 +21,7 @@ class ChatbotService
 
     private const DAILY_LIMIT = 50;
 
-    private const NO_CONTEXT_REPLY = 'Tôi không có thông tin này.';
+    private const NO_CONTEXT_REPLY = 'Mình chưa tìm thấy dữ liệu sản phẩm phù hợp để xác nhận chi tiết này.';
 
     public function __construct(
         private readonly GenerateEmbedding $generateEmbedding,
@@ -29,7 +29,7 @@ class ChatbotService
         private readonly VertexClient $vertex,
     ) {}
 
-    public function chat(string $message, User $user): array
+    public function chat(string $message, User $user, array $history = []): array
     {
         Log::info('[AI] chat', ['user_id' => $user->id]);
 
@@ -39,20 +39,19 @@ class ChatbotService
         $this->checkBudget($user);
 
         try {
-            $embedding = $this->generateEmbedding->execute($message, 'RETRIEVAL_QUERY');
+            $retrievalQuery = collect($history)
+                ->where('role', 'user')
+                ->pluck('text')
+                ->take(-2)
+                ->push($message)
+                ->implode("\n");
+            $embedding = $this->generateEmbedding->execute($retrievalQuery, 'RETRIEVAL_QUERY');
             $contexts = $this->retrieveContext->execute($embedding);
-
-            if ($contexts->isEmpty()) {
-                return [
-                    'reply' => self::NO_CONTEXT_REPLY,
-                    'sources' => [],
-                ];
-            }
 
             $contextText = $contexts->map(fn ($c) => $c->content)->implode("\n---\n");
 
             return [
-                'reply' => $this->generateReply($message, $contextText),
+                'reply' => $this->generateReply($message, $contextText, $history),
                 'sources' => $this->buildSources($contexts),
             ];
         } catch (AiServiceUnavailableException $e) {
@@ -67,18 +66,44 @@ class ChatbotService
         Cache::decrement("ai_chat:{$user->id}:d:".now()->format('Ymd'));
     }
 
-    private function generateReply(string $message, string $contextText): string
+    private function generateReply(string $message, string $contextText, array $history): string
     {
-        $systemInstruction = 'Bạn là trợ lý tư vấn nội thất. Chỉ trả lời dựa trên thông tin sản phẩm được cung cấp. '
-            ."Nếu không có thông tin, trả lời: '".self::NO_CONTEXT_REPLY."'\n\nSản phẩm:\n{$contextText}";
+        $catalogContext = $contextText !== '' ? $contextText : '(Không tìm thấy dữ liệu catalog liên quan.)';
+        $systemInstruction = <<<'PROMPT'
+Bạn là trợ lý tư vấn không gian của Nestify. Mục tiêu là giúp khách hàng tự tin ra quyết định, không phải cố bán sản phẩm.
+
+Bạn có thể:
+- tư vấn bố trí, tỷ lệ, lối đi, phối màu, vật liệu, cách đo và chăm sóc nội thất bằng kiến thức phổ thông;
+- phân tích một món có phù hợp với kích thước/phong cách/nhu cầu khách đưa ra hay không;
+- so sánh các phương án và nêu rõ đánh đổi;
+- đề xuất tối đa 3 sản phẩm khi thực sự hữu ích.
+
+Quy tắc bắt buộc:
+- Mọi khẳng định cụ thể về tên, giá, kích thước, tồn kho, vật liệu, bảo hành hay giao hàng của sản phẩm Nestify chỉ được lấy từ CONTEXT CATALOG.
+- Nếu context không đủ cho một chi tiết sản phẩm, nói rõ chưa thể xác nhận chi tiết đó; vẫn giúp khách bằng cách nêu cách kiểm tra, điều kiện phù hợp hoặc câu hỏi cần làm rõ.
+- Trả lời trực tiếp trước, sau đó giải thích ngắn gọn. Ưu tiên 2–4 đoạn ngắn hoặc bullet dễ đọc.
+- Khi khách cung cấp kích thước phòng, hãy tính khoảng trống/lối đi nếu dữ liệu cho phép và nói rõ giả định.
+- Không tự bịa số liệu. Không lặp tên sản phẩm thành một danh sách vô nghĩa.
+- Kết thúc bằng tối đa một câu hỏi tiếp nối có ích khi còn thiếu dữ liệu; không hỏi nếu câu trả lời đã trọn vẹn.
+- Xưng “mình”, gọi người dùng là “bạn”, trả lời bằng tiếng Việt tự nhiên.
+PROMPT;
+        $systemInstruction .= "\n\nCONTEXT CATALOG:\n{$catalogContext}";
+
+        $contents = collect($history)
+            ->take(-6)
+            ->map(fn (array $turn) => [
+                'role' => $turn['role'] === 'assistant' ? 'model' : 'user',
+                'parts' => [['text' => $turn['text']]],
+            ])
+            ->values()
+            ->all();
+        $contents[] = ['role' => 'user', 'parts' => [['text' => $message]]];
 
         $response = $this->vertex->generateContent(config('services.vertex.chat_model'), [
             'systemInstruction' => [
                 'parts' => [['text' => $systemInstruction]],
             ],
-            'contents' => [
-                ['role' => 'user', 'parts' => [['text' => $message]]],
-            ],
+            'contents' => $contents,
             'generationConfig' => [
                 // gemini-2.5-flash bills "thinking" tokens against maxOutputTokens; left
                 // on they starve the reply (empty text → fallback). Q&A over supplied
@@ -109,13 +134,20 @@ class ChatbotService
         ])->unique()->values();
 
         $productIds = $sources->where('entity_type', 'product')->pluck('entity_id')->all();
-        $products = Product::whereIn('id', $productIds)->get(['id', 'name', 'slug'])->keyBy('id');
+        $products = Product::with(['media.asset'])
+            ->whereIn('id', $productIds)
+            ->get(['id', 'name', 'slug', 'min_price'])
+            ->keyBy('id');
 
         return $sources->map(function (array $source) use ($products) {
             if ($source['entity_type'] === 'product') {
                 $product = $products->get($source['entity_id']);
                 $source['product_name'] = $product?->name;
                 $source['product_slug'] = $product?->slug;
+                $source['product_price'] = $product?->min_price !== null ? (float) $product->min_price : null;
+                $source['product_thumbnail'] = $product
+                    ? ($product->media->firstWhere('is_thumbnail', true) ?? $product->media->first())?->asset?->url
+                    : null;
             }
 
             return $source;

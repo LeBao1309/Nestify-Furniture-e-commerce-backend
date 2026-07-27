@@ -19,7 +19,7 @@ class ChatbotController extends Controller
     {
         $dto = ChatMessageDTO::fromRequest($request);
 
-        $result = $this->service->chat($dto->message, $request->user());
+        $result = $this->service->chat($dto->message, $request->user(), $dto->history);
 
         return response()->json(['data' => $result]);
     }

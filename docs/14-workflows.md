@@ -534,6 +534,14 @@ docker exec nestify_app php artisan ai:embeddings-sync --drain-only
 > `ai:embeddings-sync` = `ai:backfill-embeddings` (enqueue outbox) + lặp `process:outbox` (50 event/round) cho đến khi không còn pending. Nếu có `Failed` event sau khi chạy → xem `laravel.log` tìm `[AI] outbox event processing failed` (thường do Vertex API lỗi/creds sai).
 
 **(b) Truy vấn (online):** `POST /ai/chat` (auth+verified, throttle 10/phút·50/ngày) → `ChatbotService::chat`:
+
+- FE gửi tối đa 6 lượt `history`; hai câu user gần nhất được ghép vào retrieval query để các câu nối tiếp như
+  “kích thước của nó?” vẫn truy hồi đúng sản phẩm. Toàn bộ history hợp lệ được đưa vào Gemini theo role.
+- Trợ lý được phép tư vấn không gian phổ thông (bố trí, tỷ lệ, phối màu, cách đo, chăm sóc) ngay cả khi không
+  tìm thấy catalog context. Riêng tên/giá/kích thước/tồn kho/vật liệu/bảo hành/giao hàng của sản phẩm Nestify
+  vẫn bắt buộc bám context, thiếu dữ liệu phải nói rõ chưa xác nhận được.
+- Source sản phẩm trả thêm `product_price` và `product_thumbnail` để FE dựng card thay vì chip tên đơn lẻ;
+  ảnh chỉ serialize URL, không bao giờ lộ `cloudinary_id`.
 1. `checkBudget` (đếm Cache theo phút/ngày) — vượt → 429 `AI_TOKEN_BUDGET_EXCEEDED`.
 2. `GenerateEmbedding` câu hỏi.
 3. `RetrieveContext`: cosine distance `<0.4`, top 5 (chỉ chạy pgsql/pgvector).

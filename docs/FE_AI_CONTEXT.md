@@ -412,9 +412,10 @@ voucher-listing endpoint; voucher CRUD is admin-only (see Admin/Vouchers).
 
 #### `POST /api/ai/chat` — Send a chatbot message (RAG over the product catalog)
 - **Auth:** Sanctum + verified. Rate-limited to 10/min + 50/day per user.
-- **Request:** `message: string, required, min:1, max:1000`
-- **Response:** `200` `{ "data": { "reply": "string", "sources": [{ "entity_type": "string", "entity_id": "number", "product_name"?: "string", "product_slug"?: "string" }] } }`
-  - `product_name` / `product_slug` chỉ có khi `entity_type === "product"`; link tới trang sản phẩm qua `/p/{product_slug}`.
+- **Request:** `message: string, required, min:1, max:1000`; `history?: Array<{role:"user"|"assistant",text:string}>`, tối đa 6 lượt gần nhất, mỗi `text` tối đa 1000 ký tự.
+- **Response:** `200` `{ "data": { "reply": "string", "sources": [{ "entity_type": "string", "entity_id": "number", "product_name"?: "string", "product_slug"?: "string", "product_price"?: number|null, "product_thumbnail"?: string|null }] } }`
+  - Các field `product_*` chỉ có khi `entity_type === "product"`; `product_price` là giá thấp nhất hiện tại, ảnh lấy từ thumbnail chung rồi fallback media đầu tiên. Không trả `cloudinary_id`.
+  - AI dùng lịch sử để hiểu câu hỏi nối tiếp; có thể tư vấn bố trí/tỷ lệ/phối màu/cách đo bằng kiến thức phổ thông, nhưng mọi thông tin cụ thể về sản phẩm Nestify phải dựa trên catalog context.
 - **Errors:** `429 AI_TOKEN_BUDGET_EXCEEDED` (daily/per-minute budget exceeded) · `5xx` (AI provider unavailable)
 
 ---

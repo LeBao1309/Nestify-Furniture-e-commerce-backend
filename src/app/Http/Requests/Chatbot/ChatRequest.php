@@ -17,6 +17,9 @@ class ChatRequest extends FormRequest
     {
         return [
             'message' => ['required', 'string', 'min:1', 'max:1000'],
+            'history' => ['sometimes', 'array', 'max:6'],
+            'history.*.role' => ['required', 'in:user,assistant'],
+            'history.*.text' => ['required', 'string', 'min:1', 'max:1000'],
         ];
     }
 
@@ -26,6 +29,7 @@ class ChatRequest extends FormRequest
             'message.required' => 'Vui lòng nhập câu hỏi.',
             'message.string'   => 'Câu hỏi không hợp lệ.',
             'message.max'      => 'Câu hỏi tối đa 1000 ký tự.',
+            'history.max'      => 'Chỉ gửi tối đa 6 lượt hội thoại gần nhất.',
         ];
     }
 }

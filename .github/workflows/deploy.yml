@@ -147,6 +147,19 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      - name: Checkout release files
+        uses: actions/checkout@v4
+
+      - name: Sync deploy script to VPS
+        uses: appleboy/scp-action@v1
+        with:
+          host: ${{ secrets.GCP_SSH_HOST }}
+          username: ${{ secrets.GCP_SSH_USER }}
+          key: ${{ secrets.GCP_SSH_KEY }}
+          source: scripts/deploy.sh
+          target: /opt/nestify
+          overwrite: true
+
       - name: Deploy to VPS
         uses: appleboy/ssh-action@v1
         with:

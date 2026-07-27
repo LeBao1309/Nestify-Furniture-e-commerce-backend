@@ -22,6 +22,9 @@ class ChatTest extends TestCase
             '*:predict' => Http::response([
                 'predictions' => [['embeddings' => ['values' => array_fill(0, 8, 0.01)]]],
             ], 200),
+            '*generateContent*' => Http::response([
+                'candidates' => [['content' => ['parts' => [['text' => 'Mình có thể giúp bạn phân tích cách bố trí.']]]]],
+            ], 200),
         ]);
     }
 
@@ -69,7 +72,7 @@ class ChatTest extends TestCase
 
     // ─── Happy path ──────────────────────────────────────────────────────────
 
-    public function test_user_receives_fallback_reply_when_no_context_found(): void
+    public function test_user_still_receives_general_design_guidance_when_no_catalog_context_found(): void
     {
         $user = User::factory()->verified()->create();
         $this->fakeEmbedding();
@@ -77,7 +80,7 @@ class ChatTest extends TestCase
         $this->actingAs($user)
             ->postJson('/api/ai/chat', ['message' => 'Sản phẩm nào bán chạy nhất?'])
             ->assertOk()
-            ->assertJsonPath('data.reply', 'Tôi không có thông tin này.')
+            ->assertJsonPath('data.reply', 'Mình có thể giúp bạn phân tích cách bố trí.')
             ->assertJsonPath('data.sources', []);
     }
 
@@ -113,7 +116,49 @@ class ChatTest extends TestCase
             ->assertJsonPath('data.sources.0.entity_type', 'product')
             ->assertJsonPath('data.sources.0.entity_id', $product->id)
             ->assertJsonPath('data.sources.0.product_name', 'IKEA Kallax')
-            ->assertJsonPath('data.sources.0.product_slug', 'ikea-kallax');
+            ->assertJsonPath('data.sources.0.product_slug', 'ikea-kallax')
+            ->assertJsonPath('data.sources.0.product_price', null)
+            ->assertJsonPath('data.sources.0.product_thumbnail', null);
+    }
+
+    public function test_chat_passes_recent_history_to_completion_and_uses_it_for_retrieval(): void
+    {
+        $user = User::factory()->verified()->create();
+        $product = Product::factory()->create(['name' => 'Sofa Vòm Mây']);
+
+        Http::fake([
+            '*:predict' => Http::response(['predictions' => [['embeddings' => ['values' => array_fill(0, 8, 0.01)]]]], 200),
+            '*generateContent*' => Http::response([
+                'candidates' => [['content' => ['parts' => [['text' => 'Kích thước là 210 × 90 × 80 cm.']]]]],
+            ], 200),
+        ]);
+        $this->mock(RetrieveContext::class, function ($mock) use ($product) {
+            $mock->shouldReceive('execute')->andReturn(collect([
+                (object) ['entity_type' => 'product', 'entity_id' => $product->id, 'content' => 'Kích thước 210 × 90 × 80 cm', 'similarity' => 0.9],
+            ]));
+        });
+
+        $this->actingAs($user)->postJson('/api/ai/chat', [
+            'message' => 'Kích thước của nó là bao nhiêu?',
+            'history' => [
+                ['role' => 'user', 'text' => 'Sofa Vòm Mây hợp phòng 4 × 4 m không?'],
+                ['role' => 'assistant', 'text' => 'Có thể phù hợp nếu còn đủ lối đi.'],
+            ],
+        ])->assertOk();
+
+        Http::assertSent(function ($request) {
+            $data = $request->data();
+            if (str_contains($request->url(), ':predict')) {
+                return str_contains((string) data_get($data, 'instances.0.content'), 'Sofa Vòm Mây');
+            }
+            if (str_contains($request->url(), 'generateContent')) {
+                return data_get($data, 'contents.0.role') === 'user'
+                    && data_get($data, 'contents.1.role') === 'model'
+                    && data_get($data, 'contents.2.parts.0.text') === 'Kích thước của nó là bao nhiêu?';
+            }
+
+            return true;
+        });
     }
 
     /**
