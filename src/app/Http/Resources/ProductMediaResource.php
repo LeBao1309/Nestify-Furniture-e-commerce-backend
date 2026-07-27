@@ -22,6 +22,7 @@ class ProductMediaResource extends JsonResource
             'id'             => $this->id,
             'product_id'     => $this->product_id,
             'variant_id'     => $this->variant_id, // null = agnostic (applies to all variants)
+            'is_thumbnail'   => (bool) $this->is_thumbnail,
             'media_asset_id' => $this->media_asset_id,
             'url'            => $this->asset?->url,
             'type'           => $this->asset?->type instanceof \App\Enums\MediaType
