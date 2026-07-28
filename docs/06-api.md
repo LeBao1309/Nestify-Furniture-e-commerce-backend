@@ -225,7 +225,6 @@ not depend on the browser's `Idempotency-Key`.
 | `POST` | `/api/orders/{id}/payment/reconcile` | own | Reconcile PayOS status |
 | `POST` | `/api/orders/{id}/cancel` | own | Cancel while `pending_payment` |
 | `POST` | `/api/products/{id}/reviews` | verified_purchase | Submit review |
-| `POST` | `/api/reviews/{id}/comments` | — | Add a comment to a review |
 | `GET` | `/api/room-scenes` | — | My scenes |
 | `POST` | `/api/room-scenes` | — | Create |
 | `GET` | `/api/room-scenes/{id}` | own | Detail |

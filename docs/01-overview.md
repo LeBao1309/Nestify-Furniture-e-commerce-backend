@@ -94,7 +94,7 @@ RBAC: roles + permissions, nhiều role cho 1 user. Permission check qua middlew
 - Chỉ user đã **Verified Purchase** mới review được (check qua `order_id`).
 - Mỗi user chỉ review 1 lần cho 1 sản phẩm (DB unique constraint).
 - Flow moderation: `pending` → `approved` / `rejected`.
-- Comment trả lời review, **1 cấp**, không nested.
+- Không có luồng bình luận/đối đáp dưới review; khách đã nhận hàng chỉ gửi một đánh giá cho mỗi sản phẩm.
 
 ### 3D Room Planner
 

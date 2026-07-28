@@ -778,14 +778,6 @@ Operation: CheckPermission middleware
 **Bằng chứng:** `WishlistService.php:83-97`
 **Câu hỏi xoáy:** Nếu cart đã có variant đó, move-to-cart sẽ merge hay tạo row mới?
 
-## Review Comment
-
-#### Q-R2-01 — Comment có yêu cầu verified purchase không?
-**Operation:** R2
-**Trả lời ngắn:** Không. `ReviewCommentService::store` chỉ cần auth+verified. Không kiểm verified purchase. Người dùng có thể comment dưới review của người khác. Comment 1 cấp (không nested).
-**Bằng chứng:** `ReviewCommentService.php`
-**Câu hỏi xoáy:** Làm sao chặn spam comment?
-
 ## Room Planner Quick Ops
 
 #### Q-RP1-01 — List room scenes — pagination và eager load gì?
@@ -854,7 +846,7 @@ Operation: CheckPermission middleware
 
 #### Q-L6-01 — Product reviews — filter gì?
 **Operation:** L6
-**Trả lời ngắn:** `ReviewService::listForProduct` -> `Review::where('product_id', $id)->approved()->with(['user','comments.user'])->orderByDesc('created_at')->cursorPaginate(20)`. Chỉ review status=approved.
+**Trả lời ngắn:** `ReviewService::listForProduct` -> `Review::where('product_id', $id)->approved()->with('user')->orderByDesc('created_at')->cursorPaginate(20)`. Chỉ review status=approved.
 **Bằng chứng:** `ReviewService.php:22-31`
 **Câu hỏi xoáy:** Nếu product không có review nào, response là gì?
 

@@ -142,7 +142,7 @@ API: http://localhost:8080/api/health
 
 Phần này là registry cho các symbol còn lại sau khi các mechanism phức tạp được giải thích đầy đủ trong `14-workflows.md`, `12-payment.md`, `11-ai-rag.md` và `08-security.md`. Mỗi dòng ghi đúng source path; validation/authorization vẫn ở FormRequest, middleware hoặc service được nêu, không được suy diễn từ việc controller mỏng.
 
-### Models và relationships — 93 entries
+### Models và relationships — 89 entries
 
 | Path / inventory entries | Reference |
 |---|---|
@@ -162,8 +162,7 @@ Phần này là registry cho các symbol còn lại sau khi các mechanism phứ
 | `Models/Product` · `.category` · `.variants` · `.media` · `.reviews` · `.seoDraft` · `.outboxEvents` | Catalog aggregate và các child; media ordered/eager-load asset, SEO draft one-to-one, outbox polymorphic. |
 | `Models/ProductMedia` · `.product` · `.variant` · `.asset` | Attachment thuộc product/asset, có thể scope cho một variant. |
 | `Models/ProductVariant` · `.product` · `.cartItems` · `.wishlistItems` · `.orderItems` · `.roomSceneItems` | SKU sellable và các reverse references; xóa/archival phải tôn trọng lịch sử/order constraints. |
-| `Models/Review` · `.product` · `.user` · `.order` · `.comments` | Review nối product, author, qualifying order và comment; eligibility/moderation ở workflow §8. |
-| `Models/ReviewComment` · `.review` · `.user` | Comment thuộc review và author; không tự quyết visibility ngoài review parent. |
+| `Models/Review` · `.product` · `.user` · `.order` | Review nối product, author và qualifying order; eligibility/moderation ở workflow §8. |
 | `Models/Role` · `.users` · `.permissions` | Role nối user/permission qua hai pivot; RBAC mechanism ở workflow §12. |
 | `Models/RoomScene` · `.user` · `.items` | Scene thuộc owner và chứa placed items; public access cần token + flag. |
 | `Models/RoomSceneItem` · `.scene` · `.variant` | Transform persisted thuộc scene và SKU. |
@@ -173,7 +172,7 @@ Phần này là registry cho các symbol còn lại sau khi các mechanism phứ
 | `Models/Wishlist` · `.user` · `.items` | Một wishlist/user chứa saved SKU lines. |
 | `Models/WishlistItem` · `.wishlist` · `.variant` | Saved variant và cờ restock notification. |
 
-### Services — 43 entries
+### Services — 42 entries
 
 | Path / entries | Reference |
 |---|---|
@@ -183,12 +182,11 @@ Phần này là registry cho các symbol còn lại sau khi các mechanism phứ
 | `CloudinaryService` · `__construct` | Compatibility shim không mang business behavior; upload thật ở `MediaService`. |
 | `R2ModelSpikeService` · `__construct/upload/delete` | Diagnostic R2 helper cho spike/command, không nằm trong production model-confirm API. |
 | `RecentlyViewedService` · `record/list` | Upsert lịch sử xem theo user/product và trả danh sách gần nhất; enforced server cho authenticated user. |
-| `ReviewCommentService` · `create` | Tạo comment cho review/author sau request validation; endpoint authenticated+verified. |
 | `VoucherService` · `index/create/update/destroy` | Admin CRUD definition voucher; permission gate ở route, redemption logic không nằm ở CRUD này. |
 | `WishlistService` · `show/addItem/removeItem/updateItem/moveToCart` | Persistent wishlist; add idempotent, move-to-cart dùng transaction và CartService nên hết hàng không làm mất item. |
 | `ProductService.list/bestSellers/findBySlug/create/update/delete` | Catalog query + product CRUD/archive; filter/sort/min-price behavior ở workflow §2, admin writes qua `manage_products`. |
 
-### Controllers — 75 entries
+### Controllers — 74 entries
 
 | Path / entries | Reference |
 |---|---|
@@ -210,11 +208,10 @@ Phần này là registry cho các symbol còn lại sau khi các mechanism phứ
 | `PaymentWebhookController.signMedia` | Authenticated Cloudinary signing endpoint; khác public PayOS webhook và không xử lý payment. |
 | Public `ProductController` · `__construct/index/bestSellers/show` | Public catalog adapters cho cursor filters, sales ranking và slug detail. |
 | `RecentlyViewedController` · `__construct/index/store` | Authenticated history read/record; record trả response không cần tải full resource. |
-| `ReviewCommentController` · `__construct/store` | Authenticated comment adapter; ReviewCommentService tạo record. |
 | `WishlistController` · `__construct/show/addItem/removeItem/updateItem/moveToCart` | Owner-scoped wishlist adapters; stock authority khi move nằm ở CartService. |
 | Base `Controller` | Laravel base class, không có action riêng. |
 
-### API routes — 45 entries
+### API routes — 44 entries
 
 | Routes | Reference |
 |---|---|
@@ -224,7 +221,6 @@ Phần này là registry cho các symbol còn lại sau khi các mechanism phứ
 | `GET auth/me`, `PATCH auth/profile`, `POST auth/logout` | `auth:sanctum + verified` account actions. |
 | `GET/POST addresses`, `PUT|PATCH/DELETE addresses/{address}` | Verified owner-scoped CRUD; default route là Tier 1 riêng. |
 | `GET wishlist`, `POST wishlist/items`, `DELETE/PATCH wishlist/items/{id}`, `POST wishlist/items/{id}/move-to-cart` | Verified wishlist actions; CartService revalidates stock on move. |
-| `POST reviews/{id}/comments` | Verified review-comment creation. |
 | `POST media/sign` | Verified media signature endpoint. |
 | `POST products/{slug}/view`, `GET me/recently-viewed` | Verified personalization writes/reads. |
 | `POST admin/uploads` | Sanctum admin upload; request performs kind-specific permission authorization. |
@@ -244,7 +240,6 @@ Phần này là registry cho các symbol còn lại sau khi các mechanism phứ
 | `users` | Account identity/status/email verification; relationships above. |
 | `categories`, `products` | Catalog hierarchy/product aggregate; full columns/constraints in `04-database.md`. |
 | `wishlists`, `wishlist_items` | One list/user and saved variant lines. |
-| `review_comments` | Authored discussion rows under reviews. |
 
 ### Business config — 3 entries
 

@@ -19,7 +19,6 @@ class ReviewResource extends JsonResource
                 'id'   => $this->user->id,
                 'name' => $this->user->name,
             ]),
-            'comments'   => ReviewCommentResource::collection($this->whenLoaded('comments')),
             'created_at' => $this->created_at?->toIso8601String(),
             'updated_at' => $this->updated_at?->toIso8601String(),
         ];

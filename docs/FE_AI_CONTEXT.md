@@ -20,7 +20,7 @@ product catalog (products with variants — SKU, price, stock, 3D model),
 manage a cart and wishlist, apply vouchers, and place orders that are paid via
 PayOS. A "Room Scene" feature lets customers place product variants
 into a 3D room layout and convert that layout directly into an order. Customers
-can also leave ratings/reviews (with comments) on purchased products, and chat
+can also leave ratings/reviews on purchased products, and chat
 with an AI shopping assistant backed by a RAG pipeline over the product
 catalog. An admin back-office (RBAC-based) manages categories, products,
 variants, media, orders, refunds, vouchers, review moderation, users/roles,
@@ -139,7 +139,7 @@ Error responses use `{ "error": { "code", "message", "details"? } }`. See
 #### `GET /api/products/{slug}/reviews` — Approved reviews for a product (cursor pagination)
 - **Auth:** none
 - **Request:** query params — `cursor`, `limit`
-- **Response:** `200` `{ "data": [ReviewResource], "meta": { "pagination": {...} } }` — `ReviewResource`: `id, rating, title, body, status ("approved"), user: {id, name}, comments: [ReviewCommentResource], created_at, updated_at`
+- **Response:** `200` `{ "data": [ReviewResource], "meta": { "pagination": {...} } }` — `ReviewResource`: `id, rating, title, body, status ("approved"), user: {id, name}, created_at, updated_at`
 
 ---
 
@@ -302,14 +302,6 @@ voucher-listing endpoint; voucher CRUD is admin-only (see Admin/Vouchers).
 - **Request:** `order_id: integer, required, exists:orders,id` · `rating: integer, required, min:1, max:5` · `title: string, optional, max:200` · `body: string, required, max:5000`
 - **Response:** `201` `{ "data": ReviewResource }` — initial `status` is `pending`
 - **Errors:** `403 FORBIDDEN` (not a verified purchase) · `422 VALIDATION_FAILED`
-
-#### `POST /api/reviews/{id}/comments` — Add a comment to a review
-- **Auth:** Sanctum + verified
-- **Request:** `body: string, required, max:2000`
-- **Response:** `201` `{ "data": ReviewCommentResource }` — `ReviewCommentResource`: `id, body, user: {id, name}, created_at`
-- **Errors:** `404 NOT_FOUND` · `422 VALIDATION_FAILED`
-
----
 
 ### Personalization
 
