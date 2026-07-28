@@ -16,7 +16,5 @@ class Review extends Model
     public function product()  { return $this->belongsTo(Product::class); }
     public function user()     { return $this->belongsTo(User::class); }
     public function order()    { return $this->belongsTo(Order::class); }
-    public function comments() { return $this->hasMany(ReviewComment::class); }
-
     public function scopeApproved($query) { return $query->where('status', ReviewStatus::Approved); }
 }

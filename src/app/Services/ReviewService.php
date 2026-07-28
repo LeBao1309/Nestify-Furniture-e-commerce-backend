@@ -25,7 +25,7 @@ class ReviewService
 
         return Review::where('product_id', $productId)
             ->approved()
-            ->with(['user', 'comments.user'])
+            ->with('user')
             ->orderByDesc('created_at')
             ->cursorPaginate($limit);
     }

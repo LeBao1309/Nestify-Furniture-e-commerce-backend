@@ -33,7 +33,6 @@ use App\Http\Controllers\PaymentSessionController;
 use App\Http\Controllers\PaymentWebhookController;
 use App\Http\Controllers\ProductController;
 use App\Http\Controllers\RecentlyViewedController;
-use App\Http\Controllers\ReviewCommentController;
 use App\Http\Controllers\ReviewController;
 use App\Http\Controllers\RoomSceneController;
 use App\Http\Controllers\RoomDraftController;
@@ -101,7 +100,6 @@ Route::middleware(['auth:sanctum', 'verified'])->group(function () {
     Route::post('wishlist/items/{id}/move-to-cart', [WishlistController::class, 'moveToCart']);
 
     Route::post('products/{id}/reviews', [ReviewController::class, 'store']);
-    Route::post('reviews/{id}/comments', [ReviewCommentController::class, 'store']);
 
     Route::apiResource('room-scenes', RoomSceneController::class)->except(['index', 'show']);
     Route::get('room-scenes', [RoomSceneController::class, 'index']);

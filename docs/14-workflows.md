@@ -236,9 +236,9 @@ Category::root()->with(['asset', 'children.asset'])->get();
 
 **API:** `GET /products/{slug}/reviews?cursor=&limit=` (public).
 
-**Service:** `ReviewService::listForProduct(productId, limit=20)` → `Review::where('product_id', $id)->approved()->with(['user', 'comments.user'])->orderByDesc('created_at')->cursorPaginate(limit)`.
+**Service:** `ReviewService::listForProduct(productId, limit=20)` → `Review::where('product_id', $id)->approved()->with('user')->orderByDesc('created_at')->cursorPaginate(limit)`.
 
-**Response:** `{data: ReviewResource[], meta: {pagination: {next_cursor, has_more}}}`. Mỗi review có `user.name`, `rating`, `body`, `created_at`, `comments[]`.
+**Response:** `{data: ReviewResource[], meta: {pagination: {next_cursor, has_more}}}`. Mỗi review có `user.name`, `rating`, `body`, `created_at`.
 
 **Filter:** Chỉ review `status=approved`. Review pending/rejected không hiện.
 
@@ -405,12 +405,12 @@ Khi variant chuyển `available ≤ 0 → > 0` qua **Eloquent save** (admin sử
 
 > **Liên kết bảo vệ `J11`:** [Kịch bản Chương 2](KICH-BAN-BAO-VE-NESTIFY-6-THANH-VIEN.md#chương-2--ai-tham-gia-và-hệ-thống-ghi-nhớ-gì) · [FE §8](../../Nestify-Furniture-e-commerce-frontend/docs/FE-TEAM-WORKFLOW.md#8-đánh-giá-review) · Tài/BE2 ↔ FE2/FE4.
 
-**Actor:** Customer (đã mua) + Admin. **Entry:** `POST /products/{id}/reviews`, `POST /reviews/{id}/comments`, admin `PATCH /admin/reviews/{id}/approve|reject`.
+**Actor:** Customer (đã mua) + Admin. **Entry:** `POST /products/{id}/reviews`, admin `PATCH /admin/reviews/{id}/approve|reject`.
 
 - **Verified Purchase (logic INLINE trong `ReviewService::create`, không phải Rule riêng):** request **bắt buộc gửi `order_id`**; review chỉ qua khi tồn tại order thoả **cả 3**: `id = order_id` **AND** `user_id = người gửi` **AND** `status = Delivered` **AND** order có item mà variant thuộc `product_id`. Sai bất kỳ điều nào → `NotVerifiedPurchaseException`. Nghĩa là **phải mua VÀ đã nhận hàng (Delivered)** mới review được — chưa giao thì chưa review.
 - **1 review/user/sản phẩm:** kiểm `Review::where(product_id,user_id)->exists()` → `DuplicateReviewException`, backup bằng **unique DB** `(product_id, user_id)`.
 - Vòng đời: `pending` → `approved`/`rejected` (admin, `ReviewModerationService`/controller). Review `approved` mới hiện public **và** mới được index cho RAG (xem §10).
-- Comment trả lời review **1 cấp** (không nested).
+- Không có luồng bình luận/đối đáp dưới review; `reviews.body` là nội dung nhận xét duy nhất.
 - Khi review submit → `event(ReviewSubmitted)` → `NotifyAdminNewReview`. `ReviewObserver` **chưa** ghi outbox lúc pending; nó chỉ ghi `OutboxEvent` khi một update thật sự đổi status sang `approved`, vì nội dung chưa duyệt không được vào RAG.
 
 > **Phản biện:** (1) Vì sao chặn review nếu chưa **Delivered**? Chống review giả/spam + chỉ người thực sự nhận hàng mới đánh giá được. (2) Vì sao vẫn giữ unique DB dù đã check `exists()`? Chống race 2 request cùng lúc lọt qua check ở tầng app. (3) Vì sao moderation? Lọc nội dung xấu trước khi public **và** trước khi đưa vào nguồn trả lời của chatbot RAG.

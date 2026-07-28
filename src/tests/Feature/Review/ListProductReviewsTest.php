@@ -84,7 +84,7 @@ class ListProductReviewsTest extends TestCase
             ->assertOk()
             ->assertJsonStructure([
                 'data' => [
-                    ['id', 'rating', 'title', 'body', 'status', 'user' => ['id', 'name'], 'comments', 'created_at', 'updated_at'],
+                    ['id', 'rating', 'title', 'body', 'status', 'user' => ['id', 'name'], 'created_at', 'updated_at'],
                 ],
                 'meta' => ['pagination' => ['next_cursor', 'has_more', 'limit']],
             ]);

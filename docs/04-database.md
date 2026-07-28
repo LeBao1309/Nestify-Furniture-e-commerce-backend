@@ -27,7 +27,7 @@ CREATE EXTENSION IF NOT EXISTS vector;      -- pgvector; image pgvector/pgvector
 
 ---
 
-## Danh sách tables (36)
+## Danh sách tables (35)
 
 | Domain | Tables |
 |---|---|
@@ -39,7 +39,7 @@ CREATE EXTENSION IF NOT EXISTS vector;      -- pgvector; image pgvector/pgvector
 | Order | `orders`, `order_items`, `order_shipping_addresses` |
 | Payment | `payments` |
 | Voucher | `vouchers`, `voucher_usages` |
-| Review | `reviews`, `review_comments` |
+| Review | `reviews` |
 | 3D Planner | `room_scenes`, `room_scene_items` |
 | AI/RAG | `outbox_events`, `embeddings` |
 | System | `audit_logs` |
@@ -49,7 +49,7 @@ CREATE EXTENSION IF NOT EXISTS vector;      -- pgvector; image pgvector/pgvector
 
 ## ERD
 
-Mermaid ERD focuses on the 29 domain tables grouped by domain; the seven Laravel framework/runtime tables
+Mermaid ERD focuses on the 28 domain tables grouped by domain; the seven Laravel framework/runtime tables
 are listed separately above. FK arrows show ownership. The diagram is a relationship overview rather than a
 replacement for the current-column tables in this document.
 
@@ -88,8 +88,6 @@ erDiagram
     products ||--o{ reviews : receives
     users ||--o{ reviews : writes
     orders ||--o{ reviews : verifies
-    reviews ||--o{ review_comments : has
-
     users ||--o{ room_scenes : owns
     room_scenes ||--o{ room_scene_items : contains
     product_variants ||--o{ room_scene_items : placed
@@ -285,10 +283,6 @@ WHERE id = ? AND current_usage < max_usage_total
 - `order_id` — chứng minh Verified Purchase. ON DELETE RESTRICT — không xóa order có review.
 - UNIQUE(`product_id`, `user_id`) — 1 user 1 review cho 1 product.
 - `status` — `pending` → `approved` / `rejected`. Chỉ `approved` hiển thị công khai.
-
-### `review_comments`
-
-- 1 cấp only. Không có `parent_id`. Muốn reply nested → restructure UI/logic.
 
 ---
 

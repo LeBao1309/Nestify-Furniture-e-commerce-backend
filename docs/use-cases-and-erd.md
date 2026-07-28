@@ -1002,26 +1002,16 @@ erDiagram
         timestamp created_at
     }
 
-    review_comments {
-        bigint id PK
-        bigint review_id FK
-        bigint user_id FK
-        text body
-        timestamp created_at
-    }
-
     products ||--o{ reviews : "nhận"
     users ||--o{ reviews : "viết"
     orders ||--o{ reviews : "xác nhận đã mua"
-    reviews ||--o{ review_comments : "có bình luận"
-    users ||--o{ review_comments : "viết"
 ```
 
 **Lưu ý thiết kế:**
 - `reviews.order_id` FK (ON DELETE RESTRICT): không thể xóa đơn hàng có review → bảo toàn lịch sử.
 - UNIQUE(product_id, user_id): mỗi user 1 review / 1 sản phẩm.
 - `status = 'approved'` → hiển thị công khai + trigger outbox để tạo embedding cho AI.
-- `review_comments`: 1 cấp — không có `parent_id`.
+- Không có luồng bình luận/đối đáp; nội dung nhận xét nằm trực tiếp trong `reviews.body`.
 
 ---
 
