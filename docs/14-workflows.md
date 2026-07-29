@@ -84,6 +84,9 @@ sequenceDiagram
   - `EmailVerificationController::verify`: `findOrFail(id)` → **hết hạn?** (`expires < now`) → 403 `LINK_EXPIRED`; → tính lại HMAC kỳ vọng từ email thật của user, **`hash_equals`** (timing-safe) → sai → 403 `INVALID_LINK`; đúng & chưa verify → `markEmailAsVerified()` + `event(Verified)`. **Idempotent** (đã verify → no-op, vẫn 200).
 - **Vì sao an toàn hơn bản cũ:** signature phụ thuộc **APP_KEY** (bí mật) ⇒ biết email vẫn **không tự dựng link** được; link **hết hạn 60'**. Test phủ: forge signature (sai key) → 403, expires quá khứ → 403.
 - **Gửi lại:** `POST /auth/email/verification-notification` — `auth:sanctum` nhưng **KHÔNG** sau `verified` (chưa verify mới cần gửi lại), `throttle:6,1`. No-op nếu đã verify. (Link cũ theo `sha1` — nếu còn user nào giữ link cũ — sẽ 403, phải bấm gửi lại.)
+- **Mail presentation:** các `MailMessage` dùng shell chung tại `resources/views/vendor/{mail,notifications}`:
+  wordmark HTML không phụ thuộc tải ảnh, màu/token email-safe theo The Becoming Room, CTA + fallback URL tiếng Việt
+  và footer giao dịch. Verify, reset password và order confirmed có copy riêng; token, URL, queue và expiry không đổi.
 
 ### 1.3. Chốt chặn verify (`EnsureEmailVerified`, alias `verified` trong `bootstrap/app.php`)
 - Middleware kiểm `request()->user()->email_verified_at`; null → **403 `FORBIDDEN` "Vui lòng xác thực email trước."**

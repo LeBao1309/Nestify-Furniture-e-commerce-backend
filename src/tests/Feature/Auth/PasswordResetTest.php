@@ -6,6 +6,7 @@ namespace Tests\Feature\Auth;
 
 use App\Models\User;
 use App\Notifications\ResetPasswordNotification;
+use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
@@ -30,21 +31,30 @@ class PasswordResetTest extends TestCase
     public function test_the_reset_notification_is_queued(): void
     {
         $this->assertInstanceOf(
-            \Illuminate\Contracts\Queue\ShouldQueue::class,
+            ShouldQueue::class,
             new ResetPasswordNotification('some-token'),
         );
     }
 
+    public function test_reset_notification_renders_the_nestify_mail_shell(): void
+    {
+        $user = User::factory()->create(['email' => 'jane@gmail.com']);
+        $html = (string) (new ResetPasswordNotification('some-token'))->toMail($user)->render();
+
+        $this->assertStringContainsString('Thấy rõ trước khi chọn.', $html);
+        $this->assertStringContainsString('Đặt lại mật khẩu', $html);
+    }
+
     public function test_valid_token_resets_the_password_and_revokes_tokens(): void
     {
-        $user  = User::factory()->create(['email' => 'jane@gmail.com']);
+        $user = User::factory()->create(['email' => 'jane@gmail.com']);
         $user->createToken('api'); // an existing session that must be revoked
         $token = Password::createToken($user);
 
         $this->postJson('/api/auth/reset-password', [
-            'email'                 => 'jane@gmail.com',
-            'token'                 => $token,
-            'password'              => 'new-password-123',
+            'email' => 'jane@gmail.com',
+            'token' => $token,
+            'password' => 'new-password-123',
             'password_confirmation' => 'new-password-123',
         ])->assertOk();
 
@@ -58,9 +68,9 @@ class PasswordResetTest extends TestCase
         User::factory()->create(['email' => 'jane@gmail.com']);
 
         $this->postJson('/api/auth/reset-password', [
-            'email'                 => 'jane@gmail.com',
-            'token'                 => 'totally-invalid-token',
-            'password'              => 'new-password-123',
+            'email' => 'jane@gmail.com',
+            'token' => 'totally-invalid-token',
+            'password' => 'new-password-123',
             'password_confirmation' => 'new-password-123',
         ])
             ->assertStatus(422)

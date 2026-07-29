@@ -7,6 +7,7 @@ namespace Tests\Feature\Auth;
 use App\Models\User;
 use App\Notifications\VerifyEmailNotification;
 use Illuminate\Auth\Events\Verified;
+use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Notification;
@@ -22,8 +23,8 @@ class EmailVerificationTest extends TestCase
         $expires ??= now()->addHour()->timestamp;
 
         return [
-            'id'        => $user->id,
-            'expires'   => $expires,
+            'id' => $user->id,
+            'expires' => $expires,
             'signature' => $signature ?? VerifyEmailNotification::signature($user->id, $user->email, $expires),
         ];
     }
@@ -33,9 +34,9 @@ class EmailVerificationTest extends TestCase
         Notification::fake();
 
         $this->postJson('/api/auth/register', [
-            'name'                  => 'New User',
-            'email'                 => 'newuser@gmail.com',
-            'password'              => 'password1234',
+            'name' => 'New User',
+            'email' => 'newuser@gmail.com',
+            'password' => 'password1234',
             'password_confirmation' => 'password1234',
         ])->assertCreated();
 
@@ -47,9 +48,18 @@ class EmailVerificationTest extends TestCase
     {
         // Queued so a slow/broken mail provider never blocks the request.
         $this->assertInstanceOf(
-            \Illuminate\Contracts\Queue\ShouldQueue::class,
-            new VerifyEmailNotification(),
+            ShouldQueue::class,
+            new VerifyEmailNotification,
         );
+    }
+
+    public function test_verification_notification_renders_the_nestify_mail_shell(): void
+    {
+        $user = User::factory()->unverified()->create();
+        $html = (string) (new VerifyEmailNotification)->toMail($user)->render();
+
+        $this->assertStringContainsString('Thấy rõ trước khi chọn.', $html);
+        $this->assertStringContainsString('Xác thực email', $html);
     }
 
     public function test_valid_link_marks_the_user_verified(): void

@@ -31,14 +31,14 @@ Thông điệp mở và kết phải nhất quán:
 
 Tên bốn thành viên frontend chưa có trong tài liệu hiện tại, vì vậy tạm dùng đúng nhãn **FE1–FE4**. Khi có tên thật, chỉ thay nhãn ở cột “Người trình bày”, không đổi miền phụ trách.
 
-| Thứ tự | Người trình bày | Vai trò chính theo tài liệu | Phần sở hữu trong câu chuyện |
-|---:|---|---|---|
-| 1 | **FE1 — Khám phá storefront** | Catalog, trang chủ, danh mục, chi tiết sản phẩm, biến thể, recently viewed và gợi ý | Mở câu chuyện; vấn đề người dùng; giới thiệu dự án; Guest/Customer Use Case; demo khám phá sản phẩm |
-| 2 | **Huỳnh Văn Tài — BE2** | Auth/account, catalog, cart/voucher, wishlist, review, personalization, admin CRUD, RBAC, khóa tài khoản và audit | Giải thích Use Case phía hệ thống; trình bày ERD phần người dùng–catalog–giỏ; giải thích variant và dữ liệu demo |
-| 3 | **FE4 — Quản trị & Chất lượng** | Admin, product/variant/media, user/role, review moderation, a11y/responsive/performance/testing | Demo admin chuẩn bị product, option, variant, media/model; nối dữ liệu quản trị với storefront |
-| 4 | **FE3 — Tài khoản & Nền tảng** | Auth/account, AI Chat, Room Planner, `lib/`, store, route, hạ tầng dùng chung | Đưa khách từ “biết sản phẩm” sang “thử sản phẩm”; demo chatbot và Room Planner |
+| Thứ tự | Người trình bày                    | Vai trò chính theo tài liệu | Phần sở hữu trong câu chuyện |
+|---:|------------------------------------|---|---|
+| 1 | **FE1 — Võ Thành Công**            | Catalog, trang chủ, danh mục, chi tiết sản phẩm, biến thể, recently viewed và gợi ý | Mở câu chuyện; vấn đề người dùng; giới thiệu dự án; Guest/Customer Use Case; demo khám phá sản phẩm |
+| 2 | **Huỳnh Văn Tài — BE2**            | Auth/account, catalog, cart/voucher, wishlist, review, personalization, admin CRUD, RBAC, khóa tài khoản và audit | Giải thích Use Case phía hệ thống; trình bày ERD phần người dùng–catalog–giỏ; giải thích variant và dữ liệu demo |
+| 3 | **FE4 — Trần Đặng Chính Phước**    | Admin, product/variant/media, user/role, review moderation, a11y/responsive/performance/testing | Demo admin chuẩn bị product, option, variant, media/model; nối dữ liệu quản trị với storefront |
+| 4 | **FE3 — Lê Thành Vinh**            | Auth/account, AI Chat, Room Planner, `lib/`, store, route, hạ tầng dùng chung | Đưa khách từ “biết sản phẩm” sang “thử sản phẩm”; demo chatbot và Room Planner |
 | 5 | **Lê Quang Gia Bảo — BE1 chủ lực** | Order, PayOS/webhook/reconcile, refund, tồn kho, chống oversell, AI/RAG, Room → cart/order bridge | Cao trào kỹ thuật: ERD order/payment/room/RAG; transaction, inventory, idempotency và ranh giới hệ thống |
-| 6 | **FE2 — Phễu mua hàng** | Cart, wishlist, checkout, order, review | Demo giỏ–checkout–order; tổng kết hành trình; điều phối bài học của sáu thành viên và kết bài |
+| 6 | **FE2 — Lê Kiến Tấn**              | Cart, wishlist, checkout, order, review | Demo giỏ–checkout–order; tổng kết hành trình; điều phối bài học của sáu thành viên và kết bài |
 
 ### Vì sao thứ tự này hợp lý
 
@@ -457,7 +457,7 @@ Trình tự demo:
 2. Tạo hoặc mở room kích thước đã chuẩn bị.
 3. Thêm đúng variant `Sofa Vòm Mây`.
 4. Di chuyển sofa.
-5. Xoay 15° hoặc dùng grid snap 0,25 m.
+5. Xoay sofa trên mặt sàn theo bước 15°, sau đó căn gần tường để kiểm tra footprint và khoảng trống.
 6. Đưa sofa sát tường để cho thấy clamp.
 7. Thêm món thứ hai nếu model ổn định.
 8. Tạo overlap để chỉ cảnh báo, sau đó sửa lại.
@@ -467,7 +467,7 @@ Trình tự demo:
 
 Lời nói chính xác:
 
-> Phòng dùng X là chiều rộng, Z là chiều sâu và Y hướng lên. Khi kéo, frontend ép Y về 0, tính footprint sau xoay và clamp tâm vật thể theo biên phòng.
+> Phòng dùng X là chiều rộng, Z là chiều sâu và Y hướng lên. Nội thất chỉ xoay quanh trục Y nên luôn đứng trên mặt sàn. Khi kéo hoặc xoay, frontend ép Y về 0, tính footprint sau xoay và clamp tâm vật thể theo biên phòng.
 
 > Overlap được phát hiện bằng SAT giữa các hình chữ nhật đã xoay, nhưng hiện tại chỉ cảnh báo. Nó không chặn kéo, lưu scene hoặc thêm vào giỏ.
 
