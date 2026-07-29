@@ -44,24 +44,26 @@ class VerifyEmailNotification extends Notification implements ShouldQueue
     public function toMail(object $notifiable): MailMessage
     {
         $url = $this->verificationUrl($notifiable);
+        $name = trim((string) ($notifiable->name ?? ''));
 
-        return (new MailMessage())
-            ->subject('Xác thực địa chỉ email của bạn')
-            ->greeting('Xin chào!')
-            ->line('Nhấn nút bên dưới để xác thực địa chỉ email cho tài khoản Nestify của bạn.')
+        return (new MailMessage)
+            ->subject('Hoàn tất tài khoản Nestify của bạn')
+            ->greeting($name !== '' ? "Chào {$name}," : 'Chào bạn,')
+            ->line('Chỉ còn một bước để hoàn tất tài khoản và giữ các lựa chọn của bạn an toàn.')
             ->action('Xác thực email', $url)
-            ->line('Nếu bạn không tạo tài khoản, hãy bỏ qua email này.');
+            ->line('Liên kết có hiệu lực trong 60 phút.')
+            ->line('Nếu bạn không tạo tài khoản Nestify, bạn có thể bỏ qua email này.');
     }
 
     private function verificationUrl(object $notifiable): string
     {
-        $base    = rtrim((string) config('app.frontend_url'), '/');
-        $id      = $notifiable->getKey();
+        $base = rtrim((string) config('app.frontend_url'), '/');
+        $id = $notifiable->getKey();
         $expires = now()->addMinutes(self::EXPIRY_MINUTES)->timestamp;
 
         $query = http_build_query([
-            'id'        => $id,
-            'expires'   => $expires,
+            'id' => $id,
+            'expires' => $expires,
             'signature' => self::signature($id, $notifiable->getEmailForVerification(), $expires),
         ]);
 

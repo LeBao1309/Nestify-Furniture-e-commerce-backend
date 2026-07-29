@@ -19,9 +19,7 @@ class ResetPasswordNotification extends Notification implements ShouldQueue
 {
     use Queueable;
 
-    public function __construct(public readonly string $token)
-    {
-    }
+    public function __construct(public readonly string $token) {}
 
     public function via(object $notifiable): array
     {
@@ -30,7 +28,7 @@ class ResetPasswordNotification extends Notification implements ShouldQueue
 
     public function toMail(object $notifiable): MailMessage
     {
-        $base  = rtrim((string) config('app.frontend_url'), '/');
+        $base = rtrim((string) config('app.frontend_url'), '/');
         $query = http_build_query([
             'token' => $this->token,
             'email' => $notifiable->getEmailForPasswordReset(),
@@ -38,13 +36,14 @@ class ResetPasswordNotification extends Notification implements ShouldQueue
         $url = $base.'/reset-password?'.$query;
 
         $expire = (int) config('auth.passwords.'.config('auth.defaults.passwords').'.expire', 60);
+        $name = trim((string) ($notifiable->name ?? ''));
 
-        return (new MailMessage())
-            ->subject('Đặt lại mật khẩu')
-            ->greeting('Xin chào!')
-            ->line('Bạn nhận được email này vì có yêu cầu đặt lại mật khẩu cho tài khoản của bạn.')
+        return (new MailMessage)
+            ->subject('Đặt lại mật khẩu Nestify')
+            ->greeting($name !== '' ? "Chào {$name}," : 'Chào bạn,')
+            ->line('Nestify nhận được yêu cầu tạo mật khẩu mới cho tài khoản của bạn.')
             ->action('Đặt lại mật khẩu', $url)
-            ->line("Liên kết sẽ hết hạn sau {$expire} phút.")
-            ->line('Nếu bạn không yêu cầu, hãy bỏ qua email này.');
+            ->line("Liên kết này có hiệu lực trong {$expire} phút và chỉ nên được mở bởi bạn.")
+            ->line('Nếu bạn không gửi yêu cầu, không cần làm gì thêm; mật khẩu hiện tại vẫn được giữ nguyên.');
     }
 }

@@ -28,16 +28,17 @@ class OrderConfirmedNotification extends Notification implements ShouldQueue
     public function toMail(object $notifiable): MailMessage
     {
         $itemCount = (int) $this->order->items->sum('quantity');
-        $total     = number_format((float) $this->order->total, 0, ',', '.');
-        $url       = rtrim((string) config('app.frontend_url'), '/').'/orders/'.$this->order->id;
+        $total = number_format((float) $this->order->total, 0, ',', '.');
+        $url = rtrim((string) config('app.frontend_url'), '/').'/orders/'.$this->order->id;
+        $name = trim((string) ($notifiable->name ?? ''));
 
-        return (new MailMessage())
+        return (new MailMessage)
             ->subject("Đơn hàng #{$this->order->id} đã được xác nhận")
-            ->greeting('Cảm ơn bạn đã mua sắm tại Nestify!')
-            ->line("Đơn hàng #{$this->order->id} của bạn đã được thanh toán thành công và đang được xử lý.")
+            ->greeting($name !== '' ? "Cảm ơn {$name}," : 'Cảm ơn bạn,')
+            ->line("Thanh toán cho đơn hàng #{$this->order->id} đã được xác nhận. Nestify đang chuẩn bị bước tiếp theo.")
             ->line("Số lượng sản phẩm: {$itemCount}")
             ->line("Tổng thanh toán: {$total}đ")
             ->action('Xem chi tiết đơn hàng', $url)
-            ->line('Chúng tôi sẽ thông báo cho bạn khi đơn hàng được giao.');
+            ->line('Bạn có thể mở chi tiết đơn hàng bất cứ lúc nào để kiểm tra trạng thái và thông tin giao nhận.');
     }
 }
