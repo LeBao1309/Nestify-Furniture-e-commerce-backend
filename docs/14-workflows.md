@@ -27,7 +27,7 @@
 > teammate đọc, hiểu hệ thống, và **phản biện** (trả lời câu hỏi hội đồng).
 > **Cách đọc mỗi mục:** *Actor → Entry point → Luồng qua các tầng → Side-effect/Event →
 > Lỗi → **Điểm phản biện*** (vì sao thiết kế thế, câu hỏi hay bị hỏi).
-> **Last updated:** 2026-07-22 (xác minh code toàn bộ purchase lifecycle + thêm ngân hàng câu hỏi phản biện) · **See also:** [`03-architecture.md`](03-architecture.md), [`06-api.md`](06-api.md), [`04-database.md`](04-database.md), [`12-payment.md`](12-payment.md), [`11-ai-rag.md`](11-ai-rag.md), [`defense-question-bank.md`](defense-question-bank.md).
+> **Last updated:** 2026-07-29 (đồng bộ shell email giao dịch thương hiệu hóa; xác minh purchase lifecycle và câu hỏi phản biện) · **See also:** [`03-architecture.md`](03-architecture.md), [`06-api.md`](06-api.md), [`04-database.md`](04-database.md), [`12-payment.md`](12-payment.md), [`11-ai-rag.md`](11-ai-rag.md), [`defense-question-bank.md`](defense-question-bank.md).
 
 ---
 
