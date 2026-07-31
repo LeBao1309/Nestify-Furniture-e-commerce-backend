@@ -7,6 +7,17 @@ Tài liệu này phản ánh đúng luồng tạo dữ liệu hiện tại:
 
 Project chưa hỗ trợ discount/sale price ở cấp product hoặc variant, vì vậy bộ dữ liệu không chứa giá khuyến mãi. Ký hiệu `∅` nghĩa là để trống, không nhập ký tự này vào form.
 
+## Kịch bản demo SEO thật
+
+Các field SEO để `∅` trong bảng A là trạng thái đầu vào có chủ ý, dùng chứng minh trọn luồng thay vì giả lập dữ
+liệu đã tối ưu: tạo product → chạy Gemini tạo draft → admin review/apply → metadata được publish trên URL
+canonical → product active xuất hiện trong sitemap → HTML prerender chứa title/description/Product JSON-LD.
+
+Khi phản biện, chọn tối thiểu các case: một product nhiều variant để chứng minh `AggregateOffer` và low/high
+price; một product toàn bộ variant hết hàng để chứng minh `OutOfStock`; một product archived để chứng minh bị
+loại khỏi sitemap; một product còn thiếu SEO để so sánh fallback với metadata đã duyệt. Không nhập rating,
+review, giá hoặc tồn kho giả chỉ để làm structured data đẹp.
+
 ## Bảng A — Product
 
 | name | slug | category | status | description | meta_title | focus_keyword | meta_description |
