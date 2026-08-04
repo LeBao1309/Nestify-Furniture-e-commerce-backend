@@ -4,6 +4,16 @@
          bootstrap="vendor/autoload.php"
          colors="true"
 >
+    <!-- The postgres-concurrency group forks real PHP workers against a
+         disposable PostgreSQL database and calls migrate:fresh in setUp(),
+         which breaks RefreshDatabase's per-test transaction wrapper. Run it
+         as a dedicated step (group=postgres-concurrency) so it can't leak
+         rows into the fast suite. See docs/07-testing.md. -->
+    <groups>
+        <exclude>
+            <group>postgres-concurrency</group>
+        </exclude>
+    </groups>
     <testsuites>
         <testsuite name="Unit">
             <directory>tests/Unit</directory>
