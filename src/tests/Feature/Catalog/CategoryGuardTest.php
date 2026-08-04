@@ -26,7 +26,7 @@ class CategoryGuardTest extends TestCase
 
     public function test_a_category_with_children_cannot_become_a_child(): void
     {
-        $root  = Category::factory()->create(['parent_id' => null]);
+        $root = Category::factory()->create(['parent_id' => null]);
         Category::factory()->create(['parent_id' => $root->id]); // root now has a child
         $other = Category::factory()->create(['parent_id' => null]);
 
@@ -47,5 +47,28 @@ class CategoryGuardTest extends TestCase
             ->assertStatus(409);
 
         $this->assertDatabaseHas('categories', ['id' => $root->id]);
+    }
+
+    public function test_public_category_responses_omit_internal_media_identifiers(): void
+    {
+        $root = Category::factory()->create([
+            'parent_id' => null,
+            'image_public_id' => 'nestify/categories/root',
+        ]);
+        Category::factory()->create([
+            'parent_id' => $root->id,
+            'image_public_id' => 'nestify/categories/child',
+        ]);
+
+        $this->getJson('/api/categories')
+            ->assertOk()
+            ->assertJsonMissingPath('data.0.image_public_id')
+            ->assertJsonMissingPath('data.0.media_asset_id')
+            ->assertJsonMissingPath('data.0.children.0.image_public_id');
+
+        $this->getJson("/api/categories/{$root->slug}")
+            ->assertOk()
+            ->assertJsonMissingPath('data.image_public_id')
+            ->assertJsonMissingPath('data.media_asset_id');
     }
 }

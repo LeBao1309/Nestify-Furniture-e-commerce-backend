@@ -176,24 +176,27 @@ class OrderService
     {
         Log::info('[Order] cancel', ['user_id' => $user->id, 'order_id' => $orderId]);
 
-        $order = Order::with('items')->findOrFail($orderId);
+        return DB::transaction(function () use ($orderId, $user, $reason) {
+            $order = Order::query()->whereKey($orderId)->lockForUpdate()->firstOrFail();
 
-        // Ownership check
-        abort_unless($user->id === $order->user_id, 403, 'Không có quyền huỷ đơn hàng này.');
+            abort_unless($user->id === $order->user_id, 403, 'Không có quyền huỷ đơn hàng này.');
 
-        // Cancellable only before the order ships.
-        abort_unless(
-            in_array($order->status, [OrderStatus::PendingPayment, OrderStatus::Paid, OrderStatus::Processing], true),
-            422,
-            match ($order->status) {
-                OrderStatus::Shipped => 'Đơn hàng đang được giao, không thể tự huỷ. Vui lòng liên hệ CSKH.',
-                OrderStatus::Delivered => 'Đơn hàng đã giao, không thể huỷ.',
-                OrderStatus::Cancelled => 'Đơn hàng đã được huỷ.',
-                default => 'Không thể huỷ đơn hàng ở trạng thái này.',
-            },
-        );
+            // Cancellation is idempotent for retries and concurrent duplicate requests.
+            if ($order->status === OrderStatus::Cancelled) {
+                return $order->load('items');
+            }
 
-        return DB::transaction(function () use ($order, $user, $reason) {
+            abort_unless(
+                in_array($order->status, [OrderStatus::PendingPayment, OrderStatus::Paid, OrderStatus::Processing], true),
+                422,
+                match ($order->status) {
+                    OrderStatus::Shipped => 'Đơn hàng đang được giao, không thể tự huỷ. Vui lòng liên hệ CSKH.',
+                    OrderStatus::Delivered => 'Đơn hàng đã giao, không thể huỷ.',
+                    default => 'Không thể huỷ đơn hàng ở trạng thái này.',
+                },
+            );
+
+            $order->load('items');
             $previousStatus = $order->status->value;
 
             // Return inventory + voucher first (reads the CURRENT status to pick
@@ -214,7 +217,7 @@ class OrderService
                 'ip_address' => request()->ip(),
             ]);
 
-            OrderCancelledByCustomer::dispatch($order, $refund !== null);
+            DB::afterCommit(fn () => OrderCancelledByCustomer::dispatch($order, $refund !== null));
 
             return $order->fresh();
         });

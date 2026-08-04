@@ -12,6 +12,7 @@ use App\Models\Product;
 use App\Models\Review;
 use App\Notifications\ReviewApprovedNotification;
 use Illuminate\Contracts\Pagination\CursorPaginator;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Facades\Log;
 
 class ReviewService
@@ -37,7 +38,7 @@ class ReviewService
      * - One review per user per product (DB unique constraint)
      * - User must have a delivered order containing this product
      *
-     * @throws \Illuminate\Database\Eloquent\ModelNotFoundException
+     * @throws ModelNotFoundException
      * @throws DuplicateReviewException
      * @throws NotVerifiedPurchaseException
      */
@@ -45,7 +46,7 @@ class ReviewService
     {
         Log::info('ReviewService: creating review', [
             'product_id' => $productId,
-            'user_id'    => $userId,
+            'user_id' => $userId,
         ]);
 
         // Verify product exists
@@ -59,9 +60,9 @@ class ReviewService
         if ($existing) {
             Log::warning('ReviewService: duplicate review attempt', [
                 'product_id' => $productId,
-                'user_id'    => $userId,
+                'user_id' => $userId,
             ]);
-            throw new DuplicateReviewException();
+            throw new DuplicateReviewException;
         }
 
         // Verify the order belongs to this user, was delivered, and contains this product
@@ -74,27 +75,38 @@ class ReviewService
         if (! $hasVerifiedPurchase) {
             Log::warning('ReviewService: review attempt without verified purchase', [
                 'product_id' => $productId,
-                'user_id'    => $userId,
-                'order_id'   => $data['order_id'],
+                'user_id' => $userId,
+                'order_id' => $data['order_id'],
             ]);
-            throw new NotVerifiedPurchaseException();
+            throw new NotVerifiedPurchaseException;
         }
+
+        $moderationFlags = $this->moderationFlags(($data['title'] ?? '').' '.$data['body']);
+        $status = $moderationFlags === [] ? ReviewStatus::Approved : ReviewStatus::Pending;
 
         $review = Review::create([
             'product_id' => $productId,
-            'user_id'    => $userId,
-            'order_id'   => $data['order_id'],
-            'rating'     => $data['rating'],
-            'title'      => $data['title'] ?? null,
-            'body'       => $data['body'],
-            'status'     => ReviewStatus::Pending,
+            'user_id' => $userId,
+            'order_id' => $data['order_id'],
+            'rating' => $data['rating'],
+            'title' => $data['title'] ?? null,
+            'body' => $data['body'],
+            'status' => $status,
+            'color_accuracy' => $data['color_accuracy'] ?? null,
+            'size_fit' => $data['size_fit'] ?? null,
+            'material_quality' => $data['material_quality'] ?? null,
+            'delivery_experience' => $data['delivery_experience'] ?? null,
+            'usage_duration' => $data['usage_duration'] ?? null,
+            'moderation_flags' => $moderationFlags ?: null,
         ]);
 
-        Log::info('ReviewService: review created (pending moderation)', ['review_id' => $review->id]);
+        Log::info('ReviewService: review created', ['review_id' => $review->id, 'status' => $status->value]);
 
-        event(new ReviewSubmitted($review));
+        if ($status === ReviewStatus::Pending) {
+            event(new ReviewSubmitted($review));
+        }
 
-        return $review->load('user');
+        return $review->load(['user', 'product', 'order.items.variant']);
     }
 
     /**
@@ -105,7 +117,7 @@ class ReviewService
         Log::info('ReviewService: fetching pending reviews for moderation');
 
         return Review::where('status', ReviewStatus::Pending)
-            ->with(['user', 'product'])
+            ->with(['user', 'product', 'order.items.variant'])
             ->orderBy('created_at')
             ->cursorPaginate($limit);
     }
@@ -113,7 +125,7 @@ class ReviewService
     /**
      * Approve a review (admin).
      *
-     * @throws \Illuminate\Database\Eloquent\ModelNotFoundException
+     * @throws ModelNotFoundException
      */
     public function approve(int $id): Review
     {
@@ -121,6 +133,7 @@ class ReviewService
 
         if ($review->status === ReviewStatus::Approved) {
             Log::info('ReviewService: review already approved', ['id' => $id]);
+
             return $review;
         }
 
@@ -136,7 +149,7 @@ class ReviewService
     /**
      * Reject a review (admin).
      *
-     * @throws \Illuminate\Database\Eloquent\ModelNotFoundException
+     * @throws ModelNotFoundException
      */
     public function reject(int $id): Review
     {
@@ -144,6 +157,7 @@ class ReviewService
 
         if ($review->status === ReviewStatus::Rejected) {
             Log::info('ReviewService: review already rejected', ['id' => $id]);
+
             return $review;
         }
 
@@ -151,5 +165,24 @@ class ReviewService
         Log::warning('ReviewService: review rejected', ['id' => $id]);
 
         return $review->fresh()->load('user');
+    }
+
+    /** Deterministic high-confidence signals only; low ratings are never a risk flag. */
+    private function moderationFlags(string $content): array
+    {
+        $flags = [];
+
+        if (preg_match('~(?:https?://|www\.)~iu', $content)) {
+            $flags[] = 'external_link';
+        }
+
+        if (
+            preg_match('/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/iu', $content)
+            || preg_match('/(?<!\d)(?:\+?84|0)\d{8,10}(?!\d)/u', preg_replace('/[\s.-]+/', '', $content))
+        ) {
+            $flags[] = 'contact_information';
+        }
+
+        return $flags;
     }
 }

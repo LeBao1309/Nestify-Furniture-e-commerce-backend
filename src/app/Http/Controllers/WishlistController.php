@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers;
 
+use App\Exceptions\InactiveVariantException;
 use App\Exceptions\InsufficientStockException;
 use App\Http\Requests\Wishlist\AddWishlistItemRequest;
 use App\Http\Requests\Wishlist\UpdateWishlistItemRequest;
@@ -83,6 +84,10 @@ class WishlistController extends Controller
                     'message' => $e->getMessage(),
                     'details' => $e->details(),
                 ],
+            ], 409);
+        } catch (InactiveVariantException $e) {
+            return response()->json([
+                'error' => ['code' => 'INACTIVE_VARIANT', 'message' => $e->getMessage()],
             ], 409);
         }
     }

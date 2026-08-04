@@ -183,7 +183,7 @@ Phần này là registry cho các symbol còn lại sau khi các mechanism phứ
 | `R2ModelSpikeService` · `__construct/upload/delete` | Diagnostic R2 helper cho spike/command, không nằm trong production model-confirm API. |
 | `RecentlyViewedService` · `record/list` | Upsert lịch sử xem theo user/product và trả danh sách gần nhất; enforced server cho authenticated user. |
 | `VoucherService` · `index/create/update/destroy` | Admin CRUD definition voucher; permission gate ở route, redemption logic không nằm ở CRUD này. |
-| `WishlistService` · `show/addItem/removeItem/updateItem/moveToCart` | Persistent wishlist; add idempotent, move-to-cart dùng transaction và CartService nên hết hàng không làm mất item. |
+| `WishlistService` · `show/addItem/removeItem/updateItem/moveToCart` | Persistent wishlist; add idempotent và chỉ nhận active variant; move-to-cart dùng transaction và CartService nên hết hàng/inactive không làm mất item. |
 | `ProductService.list/bestSellers/findBySlug/create/update/delete` | Catalog query + product CRUD/archive; filter/sort/min-price behavior ở workflow §2, admin writes qua `manage_products`. |
 
 ### Controllers — 74 entries

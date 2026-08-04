@@ -17,13 +17,14 @@ class ReviewModerationTest extends TestCase
     use RefreshDatabase;
 
     private User $admin;
+
     private User $customer;
 
     protected function setUp(): void
     {
         parent::setUp();
 
-        $this->admin    = $this->makeSuperAdmin();
+        $this->admin = $this->makeSuperAdmin();
         $this->customer = User::factory()->create();
     }
 
@@ -39,7 +40,7 @@ class ReviewModerationTest extends TestCase
             ->assertOk()
             ->assertJsonCount(2, 'data')
             ->assertJsonStructure([
-                'data' => [['id', 'rating', 'status', 'user', 'created_at']],
+                'data' => [['id', 'rating', 'status', 'user', 'product', 'purchase', 'moderation_flags', 'created_at']],
                 'meta' => ['pagination' => ['next_cursor', 'has_more', 'limit']],
             ]);
     }
@@ -78,7 +79,7 @@ class ReviewModerationTest extends TestCase
 
         $approved = Review::factory()->create(['status' => ReviewStatus::Pending]);
         $rejected = Review::factory()->create([
-            'status'     => ReviewStatus::Pending,
+            'status' => ReviewStatus::Pending,
             'product_id' => $approved->product_id,
         ]);
 

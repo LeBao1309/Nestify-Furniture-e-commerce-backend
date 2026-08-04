@@ -139,7 +139,7 @@ Error responses use `{ "error": { "code", "message", "details"? } }`. See
 #### `GET /api/products/{slug}/reviews` — Approved reviews for a product (cursor pagination)
 - **Auth:** none
 - **Request:** query params — `cursor`, `limit`
-- **Response:** `200` `{ "data": [ReviewResource], "meta": { "pagination": {...} } }` — `ReviewResource`: `id, rating, title, body, status ("approved"), user: {id, name}, created_at, updated_at`
+- **Response:** `200` `{ "data": [ReviewResource], "meta": { "pagination": {...} } }` — approved `ReviewResource` includes `id, rating, title, body, status, verified_purchase: true, evidence: {color_accuracy, size_fit, material_quality, delivery_experience, usage_duration}, user: {id, name}, created_at, updated_at`
 
 ---
 
@@ -231,7 +231,7 @@ Error responses use `{ "error": { "code", "message", "details"? } }`. See
 
 #### `POST /api/orders/{id}/payment-session` — Create a payment redirect session
 - **Auth:** Sanctum + verified (own). Rate-limited to 10/min.
-- **Request:** `gateway: string, required, in:payos` · `return_url: string, required, url`
+- **Request:** `gateway: string, required, in:payos`. The backend constructs the PayOS return/cancel URL from trusted configuration plus the order ID; any client-supplied `return_url` is ignored.
 - **Response:** `200` `{ "data": { "payment_url": "string", "gateway": "payos", "expires_at": "ISO8601" } }`. While the stored session is still active, repeating the request returns the same URL/expiry without creating another PayOS link.
 - **Errors:** `409 ORDER_ALREADY_PAID` (order is not `pending_payment`) · `422 VALIDATION_FAILED` · `429 RATE_LIMITED` · `503 GATEWAY_UNAVAILABLE`
 
@@ -243,11 +243,11 @@ Error responses use `{ "error": { "code", "message", "details"? } }`. See
 
 #### `POST /api/orders/{id}/cancel` — Owner cancels an order **before it ships**
 - **Auth:** Sanctum + verified (own order only)
-- **Cancellable statuses:** `pending_payment`, `paid`, `processing`. `shipped`/`delivered`/`cancelled` → `422`.
+- **Cancellable statuses:** `pending_payment`, `paid`, `processing`. Repeating cancellation after `cancelled` is idempotent and returns the cancelled order; `shipped`/`delivered` → `422`.
 - **Request:** `reason` — `nullable, string, max:500` (customer's cancellation reason, stored in audit).
 - **Behavior:** reverses inventory (release reservation / restock) + releases voucher. If the order had a **captured online payment** (PayOS paid), a **full refund is recorded** (payment→`refunded`) and refund staff are emailed to return the money manually via PayOS (no auto-refund). COD orders have no payment → nothing refunded. FE should warn the user about the refund when `status==='paid'` (or `processing`+`payment_method==='payos'`).
 - **Response:** `200` `{ "data": OrderResource }` — `status` becomes `cancelled`
-- **Errors:** `404 NOT_FOUND` · `403` (not the owner) · `422` (status không cho hủy — shipped/delivered/cancelled) · `422 VALIDATION_FAILED` (reason > 500)
+- **Errors:** `404 NOT_FOUND` · `403` (not the owner) · `422` (status không cho hủy — shipped/delivered) · `422 VALIDATION_FAILED` (reason > 500)
 
 > The payment gateway callback (`POST /api/webhooks/payment/payos`) is server-to-server only — FE never calls it.
 
@@ -271,7 +271,7 @@ voucher-listing endpoint; voucher CRUD is admin-only (see Admin/Vouchers).
 
 #### `POST /api/wishlist/items` — Add a variant to the wishlist
 - **Auth:** Sanctum + verified
-- **Request:** `variant_id: integer, required, exists:product_variants,id` · `notify_on_restock: boolean, optional`
+- **Request:** `variant_id: integer, required, exists and active in product_variants` · `notify_on_restock: boolean, optional`
 - **Response:** `201` `{ "data": WishlistItemResource }`
 - **Idempotency:** one item per `(wishlist, product)`; posting another variant of an already-saved product updates the existing item's `variant_id` instead of inserting a duplicate.
 
@@ -291,7 +291,7 @@ voucher-listing endpoint; voucher CRUD is admin-only (see Admin/Vouchers).
 - **Auth:** Sanctum + verified (own)
 - **Request:** none
 - **Response:** `200` `{ "data": { "message": "string" } }`
-- **Errors:** `404 NOT_FOUND` · `409 INSUFFICIENT_STOCK`
+- **Errors:** `404 NOT_FOUND` · `409 INSUFFICIENT_STOCK` · `409 INACTIVE_VARIANT` (a previously saved variant was later deactivated)
 
 ---
 
@@ -299,8 +299,8 @@ voucher-listing endpoint; voucher CRUD is admin-only (see Admin/Vouchers).
 
 #### `POST /api/products/{id}/reviews` — Submit a review for a purchased product
 - **Auth:** Sanctum + verified (must have a `delivered` order containing this product — "verified_purchase")
-- **Request:** `order_id: integer, required, exists:orders,id` · `rating: integer, required, min:1, max:5` · `title: string, optional, max:200` · `body: string, required, max:5000`
-- **Response:** `201` `{ "data": ReviewResource }` — initial `status` is `pending`
+- **Request:** `order_id: integer, required, exists:orders,id` · `rating: integer, required, min:1, max:5` · `title: string, optional, max:200` · `body: string, required, max:5000` · optional evidence: `color_accuracy: accurate|slightly_different|very_different`, `size_fit: as_expected|larger|smaller`, `material_quality: 1..5`, `delivery_experience: 1..5`, `usage_duration: under_month|one_to_six_months|over_six_months`
+- **Response:** `201` `{ "data": ReviewResource }` — clean verified reviews return `status: "approved"` and publish immediately; high-confidence risk signals (currently external links or contact information) return `status: "pending"`. Rating value is never a moderation signal.
 - **Errors:** `403 FORBIDDEN` (not a verified purchase) · `422 VALIDATION_FAILED`
 
 ### Personalization
@@ -591,7 +591,7 @@ Requires `auth:sanctum` + permission `manage_orders` (refund requires `refund`).
 Requires `auth:sanctum` + permission `moderate_reviews`.
 
 #### `GET /api/admin/reviews` — Pending reviews (cursor pagination)
-- **Response:** `200` `{ "data": [ReviewResource], "meta": { "pagination": { "next_cursor", "has_more", "limit" } } }`
+- **Response:** `200` `{ "data": [ReviewResource], "meta": { "pagination": { "next_cursor", "has_more", "limit" } } }`. Pending resources additionally expose `moderation_flags`, `product: {id,name,slug}`, and `purchase: {order_id,order_number,delivered_at,variant_name}` so the UI is an exception queue rather than a blanket approval inbox.
 
 #### `PATCH /api/admin/reviews/{id}/approve` — Approve a review
 - **Response:** `200` `{ "data": ReviewResource }` — `status: "approved"`
@@ -767,7 +767,8 @@ stateDiagram-v2
 
 ```mermaid
 stateDiagram-v2
-    [*] --> pending: user submit
+    [*] --> approved: clean verified review
+    [*] --> pending: risk signal detected
     pending --> approved: moderator approve
     pending --> rejected: moderator reject
     approved --> [*]

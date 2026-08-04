@@ -44,8 +44,8 @@ Nestify
 {{-- Accessible fallback for clients that block styled buttons --}}
 @isset($actionText)
 <x-slot:subcopy>
-Nếu nút “{{ $actionText }}” không hoạt động, hãy sao chép liên kết này vào trình duyệt:
-<span class="break-all">[{{ $displayableActionUrl }}]({{ $actionUrl }})</span>
+Nếu nút “{{ $actionText }}” không hoạt động, hãy chạm vào liên kết bên dưới hoặc sao chép nó vào trình duyệt:<br><br>
+<a href="{{ $actionUrl }}" target="_blank" rel="noopener noreferrer" style="display: inline-block; min-height: 44px; line-height: 22px; overflow-wrap: anywhere; word-break: break-word;">{{ $displayableActionUrl }}</a>
 </x-slot:subcopy>
 @endisset
 </x-mail::message>

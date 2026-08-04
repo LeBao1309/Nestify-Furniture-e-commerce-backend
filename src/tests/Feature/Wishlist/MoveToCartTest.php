@@ -92,6 +92,23 @@ class MoveToCartTest extends TestCase
         $this->assertDatabaseHas('wishlist_items', ['id' => $itemId]);
     }
 
+    public function test_move_to_cart_reports_a_deactivated_saved_variant(): void
+    {
+        $user = User::factory()->verified()->create();
+        $variant = ProductVariant::factory()->create(['stock_quantity' => 10]);
+        $itemId = $this->addItem($user, $variant);
+        $variant->update(['is_active' => false]);
+
+        $this->actingAs($user)
+            ->postJson("/api/wishlist/items/{$itemId}/move-to-cart")
+            ->assertStatus(409)
+            ->assertJsonPath('error.code', 'INACTIVE_VARIANT')
+            ->assertJsonPath('error.message', 'Phiên bản sản phẩm đã dừng bán.');
+
+        $this->assertDatabaseHas('wishlist_items', ['id' => $itemId]);
+        $this->assertDatabaseMissing('cart_items', ['variant_id' => $variant->id]);
+    }
+
     // ─── Response shape ──────────────────────────────────────────────────────
 
     public function test_move_to_cart_returns_correct_response_structure(): void

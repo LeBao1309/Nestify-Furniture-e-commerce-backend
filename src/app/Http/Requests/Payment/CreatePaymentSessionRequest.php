@@ -16,8 +16,7 @@ class CreatePaymentSessionRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'gateway'    => ['required', 'string', 'in:payos'],
-            'return_url' => ['required', 'url'],
+            'gateway' => ['required', 'string', 'in:payos'],
         ];
     }
 

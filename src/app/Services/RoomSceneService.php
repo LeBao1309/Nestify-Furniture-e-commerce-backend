@@ -14,6 +14,7 @@ use App\Models\Order;
 use App\Models\RoomScene;
 use App\Models\User;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -233,9 +234,16 @@ class RoomSceneService
         $skipped = [];
 
         foreach ($scene->items as $item) {
+            if (! $item->variant || ! $item->variant->is_active) {
+                $skipped[$item->variant_id] = $item->variant?->product?->name
+                    ?? ('Sản phẩm #'.$item->variant_id);
+
+                continue;
+            }
+
             try {
                 $this->cartService->addItem($user, $item->variant_id, 1, $scene->id);
-            } catch (InsufficientStockException) {
+            } catch (InsufficientStockException|ModelNotFoundException) {
                 // Dedupe by variant so a doubly-placed short item is named once.
                 $skipped[$item->variant_id] = $item->variant?->product?->name
                     ?? ('Sản phẩm #'.$item->variant_id);
