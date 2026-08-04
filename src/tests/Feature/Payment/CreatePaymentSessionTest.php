@@ -36,12 +36,19 @@ class CreatePaymentSessionTest extends TestCase
 
     public function test_customer_can_create_payment_session(): void
     {
+        config(['payment.payos.return_url' => 'https://nestify.test/checkout/return']);
         $mockGateway = $this->createMock(PayOsGateway::class);
         $mockGateway->method('slug')->willReturn('payos');
-        $mockGateway->method('createSession')->willReturn([
-            'payment_url' => 'https://pay.payos.vn/web/test123',
-            'transaction_id' => (string) $this->order->id,
-        ]);
+        $mockGateway->expects($this->once())
+            ->method('createSession')
+            ->with(
+                $this->callback(fn (Order $order) => $order->is($this->order)),
+                'https://nestify.test/checkout/return?order_id='.$this->order->id,
+            )
+            ->willReturn([
+                'payment_url' => 'https://pay.payos.vn/web/test123',
+                'transaction_id' => (string) $this->order->id,
+            ]);
 
         $registry = new PaymentGatewayRegistry;
         $registry->register($mockGateway);
@@ -50,7 +57,7 @@ class CreatePaymentSessionTest extends TestCase
         $this->actingAs($this->customer)
             ->postJson("/api/orders/{$this->order->id}/payment-session", [
                 'gateway' => 'payos',
-                'return_url' => 'https://example.com/payment/callback',
+                'return_url' => 'https://attacker.example/phishing',
             ])
             ->assertOk()
             ->assertJsonStructure([
@@ -128,23 +135,43 @@ class CreatePaymentSessionTest extends TestCase
             ->assertUnprocessable();
     }
 
-    public function test_payment_session_fails_without_return_url(): void
+    public function test_payment_session_does_not_require_a_client_return_url(): void
     {
+        $mockGateway = $this->createMock(PayOsGateway::class);
+        $mockGateway->method('slug')->willReturn('payos');
+        $mockGateway->method('createSession')->willReturn([
+            'payment_url' => 'https://pay.payos.vn/web/server-owned-return',
+            'transaction_id' => (string) $this->order->id,
+        ]);
+        $registry = new PaymentGatewayRegistry;
+        $registry->register($mockGateway);
+        $this->app->instance(PaymentGatewayRegistry::class, $registry);
+
         $this->actingAs($this->customer)
             ->postJson("/api/orders/{$this->order->id}/payment-session", [
                 'gateway' => 'payos',
             ])
-            ->assertUnprocessable();
+            ->assertOk();
     }
 
-    public function test_payment_session_fails_with_invalid_return_url(): void
+    public function test_payment_session_ignores_a_client_return_url(): void
     {
+        $mockGateway = $this->createMock(PayOsGateway::class);
+        $mockGateway->method('slug')->willReturn('payos');
+        $mockGateway->method('createSession')->willReturn([
+            'payment_url' => 'https://pay.payos.vn/web/ignored-client-return',
+            'transaction_id' => (string) $this->order->id,
+        ]);
+        $registry = new PaymentGatewayRegistry;
+        $registry->register($mockGateway);
+        $this->app->instance(PaymentGatewayRegistry::class, $registry);
+
         $this->actingAs($this->customer)
             ->postJson("/api/orders/{$this->order->id}/payment-session", [
                 'gateway' => 'payos',
                 'return_url' => 'not-a-url',
             ])
-            ->assertUnprocessable();
+            ->assertOk();
     }
 
     // ── Authorization ─────────────────────────────────────────────────────────

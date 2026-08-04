@@ -153,7 +153,7 @@ Important production values:
 APP_ENV=production
 APP_DEBUG=false
 APP_URL=https://api.nestify.asia
-FRONTEND_URL=https://nestify.asia
+FRONTEND_URL=https://www.nestify.asia
 DB_HOST=db
 REDIS_HOST=redis
 GHCR_OWNER=lebao1309

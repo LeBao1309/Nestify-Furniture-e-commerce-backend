@@ -62,6 +62,19 @@ class EmailVerificationTest extends TestCase
         $this->assertStringContainsString('Xác thực email', $html);
     }
 
+    public function test_verification_email_has_a_tappable_fallback_link_for_mobile_mail_clients(): void
+    {
+        $user = User::factory()->unverified()->create();
+        $html = (string) (new VerifyEmailNotification)->toMail($user)->render();
+
+        // Regression: on iPhone Mail the styled CTA could be visible but not
+        // tappable. Keep a second, plain HTML link with an iOS-sized tap target.
+        $this->assertGreaterThanOrEqual(2, substr_count($html, '/verify-email?'));
+        $this->assertStringContainsString('<a href=', $html);
+        $this->assertStringContainsString('min-height: 44px', $html);
+        $this->assertStringNotContainsString(']({{ $actionUrl }})', $html);
+    }
+
     public function test_valid_link_marks_the_user_verified(): void
     {
         Event::fake([Verified::class]);

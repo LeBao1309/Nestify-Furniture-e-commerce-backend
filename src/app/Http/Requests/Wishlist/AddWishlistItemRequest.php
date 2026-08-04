@@ -3,6 +3,7 @@
 namespace App\Http\Requests\Wishlist;
 
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 class AddWishlistItemRequest extends FormRequest
 {
@@ -14,7 +15,7 @@ class AddWishlistItemRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'variant_id'        => ['required', 'integer', 'exists:product_variants,id'],
+            'variant_id' => ['required', 'integer', Rule::exists('product_variants', 'id')->where('is_active', true)],
             'notify_on_restock' => ['sometimes', 'boolean'],
         ];
     }
@@ -23,7 +24,7 @@ class AddWishlistItemRequest extends FormRequest
     {
         return [
             'variant_id.required' => 'Biến thể sản phẩm là bắt buộc.',
-            'variant_id.exists'   => 'Biến thể sản phẩm không tồn tại.',
+            'variant_id.exists' => 'Biến thể sản phẩm không tồn tại.',
         ];
     }
 }

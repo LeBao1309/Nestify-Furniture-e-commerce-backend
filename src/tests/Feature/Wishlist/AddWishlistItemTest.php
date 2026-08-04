@@ -89,6 +89,19 @@ class AddWishlistItemTest extends TestCase
         $this->assertDatabaseCount('wishlist_items', 1);
     }
 
+    public function test_cannot_add_an_inactive_variant(): void
+    {
+        $user = User::factory()->verified()->create();
+        $variant = ProductVariant::factory()->create(['is_active' => false]);
+
+        $this->actingAs($user)
+            ->postJson('/api/wishlist/items', ['variant_id' => $variant->id])
+            ->assertUnprocessable()
+            ->assertJsonPath('error.code', 'VALIDATION_FAILED');
+
+        $this->assertDatabaseMissing('wishlist_items', ['variant_id' => $variant->id]);
+    }
+
     public function test_adding_same_product_again_updates_the_saved_variant(): void
     {
         $user = User::factory()->verified()->create();

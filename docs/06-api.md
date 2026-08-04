@@ -221,7 +221,7 @@ not depend on the browser's `Idempotency-Key`.
 | `GET` | `/api/orders` | — | My orders |
 | `POST` | `/api/orders` | — | Create (from cart or scene) |
 | `GET` | `/api/orders/{id}` | own | Detail |
-| `POST` | `/api/orders/{id}/payment-session` | own | Create payment redirect |
+| `POST` | `/api/orders/{id}/payment-session` | own | Create payment redirect; request chỉ nhận `gateway`, return/cancel URL do backend tạo |
 | `POST` | `/api/orders/{id}/payment/reconcile` | own | Reconcile PayOS status |
 | `POST` | `/api/orders/{id}/cancel` | own | Cancel while `pending_payment` |
 | `POST` | `/api/products/{id}/reviews` | verified_purchase | Submit review |
@@ -238,7 +238,7 @@ not depend on the browser's `Idempotency-Key`.
 | `POST` | `/api/wishlist/items` | — | Add variant to wishlist |
 | `DELETE` | `/api/wishlist/items/{id}` | own | Remove from wishlist |
 | `PATCH` | `/api/wishlist/items/{id}` | own | Toggle notify_on_restock |
-| `POST` | `/api/wishlist/items/{id}/move-to-cart` | own | Move to cart (variant phải còn hàng) |
+| `POST` | `/api/wishlist/items/{id}/move-to-cart` | own | Move to cart; variant phải active và còn hàng, legacy inactive trả `409 INACTIVE_VARIANT` |
 | `POST` | `/api/ai/chat` | — | Chatbot turn (rate-limited) |
 | `POST` | `/api/media/sign` | — | Get signed Cloudinary URL |
 | `POST` | `/api/products/{slug}/view` | — | Record product view |

@@ -86,7 +86,10 @@ sequenceDiagram
 - **Gửi lại:** `POST /auth/email/verification-notification` — `auth:sanctum` nhưng **KHÔNG** sau `verified` (chưa verify mới cần gửi lại), `throttle:6,1`. No-op nếu đã verify. (Link cũ theo `sha1` — nếu còn user nào giữ link cũ — sẽ 403, phải bấm gửi lại.)
 - **Mail presentation:** các `MailMessage` dùng shell chung tại `resources/views/vendor/{mail,notifications}`:
   wordmark HTML không phụ thuộc tải ảnh, màu/token email-safe theo The Becoming Room, CTA + fallback URL tiếng Việt
-  và footer giao dịch. Verify, reset password và order confirmed có copy riêng; token, URL, queue và expiry không đổi.
+  và footer giao dịch. Sau lỗi runtime trên iPhone Mail (CTA hiện nhưng không nhận tap), fallback
+  được render bằng thẻ `<a>` HTML trực tiếp với tap target tối thiểu `44px`, thay cho Markdown lồng
+  trong HTML; test `test_verification_email_has_a_tappable_fallback_link_for_mobile_mail_clients`
+  khóa hợp đồng này. Verify, reset password và order confirmed có copy riêng; token, URL, queue và expiry không đổi.
 
 ### 1.3. Chốt chặn verify (`EnsureEmailVerified`, alias `verified` trong `bootstrap/app.php`)
 - Middleware kiểm `request()->user()->email_verified_at`; null → **403 `FORBIDDEN` "Vui lòng xác thực email trước."**
@@ -317,8 +320,8 @@ Luồng:
 
 ### 4b. Khách tự HỦY ĐƠN trước khi giao (`OrderService::cancel($id, $user, $reason?)`)
 **Actor:** Customer (chủ đơn). **Entry:** `POST /orders/{id}/cancel` body `{reason?}`.
-- **Được hủy khi** status ∈ `pending_payment` | `paid` | `processing` (**chưa `shipped`**) — yêu cầu giảng viên: chưa giao thì khách vẫn hủy + hoàn tiền được. `shipped`/`delivered`/`cancelled` → **422** (message theo trạng thái). Không phải chủ → **403**.
-- **Trong 1 transaction:**
+- **Được hủy khi** status ∈ `pending_payment` | `paid` | `processing` (**chưa `shipped`**) — yêu cầu giảng viên: chưa giao thì khách vẫn hủy + hoàn tiền được. Request lặp khi đã `cancelled` trả lại cùng order và không lặp side effect; `shipped`/`delivered` → **422**. Không phải chủ → **403**.
+- **Trong 1 transaction:** lock order row trước khi kiểm tra lại status để serialize request hủy đồng thời; event chỉ dispatch bằng `DB::afterCommit`.
   1. `reverseOrderHolds($order)` — inventory theo status hiện tại (pending→**release**; paid/processing→**restock**) + nhả voucher (§13.4).
   2. `PaymentService::recordCancellationRefund($order, $reason)` — nếu đơn **có Payment success** (PayOS đã trả) → set `payment=refunded, refunded_amount=amount` + audit `payment.refund (source=customer_cancellation)`. **Chỉ ghi tiền**, KHÔNG restock/cancel (bước 1+3 lo → tránh double-restock). COD (không có Payment) → bỏ qua. Idempotent.
   3. `order → cancelled` + audit `order.cancel` (kèm `reason`, `refund_recorded`).
@@ -350,7 +353,7 @@ sequenceDiagram
   API-->>API: dispatch OrderPaid / PaymentFailed (SAU commit)
 ```
 
-- **Tạo phiên:** `PaymentSessionController` → gateway PayOS thật (`Http::post`), throttle 10/phút. Order row được lock; URL + expiry được lưu trước response. Retry khi URL còn hạn trả cache, không gọi PayOS lần hai. `returnUrl` và `cancelUrl` cùng giữ nguyên URL có `order_id`; PayOS tự append trạng thái return.
+- **Tạo phiên:** `PaymentSessionController` → gateway PayOS thật (`Http::post`), throttle 10/phút. Client chỉ chọn `gateway`; backend tự dựng URL trả về từ `payment.payos.return_url` đã cấu hình và `order_id`, nên không tồn tại redirect đích tùy ý do client cung cấp. Order row được lock; URL + expiry được lưu trước response. Retry khi URL còn hạn trả cache, không gọi PayOS lần hai. `returnUrl` và `cancelUrl` cùng giữ nguyên URL tin cậy có `order_id`; PayOS tự append trạng thái return.
 - **Reconcile:** `POST /orders/{id}/payment/reconcile` hỏi PayOS đồng bộ và trả `meta.payment_status=success|pending|failed`. Gateway không liên lạc được → `503 GATEWAY_UNAVAILABLE` (không giả thành pending). `CANCELLED`/`EXPIRED` → `failed`, xóa cache link cũ nhưng không tự đổi order state.
 - **Reconcile nền:** `ReconcileStalePaymentsCommand` (`payments:reconcile-stale`) chạy mỗi 5 phút, chọn order còn `pending_payment` với `created_at <= now-10'` và `> now-30'`, cũ nhất trước. `--limit` mặc định 50, clamp 1–200 để chặn số call PayOS mỗi batch. Từng order gọi lại chính `PaymentService::reconcile` (không có nhánh chuyển trạng thái riêng): `PAID` đi qua `recordTransaction` + conditional paid transition + commit kho; `PENDING` không ghi; `CANCELLED/EXPIRED` xóa link/session cache nhưng để order cho expiry sweep. Lỗi một order được log + `report()` rồi tiếp tục, và làm command trả exit code failure; retry là tick 5 phút sau, không có exponential backoff.
 - **Quan hệ với expiry:** trong `routes/console.php`, reconcile được đăng ký trước `release:expired-reservations`; cả hai chạy mỗi 5 phút và có mutex `withoutOverlapping` riêng. Trên một scheduler, reconciliation vì vậy chạy trước sweep cùng tick. Cửa sổ cũng không chồng (`reconcile > now-30'`, expiry `< now-30'`; đúng mốc bằng chưa thuộc tập nào cho tới tick sau). Mutex không dùng chung giữa command/host: nếu deployment nhiều scheduler cho hai flow chạy đồng thời đúng ranh giới, bên thắng state transition trước quyết định—paid trước thì expiry re-check bỏ qua; cancelled trước thì paid transition affected=0. **Needs human confirmation:** cardinality scheduler production ngoài repository; Compose hiện có một scheduler service.
@@ -386,7 +389,7 @@ sequenceDiagram
 
 ### 7.2 Add item ← `WishlistService::addItem`
 **Input:** `variant_id`, `notify_on_restock` (default true).
-**Logic:** `Wishlist::firstOrCreate` → find variant → `WishlistItem::upsert` theo unique `(wishlist_id, product_id)` (migration 2026-07-22). Thêm được **cả khi hết hàng**. Add lại cùng product → update `variant_id` hiện hành, không nhân đôi. Atomic upsert → chống race 2 request cùng add.
+**Logic:** `Wishlist::firstOrCreate` → find **active** variant → `WishlistItem::upsert` theo unique `(wishlist_id, product_id)` (migration 2026-07-22). Thêm được **cả khi hết hàng**, nhưng không thêm variant đã dừng bán. Add lại cùng product → update `variant_id` hiện hành, không nhân đôi. Atomic upsert → chống race 2 request cùng add.
 **Response:** `WishlistItem` có variant.product.media.
 
 ### 7.3 Remove item ← `WishlistService::removeItem`
@@ -396,7 +399,7 @@ sequenceDiagram
 **Input:** `notify_on_restock` (boolean). Cập nhật trường này — không đụng variant_id.
 
 ### 7.5 Move to cart ← `WishlistService::moveToCart`
-**Transaction:** `DB::transaction` → `CartService::addItem(user, variant_id, 1)` (có validate available_stock, ném `InsufficientStockException` nếu hết) → `$item->delete()`. Lỗi → rollback, wishlist item không bị mất.
+**Transaction:** kiểm tra variant vẫn active (không active → `409 INACTIVE_VARIANT`) → `DB::transaction` → `CartService::addItem(user, variant_id, 1)` (có validate available_stock, ném `InsufficientStockException` nếu hết) → `$item->delete()`. Lỗi → rollback, wishlist item không bị mất.
 **Response:** Không trả body (cart đã thay đổi — FE invalidate cả `['cart']` và `['wishlist']`).
 
 ### 7.6 Restock notification
@@ -412,11 +415,11 @@ Khi variant chuyển `available ≤ 0 → > 0` qua **Eloquent save** (admin sử
 
 - **Verified Purchase (logic INLINE trong `ReviewService::create`, không phải Rule riêng):** request **bắt buộc gửi `order_id`**; review chỉ qua khi tồn tại order thoả **cả 3**: `id = order_id` **AND** `user_id = người gửi` **AND** `status = Delivered` **AND** order có item mà variant thuộc `product_id`. Sai bất kỳ điều nào → `NotVerifiedPurchaseException`. Nghĩa là **phải mua VÀ đã nhận hàng (Delivered)** mới review được — chưa giao thì chưa review.
 - **1 review/user/sản phẩm:** kiểm `Review::where(product_id,user_id)->exists()` → `DuplicateReviewException`, backup bằng **unique DB** `(product_id, user_id)`.
-- Vòng đời: `pending` → `approved`/`rejected` (admin, `ReviewModerationService`/controller). Review `approved` mới hiện public **và** mới được index cho RAG (xem §10).
-- Không có luồng bình luận/đối đáp dưới review; `reviews.body` là nội dung nhận xét duy nhất.
-- Khi review submit → `event(ReviewSubmitted)` → `NotifyAdminNewReview`. `ReviewObserver` **chưa** ghi outbox lúc pending; nó chỉ ghi `OutboxEvent` khi một update thật sự đổi status sang `approved`, vì nội dung chưa duyệt không được vào RAG.
+- **Risk-based moderation:** review sạch từ đơn đã giao được tạo thẳng `approved`; URL hoặc thông tin liên hệ tạo `moderation_flags` và giữ ở `pending`. Điểm thấp không bao giờ là tín hiệu kiểm duyệt. Admin chỉ xử lý hàng chờ ngoại lệ `pending` → `approved`/`rejected`.
+- Ngoài `rating/title/body`, khách có thể gửi bằng chứng sở hữu có cấu trúc: độ chính xác màu, độ vừa kích thước, chất lượng vật liệu, giao nhận và thời gian sử dụng. Không có luồng bình luận/đối đáp dưới review.
+- Chỉ review có cờ mới phát `ReviewSubmitted` → `NotifyAdminNewReview`. `ReviewObserver` ghi outbox ngay khi review sạch được tạo `approved`, hoặc khi admin đổi một review pending sang `approved`; nội dung pending/rejected không vào RAG.
 
-> **Phản biện:** (1) Vì sao chặn review nếu chưa **Delivered**? Chống review giả/spam + chỉ người thực sự nhận hàng mới đánh giá được. (2) Vì sao vẫn giữ unique DB dù đã check `exists()`? Chống race 2 request cùng lúc lọt qua check ở tầng app. (3) Vì sao moderation? Lọc nội dung xấu trước khi public **và** trước khi đưa vào nguồn trả lời của chatbot RAG.
+> **Phản biện:** (1) Vì sao chặn review nếu chưa **Delivered**? Chỉ người thực sự nhận hàng mới đánh giá được. (2) Vì sao vẫn giữ unique DB dù đã check `exists()`? Chống race 2 request cùng lúc lọt qua check ở tầng app. (3) Vì sao không duyệt tay tất cả? Verified purchase đã là lớp tin cậy mạnh; nhân sự chỉ cần xử lý tín hiệu rủi ro rõ ràng, còn phê bình/điểm thấp hợp lệ phải được đăng bình thường.
 
 ---
 
@@ -468,7 +471,7 @@ position/rotation/scale). Scale mỗi axis phải `1 ± 0.000001`.
 **Transaction:** `DB::transaction` → `CartService::clearAfterCheckout(cart)` → `CartService::addItem(user, variant_id, 1)` từng item trong scene → `OrderService::create(dto{source:'scene'})`. Transaction lồng (savepoint) — nếu order creation fail → rollback cả clear+repopulate → cart cũ không bị mất.
 
 ### 9.9 Add scene to cart (RP9)
-`POST /room-scenes/{id}/add-to-cart` → `RoomSceneService::addSceneToCart($scene, $user)`. **Best-effort:** từng item gọi `CartService::addItem(user, variant_id, 1, sceneId)`. Nếu `InsufficientStockException` → ghi vào `skipped[]`, tiếp tục item khác. **Không clear cart cũ.** Response: `{cart, skipped[]}`.
+`POST /room-scenes/{id}/add-to-cart` → `RoomSceneService::addSceneToCart($scene, $user)`. **Best-effort:** variant missing/inactive được ghi thẳng vào `skipped[]`; item còn khả dụng gọi `CartService::addItem(user, variant_id, 1, sceneId)`, và `InsufficientStockException` cũng đi vào `skipped[]`. **Không clear cart cũ.** Response: `{cart, skipped[]}`.
 
 ### 9.10 Upload preview (RP10)
 `POST /room-scenes/{id}/preview` → `RoomSceneService::attachPreview($scene, $file)`: upload ảnh qua `Cloudinary uploadRaw` → destroy preview cũ (best-effort) → update `preview_url`, `preview_public_id`.
@@ -655,7 +658,7 @@ docker exec nestify_app php artisan ai:embeddings-sync --drain-only
 - **Gỡ (detach) khỏi sản phẩm:** `ProductMediaController::destroy` — kiểm `media->product_id === product->id` (403 nếu không khớp, tự làm rõ ràng hơn route-model-binding ngầm) → `MediaService::detach(ProductMedia)` = **chỉ xoá row junction**, **không gọi Cloudinary**, asset vẫn sống (có thể đang gắn ở SP/variant/danh mục khác) → `204`.
 - **Upload trực tiếp cho SP (giữ nguyên endpoint cũ):** `POST .../products/{product}/media` (`ProductMediaController::store`) giờ **upload vào thư viện rồi tự attach luôn** (`MediaService::upload` gọi `uploadToLibrary` + tạo `ProductMedia`) — vẫn trả `ProductMediaResource` y hệt hợp đồng cũ, nhưng asset đó giờ cũng xuất hiện trong thư viện chung.
 - **Xoá cứng khỏi thư viện (có chặn):** `MediaLibraryController::destroy` → `MediaService::deleteAsset(MediaAsset)` → gọi `usageCount()` (= đếm `attachments()->count() + categories()->count()`, định nghĩa 1 chỗ trên `MediaAsset` model) → **>0** ném `MediaInUseException` (mang theo `usageCount`) → controller bắt, trả `409 MEDIA_IN_USE` kèm `error.details.usage_count`; **=0** → Cloudinary `destroy` + xoá row → `204`. DB `restrictOnDelete` trên FK `product_media.media_asset_id` là lớp chặn cuối (không cho xoá khi còn tham chiếu, kể cả nếu code check bị bỏ sót).
-- **Ảnh danh mục qua thư viện:** `CategoryController::store/update` nhận thêm `media_asset_id` (nullable, `exists:media_assets,id`) bên cạnh `image_url`/`image_public_id` cũ (giữ để **backward-compat** — đường upload trực tiếp qua `uploadRaw` KHÔNG bị gỡ, vì có `UploadController` khác đang dùng chung) → `CategoryResource.image_url = asset?->url ?? image_url` (ưu tiên asset, fallback cột cũ) → `CategoryResource` có thêm field `media_asset_id`.
+- **Ảnh danh mục qua thư viện:** admin `CategoryController::store/update` nhận thêm `media_asset_id` (nullable, `exists:media_assets,id`) bên cạnh `image_url`/`image_public_id` cũ (giữ để **backward-compat**) → `AdminCategoryResource.image_url = asset?->url ?? image_url` và giữ các identifier phục vụ form admin. Public `CategoryResource` chỉ trả dữ liệu storefront, không serialize `image_public_id`/`media_asset_id`.
 
 **Data model:**
 - **`media_assets` (bảng mới):** asset thật — `cloudinary_id` (unique, **không bao giờ** lộ ra API), `url`, `type` (enum `MediaType`), `alt_text`, `width`/`height`/`bytes` (nullable, lấy từ Cloudinary response), `original_filename`.
@@ -822,7 +825,7 @@ Ownership: `$user->addresses()->findOrFail($addressId)`. Invariant: partial uniq
 ### 11.7 Review Moderation
 | Op | Route | Method | Permission | Controller | Service | DB | Side effect | FE |
 |---|---|---|---|---|---|---|---|---|
-| List | `/admin/reviews` | GET | moderate_reviews | ReviewModerationController::index | ReviewService::listPending | SELECT reviews (pending, cursor) | — | AdminReviewsPage |
+| List | `/admin/reviews` | GET | moderate_reviews | ReviewModerationController::index | ReviewService::listPending | SELECT reviews có risk flag (pending, cursor) + product/order context | — | Exception queue |
 | Approve | `/admin/reviews/{id}/approve` | PATCH | moderate_reviews | ReviewModerationController::approve | ReviewService::approve | UPDATE reviews.status=approved | Notify user (ReviewApprovedNotification); Observer → Outbox (RAG index) | Toggle → invalidate |
 | Reject | `/admin/reviews/{id}/reject` | PATCH | moderate_reviews | ReviewModerationController::reject | ReviewService::reject | UPDATE reviews.status=rejected | — | Toggle → invalidate |
 
@@ -1249,7 +1252,7 @@ Chia **không đều có chủ đích**: phần khó/chí mạng (transaction, w
 | Hoàn tiền | `PaymentService::refund` | `AdminOrderTest` |
 | Wishlist/restock | `ProductVariantObserver`, `SendRestockNotifications` | `TransactionalEmailTest`, Wishlist tests |
 | Review | `ReviewService::create` (verified-purchase INLINE, cần order Delivered), `ReviewObserver` | review tests, `ReviewModerationTest` |
-| Verify email / reset pass | `EmailVerificationController` + `VerifyEmailNotification::signature` (HMAC+TTL 60') · `PasswordResetController` (Laravel broker, TTL 60') | `EmailVerificationTest` |
+| Verify email / reset pass | `EmailVerificationController` + `VerifyEmailNotification::signature` (HMAC+TTL 60') · mobile-safe fallback link 44px · `PasswordResetController` (Laravel broker, TTL 60') | `EmailVerificationTest` (HMAC/expiry/idempotency + mobile mail regression) |
 | RAG index | `ProcessOutboxEvents`, `GenerateEmbedding` | `ProcessOutboxEventsTest` |
 | RAG chat | `ChatbotService`, `RetrieveContext` | `ChatTest`, `RetrieveContextTest` (pgsql) |
 | SEO AI (1 SP) | `ProductDescriptionGenerator`, `ProductAiController` | `ProductSeoTest` |

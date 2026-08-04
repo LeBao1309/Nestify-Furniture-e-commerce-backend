@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Exceptions\InactiveVariantException;
 use App\Models\ProductVariant;
 use App\Models\User;
 use App\Models\Wishlist;
 use App\Models\WishlistItem;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -28,7 +30,7 @@ class WishlistService
         ]);
 
         $wishlist = Wishlist::firstOrCreate(['user_id' => $user->id]);
-        $variant = ProductVariant::query()->findOrFail($variantId);
+        $variant = ProductVariant::active()->findOrFail($variantId);
 
         $timestamp = now();
 
@@ -90,8 +92,16 @@ class WishlistService
         $item = WishlistItem::whereHas('wishlist', fn ($q) => $q->where('user_id', $user->id))
             ->findOrFail($itemId);
 
+        if (! ProductVariant::active()->whereKey($item->variant_id)->exists()) {
+            throw new InactiveVariantException;
+        }
+
         DB::transaction(function () use ($user, $item, $cartService): void {
-            $cartService->addItem($user, $item->variant_id, 1);
+            try {
+                $cartService->addItem($user, $item->variant_id, 1);
+            } catch (ModelNotFoundException) {
+                throw new InactiveVariantException;
+            }
             $item->delete();
         });
     }

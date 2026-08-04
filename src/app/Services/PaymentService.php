@@ -64,7 +64,8 @@ class PaymentService
             ]);
 
             $gateway = $this->registry->get($dto->gateway);
-            $session = $gateway->createSession($lockedOrder, $dto->returnUrl);
+            $returnUrl = $this->returnUrlFor($lockedOrder);
+            $session = $gateway->createSession($lockedOrder, $returnUrl);
             $expiresAt = now()->addMinutes(30);
 
             $lockedOrder->update([
@@ -78,6 +79,14 @@ class PaymentService
                 'expires_at' => $expiresAt->toIso8601String(),
             ];
         });
+    }
+
+    private function returnUrlFor(Order $order): string
+    {
+        $baseUrl = (string) config('payment.payos.return_url');
+        $separator = str_contains($baseUrl, '?') ? '&' : '?';
+
+        return $baseUrl.$separator.http_build_query(['order_id' => $order->id]);
     }
 
     public function handleCallback(string $gatewaySlug, Request $request): void

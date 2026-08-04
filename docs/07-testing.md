@@ -137,6 +137,12 @@ docker compose exec app php artisan test --coverage --min=80
 | Resource | Shape correctness (keys present, sensitive hidden) | |
 | Middleware | Permission denial cases + request ID flow | — |
 
+### Regression từ thiết bị thật
+
+| Sự cố | Phạm vi tự động hóa | Kiểm tra runtime còn bắt buộc |
+|---|---|---|
+| Nút xác thực email hiển thị nhưng không nhấn được trong Mail trên iPhone | `EmailVerificationTest::test_verification_email_has_a_tappable_fallback_link_for_mobile_mail_clients` kiểm tra email có CTA và thẻ `<a>` fallback độc lập, URL `/verify-email?...`, tap target tối thiểu 44px | Gửi email mới từ bản deploy, chạm CTA và fallback trong Apple Mail trên iPhone; xác nhận Safari mở trang và API trả 200. Automated test không mô phỏng được hit-testing của Apple Mail. |
+
 ### Concurrency tests
 
 For atomic UPDATEs (inventory, voucher):
@@ -169,6 +175,20 @@ it('does not oversell under concurrent reserve', function () {
 ```
 
 Requires `pcntl` ext (already in Docker image per `02-tech-stack.md`).
+
+The real row-lock regression suite is isolated in the `postgres-concurrency` group because the default PHPUnit
+configuration uses SQLite for the fast suite. Run it against the disposable PostgreSQL test database:
+
+```bash
+docker compose exec db createdb -U furniture furniture_test # first run only
+docker compose run --rm \
+  -e DB_CONNECTION=pgsql -e DB_HOST=db -e DB_PORT=5432 \
+  -e DB_DATABASE=furniture_test -e DB_USERNAME=furniture -e DB_PASSWORD=secret \
+  app php artisan test --group=postgres-concurrency
+```
+
+The group forks two real PHP workers and verifies both cart quantity serialization and idempotent customer order
+cancellation. It is skipped rather than emulated when the active driver is not PostgreSQL or `pcntl` is unavailable.
 
 ---
 

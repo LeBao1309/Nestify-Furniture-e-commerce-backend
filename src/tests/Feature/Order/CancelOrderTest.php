@@ -5,13 +5,17 @@ declare(strict_types=1);
 namespace Tests\Feature\Order;
 
 use App\Enums\OrderStatus;
+use App\Enums\PaymentStatus;
 use App\Events\OrderCancelledByCustomer;
 use App\Models\Order;
 use App\Models\OrderItem;
+use App\Models\Payment;
 use App\Models\Permission;
 use App\Models\ProductVariant;
 use App\Models\Role;
 use App\Models\User;
+use App\Models\Voucher;
+use App\Models\VoucherUsage;
 use App\Notifications\OrderCancelledNotification;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Event;
@@ -34,21 +38,21 @@ class CancelOrderTest extends TestCase
 
     public function test_user_can_cancel_pending_payment_order(): void
     {
-        $user    = User::factory()->verified()->create();
+        $user = User::factory()->verified()->create();
         $variant = ProductVariant::factory()->create([
-            'stock_quantity'    => 10,
+            'stock_quantity' => 10,
             'reserved_quantity' => 3,
         ]);
 
         $order = Order::factory()->create([
             'user_id' => $user->id,
-            'status'  => OrderStatus::PendingPayment,
+            'status' => OrderStatus::PendingPayment,
         ]);
 
         OrderItem::factory()->create([
-            'order_id'   => $order->id,
+            'order_id' => $order->id,
             'variant_id' => $variant->id,
-            'quantity'   => 3,
+            'quantity' => 3,
             'unit_price' => 500000,
             'variant_snapshot' => ['sku' => 'TEST', 'name' => 'Test'],
         ]);
@@ -60,15 +64,31 @@ class CancelOrderTest extends TestCase
 
         // Order status should be cancelled in DB
         $this->assertDatabaseHas('orders', [
-            'id'     => $order->id,
+            'id' => $order->id,
             'status' => 'cancelled',
         ]);
 
         // Reserved quantity should be released
         $this->assertDatabaseHas('product_variants', [
-            'id'                => $variant->id,
+            'id' => $variant->id,
             'reserved_quantity' => 0,
         ]);
+    }
+
+    public function test_repeated_cancel_is_idempotent_and_dispatches_once(): void
+    {
+        Event::fake([OrderCancelledByCustomer::class]);
+        $user = User::factory()->verified()->create();
+        $order = Order::factory()->create([
+            'user_id' => $user->id,
+            'status' => OrderStatus::PendingPayment,
+        ]);
+
+        $this->actingAs($user)->postJson("/api/orders/{$order->id}/cancel")->assertOk();
+        $this->actingAs($user)->postJson("/api/orders/{$order->id}/cancel")->assertOk();
+
+        $this->assertDatabaseCount('audit_logs', 1);
+        Event::assertDispatchedTimes(OrderCancelledByCustomer::class, 1);
     }
 
     // ─── Pre-shipment cancel (paid/processing) ───────────────────────────────
@@ -79,22 +99,22 @@ class CancelOrderTest extends TestCase
         $order = Order::factory()->{$state}()->create(['user_id' => $user->id, 'total' => $total]);
 
         OrderItem::factory()->create([
-            'order_id'         => $order->id,
-            'variant_id'       => $variant->id,
-            'quantity'         => $qty,
-            'unit_price'       => $total / $qty,
+            'order_id' => $order->id,
+            'variant_id' => $variant->id,
+            'quantity' => $qty,
+            'unit_price' => $total / $qty,
             'variant_snapshot' => ['sku' => 'TEST', 'name' => 'Test'],
         ]);
 
         if ($withPayment) {
-            \App\Models\Payment::create([
-                'order_id'               => $order->id,
-                'gateway'                => 'payos',
+            Payment::create([
+                'order_id' => $order->id,
+                'gateway' => 'payos',
                 'gateway_transaction_id' => 'tx-'.$order->id,
-                'status'                 => \App\Enums\PaymentStatus::Success,
-                'amount'                 => $total,
-                'refunded_amount'        => 0,
-                'raw_response'           => [],
+                'status' => PaymentStatus::Success,
+                'amount' => $total,
+                'refunded_amount' => 0,
+                'raw_response' => [],
             ]);
         }
 
@@ -169,10 +189,10 @@ class CancelOrderTest extends TestCase
     {
         $user = User::factory()->verified()->create();
         $variant = ProductVariant::factory()->create(['stock_quantity' => 7, 'reserved_quantity' => 0]);
-        $voucher = \App\Models\Voucher::factory()->create(['current_usage' => 1, 'max_usage_total' => 10]);
+        $voucher = Voucher::factory()->create(['current_usage' => 1, 'max_usage_total' => 10]);
         $order = $this->orderWithItem($user, $variant, 'paid', 1, 500_000, withPayment: true);
         $order->update(['voucher_id' => $voucher->id]);
-        \App\Models\VoucherUsage::create(['voucher_id' => $voucher->id, 'user_id' => $user->id, 'order_id' => $order->id]);
+        VoucherUsage::create(['voucher_id' => $voucher->id, 'user_id' => $user->id, 'order_id' => $order->id]);
 
         $this->actingAs($user)->postJson("/api/orders/{$order->id}/cancel")->assertOk();
 
@@ -184,7 +204,7 @@ class CancelOrderTest extends TestCase
 
     public function test_cannot_cancel_shipped_order(): void
     {
-        $user  = User::factory()->verified()->create();
+        $user = User::factory()->verified()->create();
         $order = Order::factory()->shipped()->create(['user_id' => $user->id]);
 
         $this->actingAs($user)
@@ -194,7 +214,7 @@ class CancelOrderTest extends TestCase
 
     public function test_cannot_cancel_delivered_order(): void
     {
-        $user  = User::factory()->verified()->create();
+        $user = User::factory()->verified()->create();
         $order = Order::factory()->delivered()->create(['user_id' => $user->id]);
 
         $this->actingAs($user)
@@ -206,11 +226,11 @@ class CancelOrderTest extends TestCase
 
     public function test_user_cannot_cancel_another_users_order(): void
     {
-        $user      = User::factory()->verified()->create();
+        $user = User::factory()->verified()->create();
         $otherUser = User::factory()->verified()->create();
-        $order     = Order::factory()->create([
+        $order = Order::factory()->create([
             'user_id' => $otherUser->id,
-            'status'  => OrderStatus::PendingPayment,
+            'status' => OrderStatus::PendingPayment,
         ]);
 
         $this->actingAs($user)
@@ -233,10 +253,10 @@ class CancelOrderTest extends TestCase
 
     public function test_cancel_returns_correct_response_structure(): void
     {
-        $user  = User::factory()->verified()->create();
+        $user = User::factory()->verified()->create();
         $order = Order::factory()->create([
             'user_id' => $user->id,
-            'status'  => OrderStatus::PendingPayment,
+            'status' => OrderStatus::PendingPayment,
         ]);
 
         $this->actingAs($user)
