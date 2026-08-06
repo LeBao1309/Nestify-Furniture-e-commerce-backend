@@ -343,7 +343,7 @@ via `voucher_code`. Full voucher data and CRUD remain admin-only.
 #### `GET /api/room-scenes` — List the user's own scenes (offset pagination)
 - **Auth:** Sanctum + verified
 - **Request:** pagination query params
-- **Response:** `200` `{ "data": [RoomSceneResource], "meta": { "limits": { "max_rooms", "remaining_rooms" }, "pagination": { "total", "page", "last_page", "per_page" } } }` — `RoomSceneResource`: `id, name, description, room_type, width, depth, height, wall_back, wall_left, wall_right, obstacles, is_public, share_token, items: [RoomSceneItemResource], created_at`. `obstacles`: `[{id, type: "column"|"cutout"|"restricted"|"door_swing", x, z, width, depth, rotation}]`. `RoomSceneItemResource`: `id, variant: {id, sku, model_3d_url}, position: {x,y,z}, rotation: {x,y,z}, scale: {x,y,z}`
+- **Response:** `200` `{ "data": [RoomSceneResource], "meta": { "limits": { "max_rooms", "remaining_rooms" }, "pagination": { "total", "page", "last_page", "per_page" } } }` — `RoomSceneResource`: `id, name, description, room_type, width, depth, height, wall_back, wall_left, wall_right, obstacles, is_public, share_token, items: [RoomSceneItemResource], created_at`. UI mới tạo `obstacles` dạng `[{id, type: "restricted"|"door_swing", x, z, width, depth, rotation}]`; backend còn nhận `column|cutout` để tương thích scene cũ và FE chuẩn hóa chúng thành `restricted` khi đọc. `RoomSceneItemResource`: `id, variant: {id, sku, model_3d_url}, position: {x,y,z}, rotation: {x,y,z}, scale: {x,y,z}`
 
 #### `POST /api/room-scenes` — Create a scene
 

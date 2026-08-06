@@ -117,6 +117,11 @@ class CartController extends Controller
 
     public function availableVouchers(Request $request): JsonResponse
     {
-        return response()->json(['data' => $this->service->availableVouchers($request->user())]);
+        return response()->json(
+            ['data' => $this->service->availableVouchers($request->user())],
+            200,
+            [],
+            JSON_PRESERVE_ZERO_FRACTION | JSON_UNESCAPED_SLASHES,
+        );
     }
 }
