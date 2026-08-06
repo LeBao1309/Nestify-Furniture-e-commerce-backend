@@ -114,4 +114,9 @@ class CartController extends Controller
             ], 409);
         }
     }
+
+    public function availableVouchers(Request $request): JsonResponse
+    {
+        return response()->json(['data' => $this->service->availableVouchers($request->user())]);
+    }
 }

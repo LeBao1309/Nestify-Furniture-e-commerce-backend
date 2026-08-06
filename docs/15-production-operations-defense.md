@@ -1,4 +1,4 @@
-# 15 — Production Operations Defense Guidex
+# 15 — Production Operations Defense Guide
 
 > Bộ trả lời phản biện cho setup, Docker, CI/CD, migration, TLS, Vertex AI,
 > backup và recovery. Nội dung dựa trên môi trường production đã kiểm chứng ngày
@@ -14,9 +14,9 @@ gói thành image PHP 8.4, lưu tại GHCR và vận hành bằng Docker Compose
 PostgreSQL 16/pgvector, Redis, queue worker và scheduler.
 
 Push vào nhánh `production` kích hoạt GitHub Actions theo chuỗi
-test → build → deploy. Pipeline triển khai image theo commit SHA nhưng cố ý không
-tự chạy migration. Người vận hành tạo backup, xem SQL bằng `--pretend`, chạy
-migration thủ công rồi mới bật queue và scheduler.
+test → build → deploy. Pipeline triển khai image theo commit SHA, dừng worker,
+chạy migration đúng một lần trong release container, chỉ thay HTTP app khi
+migration thành công rồi mới bật lại queue và scheduler.
 
 API dùng domain `api.nestify.asia`, HTTPS Let's Encrypt và tự gia hạn bằng
 Certbot. Vertex AI dùng service account gắn trực tiếp vào VM qua ADC, không lưu
@@ -145,27 +145,28 @@ build fail thì không deploy. Image có tag commit SHA và `latest`.
 **Trả lời ngắn:** `latest` là con trỏ thay đổi; SHA là định danh bất biến giúp
 truy vết release và rollback chính xác.
 
-### Q-OPS-13 — Vì sao migration production không tự động?
+### Q-OPS-13 — Migration production được tự động hóa an toàn như thế nào?
 
-**Trả lời ngắn:** Migration là thay đổi dữ liệu/schema khó đảo ngược. Operator
-phải tạo backup, xem SQL, chạy thủ công và xác nhận thành công trước khi bật job
-nền.
+**Trả lời ngắn:** Deploy dừng queue/scheduler, chạy migration bằng image mới
+trong một release container duy nhất, rồi mới đổi HTTP app và bật worker. Nếu
+migration lỗi, pipeline dừng trong khi app cũ vẫn phục vụ.
 
-**Câu hỏi xoáy:** Có làm mất tính tự động CI/CD không?
+**Câu hỏi xoáy:** Vì sao không chạy migration trong entrypoint?
 
-**Đáp:** Pipeline vẫn tự động test/build/deploy artifact. Migration được tách
-thành approval gate vì rủi ro của nó khác code deployment. Đây là controlled
-delivery, không phải thao tác tùy tiện.
+**Đáp:** App, queue và scheduler có thể khởi động đồng thời; để mỗi entrypoint
+tự migrate sẽ tạo nhiều runner và race. Release step tạo đúng một runner, hiện
+lỗi rõ trong Actions và giữ thứ tự migration → app healthy → cache → workers.
 
 ### Q-OPS-14 — Vì sao dừng queue/scheduler trước migration?
 
 **Trả lời ngắn:** Image mới có thể chứa job phụ thuộc schema mới. Nếu worker chạy
 trước migration, job có thể lỗi hoặc ghi dữ liệu không tương thích.
 
-### Q-OPS-15 — `--pretend` có đủ bảo đảm migration an toàn không?
+### Q-OPS-15 — Pipeline tự động có đủ bảo đảm migration an toàn không?
 
-**Trả lời ngắn:** Không. Nó chỉ giúp xem SQL. An toàn còn phụ thuộc review,
-backup, tính tương thích PostgreSQL, expand-contract, idempotency và smoke test.
+**Trả lời ngắn:** Không. Migration vẫn phải được review, tương thích PostgreSQL,
+backward-compatible, idempotent và có backup. Release lớn hoặc phá hủy dữ liệu
+cần kiểm tra/backup bổ sung trước khi push.
 
 ### Q-OPS-16 — Sự cố exit 137 trước đây có phải thiếu RAM?
 
@@ -319,11 +320,10 @@ quyết high availability.
 
 - Nói được kiến trúc trong 60 giây mà không đọc lệnh.
 - Phân biệt image, container và named volume.
-- Giải thích vì sao deploy code tự động nhưng migration có approval gate.
+- Giải thích vì sao migration chạy trong release container, không chạy trong entrypoint.
 - Nêu được rollback code khác restore database.
 - Giải thích ADC + IAM + access scope là ba khái niệm khác nhau.
 - Nêu retention: local 7, GCS 30, Soft Delete thêm 7.
 - Nêu ba bằng chứng backup: upload, `pg_restore --list`, SHA-256.
 - Thừa nhận single-VM không phải HA và đưa roadmap hợp lý.
 - Không đọc hoặc trình chiếu live secret trong `.env`.
-

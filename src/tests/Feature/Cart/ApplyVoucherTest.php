@@ -74,6 +74,24 @@ class ApplyVoucherTest extends TestCase
             ->assertJsonPath('data.discount_amount', 100000.0); // 20% of 500000 = 100000
     }
 
+    public function test_user_sees_only_vouchers_applicable_to_current_cart(): void
+    {
+        $user = User::factory()->verified()->create();
+        $applicable = Voucher::factory()->create(['code' => 'WELCOME', 'value' => 50000, 'min_order_value' => 0]);
+        Voucher::factory()->create(['code' => 'TOO-MUCH', 'min_order_value' => 1000000]);
+        Voucher::factory()->exhausted()->create(['code' => 'GONE']);
+        Voucher::factory()->expired()->create(['code' => 'OLD']);
+        $this->createCartWithItem($user, 500000);
+
+        $this->actingAs($user)
+            ->getJson('/api/cart/available-vouchers')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.code', $applicable->code)
+            ->assertJsonPath('data.0.discount_amount', 50000.0)
+            ->assertJsonPath('data.0.final_total', 450000.0);
+    }
+
     // ─── Business Rules ──────────────────────────────────────────────────────
 
     public function test_apply_voucher_fails_with_invalid_code(): void

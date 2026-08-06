@@ -18,6 +18,7 @@ final readonly class CreateRoomSceneDTO
         public bool $wallBack = true,
         public bool $wallLeft = true,
         public bool $wallRight = true,
+        public array $obstacles = [],
         public array $items = [],
     ) {}
 
@@ -38,6 +39,7 @@ final readonly class CreateRoomSceneDTO
             wallBack:    (bool) ($data['wall_back'] ?? true),
             wallLeft:    (bool) ($data['wall_left'] ?? true),
             wallRight:   (bool) ($data['wall_right'] ?? true),
+            obstacles:   $data['obstacles'] ?? [],
             items:       array_map(self::flattenItem(...), $data['items'] ?? []),
         );
     }

@@ -84,6 +84,7 @@ Route::middleware(['auth:sanctum', 'verified'])->group(function () {
     Route::post('cart/items', [CartController::class, 'addItem']);
     Route::patch('cart/items/{id}', [CartController::class, 'updateItem']);
     Route::delete('cart/items/{id}', [CartController::class, 'removeItem']);
+    Route::get('cart/available-vouchers', [CartController::class, 'availableVouchers']);
     Route::post('cart/apply-voucher', [CartController::class, 'applyVoucher']);
 
     Route::get('orders', [OrderController::class, 'index']);
