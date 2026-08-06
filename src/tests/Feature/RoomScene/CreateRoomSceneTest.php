@@ -68,6 +68,31 @@ class CreateRoomSceneTest extends TestCase
         $this->assertDatabaseCount('room_scenes', 8);
     }
 
+    public function test_user_can_persist_floor_obstacles(): void
+    {
+        $user = User::factory()->verified()->create();
+        $obstacle = ['id' => 'door-1', 'type' => 'door_swing', 'x' => 1, 'z' => -1, 'width' => .9, 'depth' => .9, 'rotation' => 1.57];
+
+        $this->actingAs($user)
+            ->postJson('/api/room-scenes', $this->payload(['obstacles' => [$obstacle]]))
+            ->assertCreated()
+            ->assertJsonPath('data.obstacles.0.type', 'door_swing')
+            ->assertJsonPath('data.obstacles.0.id', 'door-1');
+
+        $this->assertSame('door_swing', RoomScene::firstOrFail()->obstacles[0]['type']);
+    }
+
+    public function test_obstacle_type_is_validated(): void
+    {
+        $user = User::factory()->verified()->create();
+        $obstacle = ['id' => 'bad-1', 'type' => 'pool', 'x' => 0, 'z' => 0, 'width' => 1, 'depth' => 1];
+
+        $this->actingAs($user)
+            ->postJson('/api/room-scenes', $this->payload(['obstacles' => [$obstacle]]))
+            ->assertUnprocessable()
+            ->assertJsonStructure(['error' => ['details' => ['fields' => ['obstacles.0.type']]]]);
+    }
+
     public function test_room_type_must_be_a_supported_home_space(): void
     {
         $user = User::factory()->verified()->create();

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services;
 
 use App\Actions\ApplyVoucher;
+use App\Models\Voucher;
 use App\Exceptions\InsufficientStockException;
 use App\Models\Cart;
 use App\Models\CartItem;
@@ -119,6 +120,44 @@ class CartService
         $subtotal = $cart->items->sum(fn ($i) => $i->unit_price_snapshot * $i->quantity);
 
         return $this->applyVoucherAction->execute($code, (float) $subtotal, $user->id);
+    }
+
+    public function availableVouchers(User $user): array
+    {
+        $cart = $this->show($user);
+        $subtotal = (float) $cart->items->sum(fn ($item) => (float) $item->unit_price_snapshot * $item->quantity);
+
+        if ($subtotal <= 0) {
+            return [];
+        }
+
+        return Voucher::query()
+            ->active()
+            ->where(fn ($query) => $query->whereNull('starts_at')->orWhere('starts_at', '<=', now()))
+            ->where(fn ($query) => $query->whereNull('expires_at')->orWhere('expires_at', '>', now()))
+            ->where('min_order_value', '<=', $subtotal)
+            ->whereColumn('current_usage', '<', 'max_usage_total')
+            ->withCount(['usages as user_usage_count' => fn ($query) => $query->where('user_id', $user->id)])
+            ->orderBy('expires_at')
+            ->get()
+            ->filter(fn (Voucher $voucher) => $voucher->user_usage_count < $voucher->max_usage_per_user)
+            ->map(function (Voucher $voucher) use ($subtotal) {
+                $discount = (float) $this->applyVoucherAction->calculateDiscount(
+                    $voucher,
+                    number_format($subtotal, 2, '.', ''),
+                );
+
+                return [
+                    'code' => $voucher->code,
+                    'type' => $voucher->type->value,
+                    'value' => (float) $voucher->value,
+                    'discount_amount' => $discount,
+                    'final_total' => max(0, $subtotal - $discount),
+                    'expires_at' => $voucher->expires_at?->toISOString(),
+                ];
+            })
+            ->values()
+            ->all();
     }
 
     public function clearAfterCheckout(Cart $cart): void

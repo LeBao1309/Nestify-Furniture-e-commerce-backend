@@ -37,7 +37,7 @@ Read in this order — each builds on the previous:
 8. `07-testing.md` 🟢 — PHPUnit 12, pyramid, coverage target.
 9. `08-security.md` 🟢 — Sanctum, RBAC, rate limits, PII.
 10. `09-observability.md` 🟢 — logs, Sentry, health endpoints.
-11. `10-deployment.md` 🟢 — production deploy, manual migration, TLS, Vertex AI, backup and recovery.
+11. `10-deployment.md` 🟢 — production release migration, TLS, Vertex AI, backup and recovery.
 12. `11-ai-rag.md` 🟢 — outbox → embedding → retrieval → LLM.
 13. `12-payment.md` 🟢 — PayOS (cổng duy nhất; Stripe đã gỡ).
 14. `15-production-operations-defense.md` 🟢 — câu hỏi phản biện setup/deploy/backup/recovery.

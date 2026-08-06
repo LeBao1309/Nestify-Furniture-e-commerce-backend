@@ -174,6 +174,11 @@ Error responses use `{ "error": { "code", "message", "details"? } }`. See
 - **Response:** `200` `{ "data": { "discount_amount": number, "final_total": number, ... } }`
 - **Errors:** `400 VOUCHER_NOT_APPLICABLE` · `409 VOUCHER_EXHAUSTED`
 
+#### `GET /api/cart/available-vouchers` — List vouchers applicable to the current cart
+- **Auth:** Sanctum + verified
+- **Response:** `200` `{ "data": [{ "code", "type", "value", "discount_amount", "final_total", "expires_at" }] }`
+- **Behavior:** filters by active window, cart subtotal, global usage and the authenticated user's usage limit. Order creation still revalidates and consumes atomically.
+
 ---
 
 ### Addresses
@@ -255,9 +260,9 @@ Error responses use `{ "error": { "code", "message", "details"? } }`. See
 
 ### Vouchers
 
-Vouchers are previewed/applied via `POST /api/cart/apply-voucher` (see Cart)
-and consumed at `POST /api/orders` via `voucher_code`. There is no public
-voucher-listing endpoint; voucher CRUD is admin-only (see Admin/Vouchers).
+Vouchers are listed for the current cart via `GET /api/cart/available-vouchers`,
+previewed via `POST /api/cart/apply-voucher`, and consumed at `POST /api/orders`
+via `voucher_code`. Full voucher data and CRUD remain admin-only.
 `VoucherResource`: `id, code, type ("percentage"|"fixed"), value, max_discount, min_order_value, max_usage_total, current_usage, max_usage_per_user, starts_at, expires_at, status, created_at`
 
 ---
@@ -338,9 +343,11 @@ voucher-listing endpoint; voucher CRUD is admin-only (see Admin/Vouchers).
 #### `GET /api/room-scenes` — List the user's own scenes (offset pagination)
 - **Auth:** Sanctum + verified
 - **Request:** pagination query params
-- **Response:** `200` `{ "data": [RoomSceneResource], "meta": { "limits": { "max_rooms", "remaining_rooms" }, "pagination": { "total", "page", "last_page", "per_page" } } }` — `RoomSceneResource`: `id, name, description, room_type, width, depth, height, is_public, share_token, items: [RoomSceneItemResource], created_at`. `RoomSceneItemResource`: `id, variant: {id, sku, model_3d_url}, position: {x,y,z}, rotation: {x,y,z}, scale: {x,y,z}`
+- **Response:** `200` `{ "data": [RoomSceneResource], "meta": { "limits": { "max_rooms", "remaining_rooms" }, "pagination": { "total", "page", "last_page", "per_page" } } }` — `RoomSceneResource`: `id, name, description, room_type, width, depth, height, wall_back, wall_left, wall_right, obstacles, is_public, share_token, items: [RoomSceneItemResource], created_at`. `obstacles`: `[{id, type: "column"|"cutout"|"restricted"|"door_swing", x, z, width, depth, rotation}]`. `RoomSceneItemResource`: `id, variant: {id, sku, model_3d_url}, position: {x,y,z}, rotation: {x,y,z}, scale: {x,y,z}`
 
 #### `POST /api/room-scenes` — Create a scene
+
+- **Request obstacle geometry:** optional `obstacles` array (max 50), using the `RoomSceneResource.obstacles` shape; dimensions are metres and rotation is radians.
 - **Auth:** Sanctum + verified
 - **Request:** `name: string, required, max:255` · `description: string, optional, max:1000` · `room_type: optional, default=other`, one of `living_room|bedroom|dining_room|kitchen|workspace|nursery|entryway|other` · `width, depth, height: numeric, required, min:0.01, max:999999.99` · `items: array, optional` with `items.*.variant_id: integer, required, exists:product_variants,id` and optional `position/rotation/scale` `{x,y,z}` per item
 - **Geometry enforcement:** every supplied scale component must equal identity within `±0.000001`; non-identity scale returns 422. The server does **not** clamp X/Z to room bounds, force Y=0, normalize rotation, detect overlap, or require a confirmed model. Those guards/warnings are client-side only, so a direct API caller can persist out-of-room geometry but cannot persist customer scale.

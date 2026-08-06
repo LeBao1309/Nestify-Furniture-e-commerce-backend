@@ -277,7 +277,7 @@ Category::root()->with(['asset', 'children.asset'])->get();
 
 > **Liên kết bảo vệ `J7`:** [Kịch bản Chương 6](KICH-BAN-BAO-VE-NESTIFY-6-THANH-VIEN.md#chương-6--từ-căn-phòng-đến-đơn-hàng) · [FE §4](../../Nestify-Furniture-e-commerce-frontend/docs/FE-TEAM-WORKFLOW.md#4-giỏ-hàng--voucher) · Tài/BE2 ↔ FE2.
 
-**Actor:** Customer. **Entry:** `POST /cart/items`, `PATCH/DELETE /cart/items/{id}`, `POST /cart/apply-voucher`.
+**Actor:** Customer. **Entry:** `POST /cart/items`, `PATCH/DELETE /cart/items/{id}`, `GET /cart/available-vouchers`, `POST /cart/apply-voucher`.
 
 - Thêm variant vào cart → lưu **`unit_price_snapshot`** (giá lúc thêm). Nếu giá variant đổi sau đó → FE hiện badge "Giá thay đổi"; checkout hiện tính tiền theo snapshot này, không tự đổi sang giá live.
 - **Voucher** (`ApplyVoucher` action): 2 loại percentage (có max cap) / fixed; có ngưỡng min order; giới hạn tổng lượt dùng toàn hệ thống + lượt/user.
@@ -289,6 +289,7 @@ Category::root()->with(['asset', 'children.asset'])->get();
 - `CartService::getOrCreate` dùng một cart bền vững cho mỗi user. `addItem` chỉ nhận variant active, tính `available_stock = stock_quantity - reserved_quantity`, từ chối số lượng sau khi gộp nếu vượt phần còn bán được, rồi `updateOrCreate` theo `(cart_id, variant_id)`. Nếu item đến từ Room Planner, `room_scene_id` chỉ là provenance; cùng variant vẫn gộp thành một dòng nên provenance cuối cùng có thể bị ghi đè. `updateItem` lặp lại kiểm tra tồn; `removeItem`/`updateItem` đều scope qua cart của user nên không sửa được dòng của người khác.
 - `unit_price_snapshot` vừa là mốc để UI báo giá variant đã thay đổi, vừa là giá đầu vào mà `OrderService::create` dùng tính subtotal/order snapshot. Checkout **không đọc lại giá variant hiện hành**; vì vậy thay đổi giá sau khi item đã vào cart không tự đổi số tiền của dòng đó. Đây chỉ là price snapshot, không phải stock lock: **không có reservation khi thêm cart**, nhiều khách vẫn có thể cùng thấy đủ hàng; chốt chống oversell thật nằm ở `ReserveInventory` trong transaction tạo order.
 - `ApplyVoucher` chuẩn hoá code, chỉ chấp nhận voucher active, đúng cửa sổ `starts_at/expires_at`, đạt `min_order_amount`, chưa vượt global `usage_limit` và per-user limit. Percentage tính trên subtotal và bị chặn bởi `max_discount_amount`; fixed bị chặn không cho discount lớn hơn subtotal. `applyVoucher` chỉ trả phép tính, **không consume lượt**; `ConsumeVoucher` mới lock/cập nhật trong order transaction, nên voucher có thể hợp lệ khi xem cart nhưng thất bại lúc checkout nếu người khác dùng hết trước.
+- `availableVouchers` áp cùng điều kiện không biến đổi dữ liệu để Cart chỉ đưa ra mã dùng được cho subtotal/user hiện tại. Checkout chỉ xác minh lại mã đã chọn, không sở hữu editor voucher thứ hai.
 - `clearAfterCheckout` xoá item sau khi order, nhưng rollback cùng transaction nếu reserve/snapshot/consume voucher thất bại. Client có `stockShortfall` để disable/giải thích sớm; đó là UX, không thay thế server validation.
 
 **Edge cases:** cart rỗng bị chặn ở order service, variant bị archive hoặc hết hàng bị chặn lại khi add/update và lúc reserve; voucher hết hạn giữa lúc hiển thị và lúc đặt bị từ chối tại server. Cart không khoá giá, không khoá voucher và không giữ hàng.
@@ -444,7 +445,7 @@ geometry.
 `POST /room-scenes` → `CreateRoomSceneDTO` → `RoomSceneController::store` → `RoomSceneService::create($dto, $user)`.
 **Transaction:** lock row user → đếm room hiện có → nếu đã có 8 thì 422
 `error.details.fields.room` → tạo `RoomScene` (name, `room_type`,
-width/depth/height 0.01–999999.99, wall flags, is_public=false,
+width/depth/height 0.01–999999.99, wall flags, `obstacles` JSON, is_public=false,
 share_token=null) → tạo từng `RoomSceneItem` (variant_id,
 position/rotation/scale). Scale mỗi axis phải `1 ± 0.000001`.
 **Response:** 201 `RoomSceneResource`.
@@ -454,7 +455,8 @@ position/rotation/scale). Scale mỗi axis phải `1 ± 0.000001`.
 
 ### 9.4 Update scene (RP4)
 `PATCH /room-scenes/{id}` → `UpdateRoomSceneDTO` → `RoomSceneController::update` → `RoomSceneService::update($scene, $dto)`.
-**Transaction:** nếu `attributes` có → update scene fields. Nếu `items` có → **delete toàn bộ items cũ + create mới** (replace all). Nếu không có `items` → giữ nguyên items.
+**Transaction:** nếu `attributes` có → update scene fields, gồm replace toàn bộ `obstacles` khi key này được gửi. Nếu `items` có → **delete toàn bộ items cũ + create mới** (replace all). Nếu không có `items` → giữ nguyên items.
+**Obstacle contract:** tối đa 50 phần tử `{id,type,x,z,width,depth,rotation}`; type thuộc `column|cutout|restricted|door_swing`. Backend kiểm kiểu/range, FE chịu trách nhiệm collision và biên phòng.
 **Scale guard:** mỗi scale component `1 ± 0.000001`. Backend chỉ validate numeric — không bounds-check hay overlap.
 
 ### 9.5 Delete scene (RP5)
