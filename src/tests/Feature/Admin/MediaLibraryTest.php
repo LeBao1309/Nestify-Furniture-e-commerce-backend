@@ -50,4 +50,32 @@ class MediaLibraryTest extends TestCase
             ->assertJsonPath('error.code', 'MEDIA_IN_USE')
             ->assertJsonPath('error.details.usage_count', 2);
     }
+
+    public function test_searches_assets_case_insensitively_across_filename_and_alt_text_words(): void
+    {
+        $this->mock(MediaService::class);
+
+        $matchingAlt = MediaAsset::factory()->create([
+            'original_filename' => 'asset-01.jpg',
+            'alt_text' => 'Ghế Sofa Phòng Khách',
+        ]);
+        $matchingFilename = MediaAsset::factory()->create([
+            'original_filename' => 'BAN-AN-GO-SOI.jpg',
+            'alt_text' => null,
+        ]);
+        MediaAsset::factory()->create([
+            'original_filename' => 'giuong-ngu.jpg',
+            'alt_text' => 'Giường ngủ',
+        ]);
+
+        $this->actingAs($this->admin())->getJson('/api/admin/media?search=sofa%20kh%C3%A1ch')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $matchingAlt->id);
+
+        $this->actingAs($this->admin())->getJson('/api/admin/media?search=ban-an-go')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $matchingFilename->id);
+    }
 }

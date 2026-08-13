@@ -26,10 +26,18 @@ class MediaLibraryController extends Controller
         if ($type = $request->query('type')) {
             $query->where('type', $type);
         }
-        if ($search = $request->query('search')) {
-            $query->where(fn ($q) => $q
-                ->where('original_filename', 'like', "%{$search}%")
-                ->orWhere('alt_text', 'like', "%{$search}%"));
+        $search = trim((string) $request->query('search', ''));
+        if ($search !== '') {
+            // Match every entered word, in any order, across filename and
+            // description. LOWER keeps behaviour consistent between the
+            // production PostgreSQL database and the SQLite test suite.
+            $terms = preg_split('/\s+/u', mb_strtolower($search), -1, PREG_SPLIT_NO_EMPTY);
+            foreach ($terms as $term) {
+                $pattern = '%'.addcslashes($term, '%_\\').'%';
+                $query->where(fn ($q) => $q
+                    ->whereRaw("LOWER(original_filename) LIKE ? ESCAPE '\\'", [$pattern])
+                    ->orWhereRaw("LOWER(COALESCE(alt_text, '')) LIKE ? ESCAPE '\\'", [$pattern]));
+            }
         }
         if ($request->boolean('unused')) {
             // Decision: `having('attachments_count', 0)` on the withCount alias works
