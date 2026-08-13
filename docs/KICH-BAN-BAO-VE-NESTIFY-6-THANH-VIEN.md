@@ -34,10 +34,10 @@ Tên bốn thành viên frontend chưa có trong tài liệu hiện tại, vì v
 | Thứ tự | Người trình bày                    | Vai trò chính theo tài liệu | Phần sở hữu trong câu chuyện |
 |---:|------------------------------------|---|---|
 | 1 | **FE1 — Võ Thành Công**            | Catalog, trang chủ, danh mục, chi tiết sản phẩm, biến thể, recently viewed và gợi ý | Mở câu chuyện; vấn đề người dùng; giới thiệu dự án; Guest/Customer Use Case; demo khám phá sản phẩm |
-| 2 | **Huỳnh Văn Tài — BE2**            | Auth/account, catalog, cart/voucher, wishlist, review, personalization, admin CRUD, RBAC, khóa tài khoản và audit | Giải thích Use Case phía hệ thống; trình bày ERD phần người dùng–catalog–giỏ; giải thích variant và dữ liệu demo |
+| 2 | **Huỳnh Văn Tài — BE2**            | Auth/account, catalog, cart/voucher, wishlist, review, personalization, admin CRUD, khóa tài khoản và audit | Giải thích Use Case phía hệ thống; trình bày ERD phần người dùng–catalog–giỏ; giải thích variant và dữ liệu demo |
 | 3 | **FE4 — Trần Đặng Chính Phước**    | Admin, product/variant/media, user/role, review moderation, a11y/responsive/performance/testing | Demo admin chuẩn bị product, option, variant, media/model; nối dữ liệu quản trị với storefront |
 | 4 | **FE3 — Lê Thành Vinh**            | Auth/account, AI Chat, Room Planner, `lib/`, store, route, hạ tầng dùng chung | Đưa khách từ “biết sản phẩm” sang “thử sản phẩm”; demo chatbot và Room Planner |
-| 5 | **Lê Quang Gia Bảo — BE1 chủ lực** | Order, PayOS/webhook/reconcile, refund, tồn kho, chống oversell, AI/RAG, Room → cart/order bridge | Cao trào kỹ thuật: ERD order/payment/room/RAG; transaction, inventory, idempotency và ranh giới hệ thống |
+| 5 | **Lê Quang Gia Bảo — BE1 chủ lực** | Order, PayOS/webhook/reconcile, refund, tồn kho, chống oversell, RBAC, AI/RAG, Room → cart/order bridge | Cao trào kỹ thuật: ERD order/payment/room/RAG; transaction, inventory, idempotency, phân quyền và ranh giới hệ thống |
 | 6 | **FE2 — Lê Kiến Tấn**              | Cart, wishlist, checkout, order, review | Demo giỏ–checkout–order; tổng kết hành trình; điều phối bài học của sáu thành viên và kết bài |
 
 ### Vì sao thứ tự này hợp lý
@@ -80,7 +80,7 @@ Mỗi lần đổi người phải là một lần **chuyển chương**, không
 | `J9` | PayOS, return và reconcile | Chương 5–6 | [FE §6.3–§6.5](../../Nestify-Furniture-e-commerce-frontend/docs/FE-TEAM-WORKFLOW.md#63-tạo-payment-session--post-ordersidpayment-session) | [BE §5](14-workflows.md#5-thanh-toán-payos--callback) | Bảo/BE1 ↔ FE2 |
 | `J10` | Order detail, hủy và tồn kho | Chương 5–6 | [FE §7](../../Nestify-Furniture-e-commerce-frontend/docs/FE-TEAM-WORKFLOW.md#7-đơn-hàng-lịch-sử--chi-tiết) | [BE §4b, §13](14-workflows.md#4b-khách-tự-hủy-đơn-trước-khi-giao-orderservicecancelid-user-reason) | Bảo/BE1 ↔ FE2 |
 | `J11` | Review và moderation | Chương 2, hậu demo | [FE §8](../../Nestify-Furniture-e-commerce-frontend/docs/FE-TEAM-WORKFLOW.md#8-đánh-giá-review) | [BE §8](14-workflows.md#8-review--moderation) | Tài/BE2 ↔ FE2/FE4 |
-| `J12` | Admin, RBAC và audit | Chương 2–3 | [FE §10–§10a](../../Nestify-Furniture-e-commerce-frontend/docs/FE-TEAM-WORKFLOW.md#10-khu-vực-admin-back-office) | [BE §11–§12, §14](14-workflows.md#11-khu-vực-admin) | Tài/BE2 ↔ FE4 |
+| `J12` | Admin, RBAC và audit | Chương 2–3 | [FE §10–§10a](../../Nestify-Furniture-e-commerce-frontend/docs/FE-TEAM-WORKFLOW.md#10-khu-vực-admin-back-office) | [BE §11–§12, §14](14-workflows.md#11-khu-vực-admin) | Tài/BE2 phụ trách Admin–audit; Bảo/BE1 phụ trách RBAC ↔ FE4 |
 
 > **Cách dùng khi tập:** bắt đầu tại chương trong cột 3; nếu Hội đồng hỏi “FE làm gì?” mở cột 4; nếu hỏi
 > “ai enforce và chống race ở đâu?” mở cột 5. Mã `Jx` giữ nguyên dù số mục trong từng tài liệu thay đổi.
@@ -187,10 +187,10 @@ Chiếu đúng một bảng:
 | Thành viên | Track | Trách nhiệm end-to-end |
 |---|---|---|
 | FE1 | Khám phá storefront | Catalog, product, variant, personalization |
-| Huỳnh Văn Tài | BE2 | Auth, catalog, cart/voucher, CRUD, RBAC |
+| Huỳnh Văn Tài | BE2 | Auth, catalog, cart/voucher, CRUD, audit |
 | FE4 | Quản trị & chất lượng | Admin, media, product/variant, test |
 | FE3 | Tài khoản & nền tảng | Auth, AI Chat, Room Planner, platform |
-| Lê Quang Gia Bảo | BE1 chủ lực | Order, payment, inventory, RAG |
+| Lê Quang Gia Bảo | BE1 chủ lực | Order, payment, inventory, RBAC, RAG |
 | FE2 | Phễu mua hàng | Cart, wishlist, checkout, order, review |
 
 Lời nói:
