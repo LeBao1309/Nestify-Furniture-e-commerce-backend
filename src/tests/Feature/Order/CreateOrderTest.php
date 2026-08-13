@@ -9,6 +9,7 @@ use App\Models\Cart;
 use App\Models\CartItem;
 use App\Models\ProductVariant;
 use App\Models\User;
+use App\Models\Voucher;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Notification;
 use Tests\TestCase;
@@ -93,6 +94,51 @@ class CreateOrderTest extends TestCase
 
         // Cart should be cleared after checkout
         $this->assertDatabaseMissing('cart_items', ['cart_id' => $cart->id]);
+    }
+
+    public function test_fully_discounted_payos_order_skips_gateway_and_commits_inventory(): void
+    {
+        $user = User::factory()->verified()->create();
+        $address = Address::factory()->create(['user_id' => $user->id]);
+        $variant = ProductVariant::factory()->create([
+            'price' => 500000,
+            'stock_quantity' => 10,
+            'reserved_quantity' => 0,
+        ]);
+        $voucher = Voucher::factory()->create([
+            'code' => 'FREE-ORDER',
+            'value' => 500000,
+        ]);
+
+        $cart = Cart::create(['user_id' => $user->id]);
+        CartItem::create([
+            'cart_id' => $cart->id,
+            'variant_id' => $variant->id,
+            'quantity' => 1,
+            'unit_price_snapshot' => $variant->price,
+        ]);
+
+        $response = $this->actingAs($user)
+            ->postJson('/api/orders', [
+                'address_id' => $address->id,
+                'source' => 'cart',
+                'payment_method' => 'payos',
+                'voucher_code' => $voucher->code,
+            ])
+            ->assertCreated()
+            ->assertJsonPath('data.status', 'processing')
+            ->assertJsonPath('data.total', 0);
+
+        $this->assertDatabaseHas('orders', [
+            'id' => $response->json('data.id'),
+            'status' => 'processing',
+            'total' => '0.00',
+        ]);
+        $this->assertDatabaseHas('product_variants', [
+            'id' => $variant->id,
+            'stock_quantity' => 9,
+            'reserved_quantity' => 0,
+        ]);
     }
 
     public function test_order_gets_a_human_friendly_order_number(): void

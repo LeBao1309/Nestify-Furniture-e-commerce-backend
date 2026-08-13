@@ -51,14 +51,17 @@ class ProductVariantModelDimensionsSchemaTest extends TestCase
         $this->assertInstanceOf(Carbon::class, $variant->model_scaled_at);
     }
 
-    public function test_model_metadata_is_admin_only(): void
+    public function test_public_resource_exposes_confirmed_dimensions_but_keeps_processing_metadata_admin_only(): void
     {
         $variant = ProductVariant::factory()->create([
             'model_3d_url' => 'https://models.example.test/model.glb',
             'model_3d_key' => 'models/variants/1/model.glb',
             'model_source_bounds' => ['x' => 1, 'y' => 0.5, 'z' => 0.75],
             'model_scale_factor' => '2.00000000',
+            'model_axis_map' => ['width' => 'z', 'height' => 'y', 'depth' => 'x'],
             'width_cm' => '200.00',
+            'height_cm' => '90.00',
+            'depth_cm' => '100.00',
             'model_scaled_at' => now(),
         ]);
 
@@ -71,7 +74,10 @@ class ProductVariantModelDimensionsSchemaTest extends TestCase
         $this->assertFalse($public['model_variant_fidelity_confirmed']);
         $this->assertArrayNotHasKey('model_3d_key', $public);
         $this->assertArrayNotHasKey('model_scale_factor', $public);
-        $this->assertArrayNotHasKey('width_cm', $public);
+        $this->assertSame(200.0, $public['width_cm']);
+        $this->assertSame(90.0, $public['height_cm']);
+        $this->assertSame(100.0, $public['depth_cm']);
+        $this->assertSame(['x' => 1.0, 'y' => 0.9, 'z' => 2.0], $public['model_size']);
 
         $this->assertSame('models/variants/1/model.glb', $admin['model_3d_key']);
         $this->assertSame(2.0, $admin['model_scale_factor']);

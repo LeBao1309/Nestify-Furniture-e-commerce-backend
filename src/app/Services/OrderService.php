@@ -116,18 +116,21 @@ class OrderService
                 $voucherId = $result['voucher_id'];
             }
 
-            // COD orders are confirmed at placement (no online payment step): they skip
-            // pending_payment/paid and go straight to 'processing'. PayOS orders wait in
-            // 'pending_payment' until the gateway confirms.
+            $total = max(0, $subtotal - $discount);
+
+            // COD and fully discounted orders are confirmed at placement because neither
+            // requires an online payment. Sending a zero amount to PayOS is invalid and
+            // previously left a legitimate order stuck in pending_payment with a 503.
             $isCod = $dto->paymentMethod === 'cod';
+            $requiresOnlinePayment = ! $isCod && bccomp((string) $total, '0', 2) > 0;
 
             $order = $user->orders()->create([
                 'voucher_id' => $voucherId,
-                'status' => $isCod ? OrderStatus::Processing : OrderStatus::PendingPayment,
+                'status' => $requiresOnlinePayment ? OrderStatus::PendingPayment : OrderStatus::Processing,
                 'payment_method' => $dto->paymentMethod,
                 'subtotal' => $subtotal,
                 'discount_amount' => $discount,
-                'total' => max(0, $subtotal - $discount),
+                'total' => $total,
                 'notes' => $dto->notes,
                 'idempotency_key' => $dto->idempotencyKey,
                 'idempotency_fingerprint' => $fingerprint,
@@ -138,9 +141,9 @@ class OrderService
             $order->order_number = sprintf('NES-%s-%04d', now()->format('ymd'), $order->id);
             $order->save();
 
-            // For COD the sale is final at placement, so commit inventory now (the same
-            // commit PayOS performs on payment success): decrement stock + release the hold.
-            if ($isCod) {
+            // Orders that do not require online payment are final at placement, so commit
+            // inventory now (the same commit PayOS performs after a successful payment).
+            if (! $requiresOnlinePayment) {
                 foreach ($cart->items as $item) {
                     $this->commitInventory->execute($item->variant_id, $item->quantity);
                 }

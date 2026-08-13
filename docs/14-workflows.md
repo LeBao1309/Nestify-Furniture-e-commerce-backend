@@ -300,6 +300,8 @@ Category::root()->with(['asset', 'children.asset'])->get();
 
 > **Liên kết bảo vệ `J8`, `J10`:** [Kịch bản Chương 5–6](KICH-BAN-BAO-VE-NESTIFY-6-THANH-VIEN.md#chương-5--quyết-định-được-bảo-vệ) · [FE §6–§7](../../Nestify-Furniture-e-commerce-frontend/docs/FE-TEAM-WORKFLOW.md#6-thanh-toán-checkout--trang-trả-về) · Bảo/BE1 ↔ FE2.
 
+Đơn PayOS chỉ mở phiên thanh toán khi tổng tiền sau voucher lớn hơn 0. Nếu voucher giảm toàn bộ giá trị đơn, đơn được chuyển thẳng sang `processing`, tồn kho được commit trong giao dịch tạo đơn và FE không gọi PayOS; quy tắc này tránh gửi `amount=0` khiến PayOS từ chối yêu cầu.
+
 **Actor:** Customer. **Entry:** `GET/POST /orders`, `GET/POST /orders/{id}`.
 
 ### 4.0 Order — List (O1) & Detail (O3)
@@ -501,6 +503,8 @@ position/rotation/scale). Scale mỗi axis phải `1 ± 0.000001`.
 5. Sau commit, staging/managed model cũ được xóa best-effort. Nếu DB rollback sau khi PUT, service cố xóa object mới; R2 và DB không có distributed transaction nên crash đúng khoảng hở vẫn có thể để orphan.
 
 Model xác nhận sau `2026-07-16T00:00:00+07:00` phải thuộc leaf category; legacy được miễn rollout guard. Range theo category nằm trong `config/furniture_dimensions.php`; fallback chung width 20–500, height 10–300, depth 20–300 cm. **Needs human confirmation:** số model legacy chưa confirm, CORS/lifecycle R2 và tính đúng thị giác của model production không thể suy ra từ static code.
+
+Sau khi xác nhận, `ProductVariantResource` công khai `model_scale_confirmed`, bộ `width_cm`, `height_cm`, `depth_cm` theo ngữ nghĩa người dùng và `model_size {x,y,z}` theo trục local của GLB (nullable), nhưng không công khai key/factor/bounds/axis map nội bộ. Room Planner dùng `model_size` để dựng placeholder đúng hướng–tỷ lệ và kiểm tra va chạm ngay khi GLB còn tải; runtime vẫn đo lại bounding box khi model sẵn sàng. Với model chưa xác nhận, footprint `1 × 1 × 1 m` chỉ là chi tiết tạm của engine và UI không được mô tả nó như kích thước thật.
 
 #### Presign → measure → confirm, chi tiết theo failure boundary
 
@@ -783,7 +787,7 @@ Ownership: `$user->addresses()->findOrFail($addressId)`. Invariant: partial uniq
 
 ## 11. Khu vực Admin
 
-> **Liên kết bảo vệ `J6`, `J12`:** [Kịch bản Chương 2–3](KICH-BAN-BAO-VE-NESTIFY-6-THANH-VIEN.md#chương-3--một-khả-năng-được-chuẩn-bị) · [FE §10–§10c](../../Nestify-Furniture-e-commerce-frontend/docs/FE-TEAM-WORKFLOW.md#10-khu-vực-admin-back-office) · Tài/BE2 ↔ FE4.
+> **Liên kết bảo vệ `J6`, `J12`:** [Kịch bản Chương 2–3](KICH-BAN-BAO-VE-NESTIFY-6-THANH-VIEN.md#chương-3--một-khả-năng-được-chuẩn-bị) · [FE §10–§10c](../../Nestify-Furniture-e-commerce-frontend/docs/FE-TEAM-WORKFLOW.md#10-khu-vực-admin-back-office) · Tài/BE2 phụ trách Admin–audit; Bảo/BE1 phụ trách RBAC ↔ FE4.
 
 **Actor:** Admin (mỗi nhóm 1 permission). **Entry:** prefix `/admin/*`.
 
@@ -939,7 +943,7 @@ Ownership: `$user->addresses()->findOrFail($addressId)`. Invariant: partial uniq
 
 ## 12. RBAC (phân quyền 3 lớp) — CHI TIẾT TỪNG OPERATION
 
-> **Liên kết bảo vệ `J1`, `J12`:** [Kịch bản Chương 2–3](KICH-BAN-BAO-VE-NESTIFY-6-THANH-VIEN.md#chương-2--ai-tham-gia-và-hệ-thống-ghi-nhớ-gì) · [FE §10a–§11](../../Nestify-Furniture-e-commerce-frontend/docs/FE-TEAM-WORKFLOW.md#10a-i-quản-lý-role-động-rbac-sub-project-2) · Tài/BE2 ↔ FE4.
+> **Liên kết bảo vệ `J1`, `J12`:** [Kịch bản Chương 2–3](KICH-BAN-BAO-VE-NESTIFY-6-THANH-VIEN.md#chương-2--ai-tham-gia-và-hệ-thống-ghi-nhớ-gì) · [FE §10a–§11](../../Nestify-Furniture-e-commerce-frontend/docs/FE-TEAM-WORKFLOW.md#10a-i-quản-lý-role-động-rbac-sub-project-2) · Tài/BE2 phụ trách xác thực và quản trị tài khoản; Bảo/BE1 phụ trách RBAC ↔ FE4.
 
 ### 12.0 Permission middleware — cách hoạt động
 `CheckPermission::handle` (alias `check.permission:<slug>`):
@@ -1235,8 +1239,8 @@ Chia **không đều có chủ đích**: phần khó/chí mạng (transaction, w
 
 | Vai | Người phụ trách | Chức năng phụ trách (mục §) | Vì sao chia thế |
 |---|---|---|---|
-| **BE1 — Chủ lực (phần khó)** | _(tên)_ | §4 Đặt hàng · §5 Thanh toán PayOS + webhook · §6 Hoàn tiền · §13 Tồn kho & chống oversell · §10 AI Chatbot RAG (index + query) · §9 3D Room → order | Toàn bộ phần **transaction nhiều bước, idempotency webhook, atomic inventory, pipeline AI/Outbox** — cần người mạnh, dễ sai nhất, là điểm phản biện nặng ký nhất. |
-| **BE2 — Nhẹ + 1 mảng phức tạp vừa** | _(tên)_ | §1 Auth & tài khoản · §2 Catalog (product/category/variant/options) · §7 Wishlist · §8 Review & moderation · §10b Personalization (recently viewed) · §11 Admin CRUD (voucher, dashboard, users/roles, audit) · §12 RBAC config · §13b Khóa/mở khóa tài khoản · §14 Audit log · **+ §3 Giỏ hàng & Voucher** (mảng phức tạp vừa) | Chủ yếu **CRUD + đọc + validate**, khối lượng vừa phải. Personalization + khóa/mở khóa tái dùng audit_logs + users/roles (đúng miền BE2). Nhận đúng **1 mảng có logic** là Giỏ/Voucher (snapshot giá + atomic consume) để vẫn nắm 1 luồng nghiệp vụ có chiều sâu. |
+| **BE1 — Chủ lực (phần khó)** | _(tên)_ | §4 Đặt hàng · §5 Thanh toán PayOS + webhook · §6 Hoàn tiền · §13 Tồn kho & chống oversell · §12 RBAC · §10 AI Chatbot RAG (index + query) · §9 3D Room → order | Toàn bộ phần **transaction nhiều bước, idempotency webhook, atomic inventory, RBAC, pipeline AI/Outbox** — cần người mạnh, dễ sai nhất, là điểm phản biện nặng ký nhất. |
+| **BE2 — Nhẹ + 1 mảng phức tạp vừa** | _(tên)_ | §1 Auth & tài khoản · §2 Catalog (product/category/variant/options) · §7 Wishlist · §8 Review & moderation · §10b Personalization (recently viewed) · §11 Admin CRUD (voucher, dashboard, users, audit) · §13b Khóa/mở khóa tài khoản · §14 Audit log · **+ §3 Giỏ hàng & Voucher** (mảng phức tạp vừa) | Chủ yếu **CRUD + đọc + validate**, khối lượng vừa phải. Personalization + khóa/mở khóa tái dùng audit_logs + users (đúng miền BE2). Nhận đúng **1 mảng có logic** là Giỏ/Voucher (snapshot giá + atomic consume) để vẫn nắm 1 luồng nghiệp vụ có chiều sâu. |
 
 > **Ranh giới chung cần thống nhất:** BE1 sở hữu thiết kế **transaction + Action tồn kho + Outbox/scheduler**; khi BE2 chạm
 > luồng đặt hàng/voucher phải theo đúng các Action sẵn có (không tự viết lại reserve/commit). Mỗi người phải **phản biện được
