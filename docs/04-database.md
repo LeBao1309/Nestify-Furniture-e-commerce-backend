@@ -108,6 +108,7 @@ erDiagram
 - `email` UNIQUE — không cho trùng.
 - `password` — hash bằng bcrypt cost >= 12.
 - `status` — `active` / `archived`. Không dùng soft delete.
+- `personalization_enabled` — boolean, default `true`; customer có thể opt out. Cột này chỉ chặn ghi tín hiệu hành vi và trả Journey Context, không xóa dữ liệu nghiệp vụ.
 - `email_verified_at` — nullable, set khi user click verify link.
 
 ### `roles`, `permissions`, `role_permission`, `user_role`

@@ -311,16 +311,35 @@ via `voucher_code`. Full voucher data and CRUD remain admin-only.
 ### Personalization
 
 #### `POST /api/products/{slug}/view` — Record a product view event
-- **Auth:** Sanctum + verified
+- **Auth:** Sanctum + verified customer (staff receives 403)
 - **Request:** empty body
 - **Response:** `204 No Content`
 - **Errors:** `404 NOT_FOUND` (product with slug does not exist or is not active)
-- **Side-effect:** writes a `product_viewed` row to `audit_logs` table with `user_id`, `action="product_viewed"`, `entity_type="product"`, `entity_id=product.id`. Customers only (staff/admin requests are accepted but event records the staff account, fire-and-forget).
+- **Side-effect:** when personalization is enabled, writes a `product_viewed` row to `audit_logs` with `user_id`, `action="product_viewed"`, `entity_type="product"`, `entity_id=product.id`. When disabled, returns 204 without recording.
 
 #### `GET /api/me/recently-viewed?limit=1..20` — List recently viewed products for the current user
 - **Auth:** Sanctum + verified
 - **Request:** query param — `limit` (integer, optional, default 10, min 1, max 20)
 - **Response:** `200` `{ "data": [ProductResource] }` — same shape as `GET /api/products` list items: `id, name, slug, description, meta_title, meta_description, focus_keyword, base_price, attributes, status, thumbnail, category, created_at`. Results are **deduplicated by product** (most recent view kept), **ordered most-recently-viewed first**, and **only active products** are included (archived products automatically excluded).
+
+#### `GET /api/me/journey-context` — Shared personalization context
+- **Auth:** Sanctum + verified customer; staff receives 403.
+- **Response:** `200 { data: { enabled, continuation, signals, discovery } }`.
+- `continuation`: `null`, or `{ type: "room", room, reason }`, `{ type: "product", product: ProductResource, reason }`, or `{ type: "wishlist", reason }`. Priority is latest-updated saved room → latest viewed product → wishlist.
+- `signals`: `{ saved_room_count, wishlist_count, viewed_count, considered_categories[] }`. Each category includes `id, name, slug, score, sources`; sources are `room`, `wishlist`, and/or `recently_viewed`.
+- `discovery`: up to 8 `{ product: ProductResource, reason }` candidates. Already viewed, wishlisted, placed-in-room and previously ordered products are excluded. The reason states the considered category and contributing sources.
+- When disabled, the endpoint returns `enabled: false`, `continuation: null`, zeroed signals and an empty discovery list.
+
+#### `PATCH /api/me/personalization` — Opt in or out
+- **Auth:** Sanctum + verified customer.
+- **Request:** `{ "enabled": boolean }`.
+- **Response:** `200 { "data": { "enabled": boolean } }`.
+- Disabling stops future `product_viewed` writes and makes Journey Context empty. It does not delete rooms, wishlist, orders or existing history.
+
+#### `DELETE /api/me/personalization/history` — Clear behavioral history
+- **Auth:** Sanctum + verified customer.
+- **Response:** `204 No Content`.
+- Deletes only `audit_logs` rows with `action=product_viewed` and `entity_type=product` for the current customer. Operational/security audit events remain intact.
 
 ---
 

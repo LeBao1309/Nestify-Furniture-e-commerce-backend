@@ -12,9 +12,9 @@ class User extends Authenticatable implements MustVerifyEmailContract
 {
     use HasApiTokens, HasFactory, Notifiable, MustVerifyEmailTrait;
 
-    protected $fillable = ['name', 'email', 'password', 'status', 'email_verified_at'];
+    protected $fillable = ['name', 'email', 'password', 'status', 'personalization_enabled', 'email_verified_at'];
     protected $hidden   = ['password', 'remember_token'];
-    protected $casts    = ['status' => UserStatus::class, 'email_verified_at' => 'datetime', 'password' => 'hashed'];
+    protected $casts    = ['status' => UserStatus::class, 'personalization_enabled' => 'boolean', 'email_verified_at' => 'datetime', 'password' => 'hashed'];
 
     public function roles()        { return $this->belongsToMany(Role::class, 'user_role'); }
     public function addresses()    { return $this->hasMany(Address::class); }
