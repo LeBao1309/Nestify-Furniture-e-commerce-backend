@@ -33,6 +33,7 @@ use App\Http\Controllers\PaymentSessionController;
 use App\Http\Controllers\PaymentWebhookController;
 use App\Http\Controllers\ProductController;
 use App\Http\Controllers\RecentlyViewedController;
+use App\Http\Controllers\JourneyContextController;
 use App\Http\Controllers\ReviewController;
 use App\Http\Controllers\RoomSceneController;
 use App\Http\Controllers\RoomDraftController;
@@ -117,6 +118,9 @@ Route::middleware(['auth:sanctum', 'verified'])->group(function () {
 
     Route::post('products/{slug}/view', [RecentlyViewedController::class, 'store']);
     Route::get('me/recently-viewed', [RecentlyViewedController::class, 'index']);
+    Route::get('me/journey-context', [JourneyContextController::class, 'show']);
+    Route::patch('me/personalization', [JourneyContextController::class, 'update']);
+    Route::delete('me/personalization/history', [JourneyContextController::class, 'destroy']);
 });
 
 // ─── Admin ─────────────────────────────────────────────────────────────────

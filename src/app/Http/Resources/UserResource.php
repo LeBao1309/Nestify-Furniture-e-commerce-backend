@@ -16,6 +16,7 @@ final class UserResource extends JsonResource
             'name'              => $this->name,
             'email'             => $this->email,
             'status'            => $this->status,
+            'personalization_enabled' => (bool) ($this->personalization_enabled ?? true),
             'roles'             => $this->whenLoaded('roles', fn() =>
             $this->roles->pluck('name')
             ),

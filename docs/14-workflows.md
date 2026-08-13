@@ -571,11 +571,13 @@ docker exec nestify_app php artisan ai:embeddings-sync --drain-only
 
 > **Liên kết bảo vệ `J3`:** [Kịch bản Chương 4A](KICH-BAN-BAO-VE-NESTIFY-6-THANH-VIEN.md#chương-4a--an-khám-phá) · [FE §9b](../../Nestify-Furniture-e-commerce-frontend/docs/FE-TEAM-WORKFLOW.md#9b-personalization-cá-nhân-hoá--recently-viewed--suggestions) · Tài/BE2 ↔ FE1.
 
-**Actor:** Customer. **Entry:** ProductPage load → fire `POST /products/{slug}/view` (fire-and-forget); `GET /me/recently-viewed` khi render Recently Viewed strip / suggestions.
+**Actor:** Customer đã đăng nhập và xác thực. **Entry:** ProductPage fire `POST /products/{slug}/view`; các surface gọi một cache `GET /me/journey-context` dùng chung.
 
 - **Ghi lại xem:** khi customer xem chi tiết sản phẩm (`ProductPage` mounted), FE gọi `POST /products/{slug}/view` (không chờ response, không xử lý lỗi). BE ghi `audit_logs` row: `user_id, action='product_viewed', entity_type='product', entity_id=product.id`.
 - **Đọc gần đây:** `GET /me/recently-viewed?limit=10` → truy vết `product_viewed` events gần nhất của user, **dedup PHP-side** (scan events, giữ lần xem mới nhất per product) → load `products` active thực → trả đều theo `ProductResource` (id/name/slug/thumbnail/base_price/category). List **không chứa sản phẩm archived** (drop out tự động khi load). Sắp xếp **mới nhất trước**.
-- **Gợi ý theo danh mục:** dùng lại `GET /products?filter[category]=<topCategory>` → không endpoint riêng. FE logic `topCategorySlug()` (từ recently-viewed) rồi gọi product listing với filter.
+- **Journey Context:** backend chấm trọng số category từ phòng (10), wishlist (7), lượt xem theo recency (6→1); loại sản phẩm đã xem, đã lưu, đã đặt trong phòng và đã xuất hiện trong đơn không bị hủy. Kết quả gồm continuation, signals, tối đa 8 candidates và reason/source giải thích được.
+- **Consumption:** Home render continuation; Catalog và Planner stable-rank nhưng không hide; Product callback về active room; Account quản lý consent/history. Cart/Checkout/giá/voucher không dùng ranking.
+- **Control:** `PATCH /me/personalization` opt-out làm view POST no-op và context rỗng; `DELETE /me/personalization/history` chỉ xóa audit event `product_viewed`, không xóa audit nghiệp vụ khác.
 - **Không nhập audit admin:** `AuditLogService::list` (dùng ở admin audit page) exclude **`BEHAVIORAL_ACTIONS`** constant chứa `['product_viewed']` → hành động xem không ghi vào audit log cho admin nhìn.
 
 > **Phản biện:** (1) Vì sao fire-and-forget `POST /view`? Tránh chậm page load lúc user xem sản phẩm; lỗi mạng không làm user buồn. (2) Dedup PHP thay vì SQL `DISTINCT ON`? **Portable** — code chạy giống trên sqlite test lẫn Postgres prod, không phụ thuộc feature riêng của DB. (3) Vì sao chỉ trả active products? Dedup xảy ra trên tất cả events (kể cả sản phẩm bị archive sau); load products active thực → archived tự rơi ra, giá/ảnh luôn current. (4) Tách `BEHAVIORAL_ACTIONS`? Chặn hành động "duyệt thường" (bè sĩ tracking) pollute audit log quản trị (dành cho thao tác CRUD + thanh toán thực).
