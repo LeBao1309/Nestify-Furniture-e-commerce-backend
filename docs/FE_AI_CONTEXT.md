@@ -553,7 +553,7 @@ same uploaded image/video can be attached to many products/variants/categories i
 uploading a fresh copy each time. `MediaAssetResource`: `id, url, type ("image"|"video"), alt_text, width, height, bytes, original_filename, usage_count, created_at` — `cloudinary_id` is never exposed.
 
 #### `GET /api/admin/media` — List library assets (offset pagination)
-- **Query:** `type: string, optional, in:image,video` · `search: string, optional` (matches `original_filename` or `alt_text`) · `unused: bool, optional` (`1`/`true` → only assets with `usage_count === 0`) · `page: integer, optional`
+- **Query:** `type: string, optional, in:image,video` · `search: string, optional` (case-insensitive; every whitespace-separated term must match either `original_filename` or `alt_text`, in any order) · `unused: bool, optional` (`1`/`true` → only assets with `usage_count === 0`) · `page: integer, optional`
 - **Response:** `200` `{ "data": [MediaAssetResource], "meta": { "pagination": { "total", "page", "last_page", "per_page" } } }` — 24/page, newest first.
 
 #### `POST /api/admin/media` — Upload a new asset to the library
