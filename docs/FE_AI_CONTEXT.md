@@ -641,7 +641,7 @@ Requires `auth:sanctum` + permission `manage_vouchers`.
 - **Response:** `200` `{ "data": [VoucherResource], "meta": { "pagination": { "total", "page", "last_page", "per_page" } } }`
 
 #### `POST /api/admin/vouchers` — Create a voucher
-- **Request:** `code: string, required, max:50, unique` · `type: string, required, in:fixed,percentage` · `value: numeric, required, min:0` · `max_discount, min_order_value: numeric, optional, min:0` · `max_usage_total: integer, required, min:1` · `max_usage_per_user: integer, required, min:1` · `starts_at: date, optional` · `expires_at: date, optional, after_or_equal:starts_at` · `status: string, optional, in:active,inactive`
+- **Request:** `code: string, required, max:50, unique` · `type: string, required, in:fixed,percentage` · `value: numeric, required, min:0` (`percentage` max `100`; `fixed` max `9,999,999,999.99`) · `max_discount: numeric, optional, min:0, max:9,999,999,999.99` · `min_order_value: numeric, optional, min:0` · `max_usage_total: integer, required, min:1` · `max_usage_per_user: integer, required, min:1` · `starts_at: date, optional` · `expires_at: date, optional, after_or_equal:starts_at` · `status: string, optional, in:active,inactive`
 - **Response:** `201` `{ "data": VoucherResource }`
 - **Errors:** `422 VALIDATION_FAILED`
 

@@ -55,6 +55,38 @@ class VoucherCrudTest extends TestCase
         $this->assertDatabaseHas('vouchers', ['code' => 'SAVE50K', 'type' => 'fixed']);
     }
 
+    public function test_admin_can_create_a_multi_million_fixed_voucher(): void
+    {
+        $this->actingAs($this->admin)
+            ->postJson('/api/admin/vouchers', [
+                'code'               => 'SAVE2690K',
+                'type'               => 'fixed',
+                'value'              => 2690000,
+                'min_order_value'    => 0,
+                'max_usage_total'    => 100,
+                'max_usage_per_user' => 100,
+                'status'             => 'active',
+            ])
+            ->assertCreated()
+            ->assertJsonPath('data.value', '2690000.00');
+
+        $this->assertDatabaseHas('vouchers', ['code' => 'SAVE2690K', 'value' => 2690000]);
+    }
+
+    public function test_percentage_voucher_cannot_exceed_one_hundred_percent(): void
+    {
+        $this->actingAs($this->admin)
+            ->postJson('/api/admin/vouchers', [
+                'code'               => 'TOO-MUCH',
+                'type'               => 'percentage',
+                'value'              => 101,
+                'max_usage_total'    => 10,
+                'max_usage_per_user' => 1,
+            ])
+            ->assertUnprocessable()
+            ->assertJsonPath('error.code', 'VALIDATION_FAILED');
+    }
+
     public function test_admin_can_create_percentage_voucher(): void
     {
         $this->actingAs($this->admin)

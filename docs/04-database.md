@@ -261,6 +261,7 @@ tự khôi phục, vì vậy cần backup trước khi chạy trên production. 
 ### `vouchers`
 
 - `type` — `percentage` hoặc `fixed`.
+- `value` — `DECIMAL(12,2)` để voucher fixed hỗ trợ số tiền nhiều triệu; khi `type=percentage`, API giới hạn tối đa `100`.
 - `max_discount` — ceiling cho percentage type, NULL cho fixed.
 - `current_usage` — counter, atomic UPDATE:
 

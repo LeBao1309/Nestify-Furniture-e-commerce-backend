@@ -54,8 +54,9 @@ class ApplyVoucherTest extends TestCase
         $this->actingAs($user)
             ->postJson('/api/cart/apply-voucher', ['code' => $voucher->code])
             ->assertOk()
-            ->assertJsonStructure(['data' => ['voucher_id', 'discount_amount']])
-            ->assertJsonPath('data.discount_amount', 50000.0);
+            ->assertJsonStructure(['data' => ['voucher_id', 'discount_amount', 'final_total']])
+            ->assertJsonPath('data.discount_amount', 50000.0)
+            ->assertJsonPath('data.final_total', 450000.0);
     }
 
     public function test_user_can_apply_percentage_voucher(): void
