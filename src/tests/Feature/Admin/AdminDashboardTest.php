@@ -7,6 +7,8 @@ namespace Tests\Feature\Admin;
 use App\Enums\OrderStatus;
 use App\Enums\ReviewStatus;
 use App\Models\Order;
+use App\Models\Payment;
+use App\Models\AuditLog;
 use App\Models\Product;
 use App\Models\Review;
 use App\Models\User;
@@ -52,6 +54,42 @@ class AdminDashboardTest extends TestCase
     public function test_guest_cannot_access_dashboard(): void
     {
         $this->getJson('/api/admin/dashboard')->assertUnauthorized();
+    }
+
+    public function test_dashboard_lists_customer_cancellation_refund_reminders(): void
+    {
+        $customer = User::factory()->create();
+        $order = Order::factory()->cancelled()->create([
+            'user_id'        => $customer->id,
+            'payment_method' => 'payos',
+            'order_number'   => 'NES-260815-0013',
+        ]);
+        Payment::create([
+            'order_id'               => $order->id,
+            'gateway'                => 'payos',
+            'gateway_transaction_id' => 'tx-dashboard-refund',
+            'status'                 => 'refunded',
+            'amount'                 => '10000.00',
+            'refunded_amount'        => '10000.00',
+            'raw_response'           => [],
+        ]);
+        AuditLog::create([
+            'user_id'     => $customer->id,
+            'action'      => 'order.cancel',
+            'entity_type' => 'order',
+            'entity_id'   => $order->id,
+            'new_values'  => ['reason' => 'Không còn nhu cầu', 'refund_recorded' => true],
+        ]);
+
+        $this->actingAs($this->makeSuperAdmin())
+            ->getJson('/api/admin/dashboard')
+            ->assertOk()
+            ->assertJsonPath('data.manual_refunds.count', 1)
+            ->assertJsonPath('data.manual_refunds.total_amount', 10000)
+            ->assertJsonPath('data.manual_refunds.orders.0.id', $order->id)
+            ->assertJsonPath('data.manual_refunds.orders.0.order_number', 'NES-260815-0013')
+            ->assertJsonPath('data.manual_refunds.orders.0.amount', 10000)
+            ->assertJsonPath('data.manual_refunds.orders.0.reason', 'Không còn nhu cầu');
     }
 
     public function test_customer_without_permission_cannot_access_dashboard(): void

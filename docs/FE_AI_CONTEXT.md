@@ -595,12 +595,17 @@ uploading a fresh copy each time. `MediaAssetResource`: `id, url, type ("image"|
 
 Requires `auth:sanctum` + permission `manage_orders` (refund requires `refund`).
 
+#### `GET /api/admin/dashboard` — Dashboard aggregates and refund reminders
+- **Auth:** permission `view_dashboard`
+- **Response:** existing order/revenue/catalog/customer/review aggregates plus `manual_refunds: {count, total_amount, orders}`. `orders` contains at most five recent `{id, order_number, amount, reason, cancelled_at}` customer-cancelled PayOS refunds for dashboard alerts and direct detail links.
+- **Important:** these rows are recorded refund obligations. They remain reminders because the current system does not receive confirmation that staff completed the actual PayOS transfer.
+
 #### `GET /api/admin/orders` — List all orders (offset pagination, optional `?status=` filter)
 - **Response:** `200` `{ "data": [Admin OrderResource], "meta": { "pagination": { "total", "page", "last_page", "per_page" } } }` — adds `user: {id, name, email}` to the standard `OrderResource` fields
 
 #### `GET /api/admin/orders/{id}` — Show one order
 - **Auth:** permission `manage_orders`
-- **Response:** `200` `{ "data": Admin OrderResource }` — includes `payment_method`, `user: {id, name, email}`, `items`, and `shipping_address`
+- **Response:** `200` `{ "data": Admin OrderResource }` — includes `payment_method`, `user: {id, name, email}`, `items`, `shipping_address`, latest `payment: {id, gateway, status, amount, refunded_amount}|null`, and customer `cancellation: {reason, refund_recorded, cancelled_at}|null`. A cancellation with `refund_recorded=true` means the accounting record exists, but staff must still transfer the money manually through PayOS.
 - **Errors:** `404 NOT_FOUND`
 
 #### `PATCH /api/admin/orders/{id}/status` — Transition order status

@@ -5,10 +5,12 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Admin;
 
 use App\Enums\OrderStatus;
+use App\Enums\PaymentStatus;
 use App\Enums\ProductStatus;
 use App\Enums\ReviewStatus;
 use App\Http\Controllers\Controller;
 use App\Models\Order;
+use App\Models\Payment;
 use App\Models\Product;
 use App\Models\Review;
 use App\Models\User;
@@ -31,6 +33,17 @@ final class DashboardController extends Controller
             ->groupBy('status')
             ->pluck('total', 'status');
 
+        $manualRefundQuery = Payment::query()
+            ->where('gateway', 'payos')
+            ->where('status', PaymentStatus::Refunded)
+            ->whereHas('order.cancellationAudit', fn ($query) => $query->where('new_values->refund_recorded', true));
+
+        $recentManualRefunds = (clone $manualRefundQuery)
+            ->with(['order:id,order_number,user_id', 'order.cancellationAudit'])
+            ->latest('payments.updated_at')
+            ->limit(5)
+            ->get();
+
         return response()->json([
             'data' => [
                 'orders' => [
@@ -49,6 +62,17 @@ final class DashboardController extends Controller
                 ],
                 'customers'       => (int) User::count(),
                 'pending_reviews' => (int) Review::where('status', ReviewStatus::Pending)->count(),
+                'manual_refunds'  => [
+                    'count'        => (clone $manualRefundQuery)->count(),
+                    'total_amount' => (float) (clone $manualRefundQuery)->sum('refunded_amount'),
+                    'orders'       => $recentManualRefunds->map(fn (Payment $payment) => [
+                        'id'           => $payment->order->id,
+                        'order_number' => $payment->order->order_number,
+                        'amount'       => (float) $payment->refunded_amount,
+                        'reason'       => $payment->order->cancellationAudit?->new_values['reason'] ?? null,
+                        'cancelled_at' => $payment->order->cancellationAudit?->created_at?->toIso8601String(),
+                    ])->values(),
+                ],
             ],
         ]);
     }

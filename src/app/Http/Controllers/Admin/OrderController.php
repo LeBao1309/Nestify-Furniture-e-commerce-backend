@@ -43,7 +43,7 @@ class OrderController extends Controller
 
     public function show(int $id): JsonResponse
     {
-        $order = Order::with(['user:id,name,email', 'items', 'shippingAddress'])
+        $order = Order::with(['user:id,name,email', 'items', 'shippingAddress', 'latestPayment', 'cancellationAudit'])
             ->findOrFail($id);
 
         return response()->json(['data' => new OrderResource($order)]);

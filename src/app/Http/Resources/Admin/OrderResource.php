@@ -28,6 +28,18 @@ class OrderResource extends JsonResource
             ]),
             'items'           => OrderItemResource::collection($this->whenLoaded('items')),
             'shipping_address' => $this->whenLoaded('shippingAddress'),
+            'payment'         => $this->whenLoaded('latestPayment', fn () => $this->latestPayment ? [
+                'id'              => $this->latestPayment->id,
+                'gateway'         => $this->latestPayment->gateway,
+                'status'          => $this->latestPayment->status->value,
+                'amount'          => (float) $this->latestPayment->amount,
+                'refunded_amount' => (float) $this->latestPayment->refunded_amount,
+            ] : null),
+            'cancellation'    => $this->whenLoaded('cancellationAudit', fn () => $this->cancellationAudit ? [
+                'reason'          => $this->cancellationAudit->new_values['reason'] ?? null,
+                'refund_recorded' => (bool) ($this->cancellationAudit->new_values['refund_recorded'] ?? false),
+                'cancelled_at'    => $this->cancellationAudit->created_at?->toIso8601String(),
+            ] : null),
             'created_at'      => $this->created_at?->toIso8601String(),
         ];
     }

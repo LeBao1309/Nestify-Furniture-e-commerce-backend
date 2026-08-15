@@ -6,6 +6,7 @@ namespace Tests\Feature\Admin;
 
 use App\Enums\OrderStatus;
 use App\Enums\PaymentStatus;
+use App\Models\AuditLog;
 use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\OrderShippingAddress;
@@ -86,6 +87,43 @@ class AdminOrderTest extends TestCase
             ->assertJsonCount(1, 'data.items')
             ->assertJsonPath('data.shipping_address.recipient_name', 'Bao Le')
             ->assertJsonPath('data.shipping_address.address_line1', '123 Nguyen Hue');
+    }
+
+    public function test_cancelled_order_detail_exposes_recorded_refund_and_customer_reason(): void
+    {
+        $order = Order::factory()->cancelled()->create([
+            'user_id'        => $this->customer->id,
+            'payment_method' => 'payos',
+            'total'          => '10000.00',
+        ]);
+        $payment = Payment::create([
+            'order_id'               => $order->id,
+            'gateway'                => 'payos',
+            'gateway_transaction_id' => 'tx-customer-cancel',
+            'status'                 => PaymentStatus::Refunded,
+            'amount'                 => '10000.00',
+            'refunded_amount'        => '10000.00',
+            'raw_response'           => [],
+        ]);
+        AuditLog::create([
+            'user_id'     => $this->customer->id,
+            'action'      => 'order.cancel',
+            'entity_type' => 'order',
+            'entity_id'   => $order->id,
+            'old_values'  => ['status' => 'paid'],
+            'new_values'  => ['status' => 'cancelled', 'reason' => 'Không còn nhu cầu', 'refund_recorded' => true],
+        ]);
+
+        $this->actingAs($this->admin)
+            ->getJson("/api/admin/orders/{$order->id}")
+            ->assertOk()
+            ->assertJsonPath('data.payment.id', $payment->id)
+            ->assertJsonPath('data.payment.gateway', 'payos')
+            ->assertJsonPath('data.payment.status', 'refunded')
+            ->assertJsonPath('data.payment.amount', 10000)
+            ->assertJsonPath('data.payment.refunded_amount', 10000)
+            ->assertJsonPath('data.cancellation.reason', 'Không còn nhu cầu')
+            ->assertJsonPath('data.cancellation.refund_recorded', true);
     }
 
     public function test_admin_can_update_order_status(): void

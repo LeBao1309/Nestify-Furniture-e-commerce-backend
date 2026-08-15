@@ -378,6 +378,7 @@ sequenceDiagram
 - **KHÔNG gọi gateway** (PayOS hoàn tay qua dashboard). Hệ thống chỉ **ghi nhận**:
   - **Partial:** cập nhật `Payment.refunded_amount`/status — chỉ ghi tiền.
   - **Full** (status→Refunded & order đang Paid): **restock** từng item + **nhả voucher** + set Order **Cancelled** (1 điểm restock duy nhất do flow huỷ sở hữu).
+- Khi khách tự hủy đơn PayOS đã thu tiền, detail admin đọc latest payment + audit `order.cancel` để hiện số tiền đã ghi nhận, lý do hủy và cảnh báo chuyển trả PayOS thủ công; form hoàn mới bị ẩn khi payment đã `refunded` để tránh ghi trùng.
 
 > **Phản biện:** Vì sao không gọi API hoàn tiền tự động? PayOS không có sandbox hoàn tiền tiện trong scope đồ án → chọn **recorded refund** (an toàn, kiểm toán được) thay vì giả lập gateway luôn-thành-công (anti-pattern A3). Full refund huỷ đơn để tránh restock 2 lần.
 
@@ -811,7 +812,7 @@ Ownership: `$user->addresses()->findOrFail($addressId)`. Invariant: partial uniq
 | Delete | `/admin/vouchers/{id}` | DELETE | manage_vouchers | AdminVoucherController::destroy | VoucherService::delete | DELETE vouchers | — | Confirm → invalidate |
 
 ### 11.3 Admin Order Management
-**List:** `GET /admin/orders` → `AdminOrderController::index` — filter theo status, offset pagination. **Show:** `GET /admin/orders/{id}` → detail kèm items, payments, shipping address.
+**List:** `GET /admin/orders` → `AdminOrderController::index` — filter theo status, offset pagination. **Show:** `GET /admin/orders/{id}` → detail kèm items, latest payment, audit hủy của khách và shipping address; FE dùng payment/audit để hiện nghĩa vụ hoàn PayOS thay vì form trống.
 **Transition:** `PATCH /admin/orders/{id}/status {status}` → `OrderService::transition`. State machine: `PendingPayment→Cancelled`, `Paid→Processing|Cancelled`, `Processing→Shipped|Cancelled`, `Shipped→Delivered`. Cancelled → gọi `reverseOrderHolds` (release/restock inventory + release voucher). AuditLog ghi `order.status_transition`. Không tự refund.
 **Refund:** `POST /admin/orders/{id}/refund {amount?, reason?}` (perm `refund`) → `PaymentService::refund` — partial chỉ ghi tiền; full restock + cancel order.
 
@@ -819,7 +820,7 @@ Ownership: `$user->addresses()->findOrFail($addressId)`. Invariant: partial uniq
 `GET /admin/users` → `UserController::index` → `UserService::list(search?, type?, role?, perPage=20)`. Filter: `type=staff` (has non-customer role), `type=customer` (only customer role), `role=<name>` (narrow to role). Pagination offset 20/trang. Response: `UserResource` kèm roles.
 
 ### 11.5 Admin Dashboard
-`GET /admin/dashboard` (perm `view_dashboard`) → `DashboardController::index`. Aggregation queries: COUNT orders by status, SUM revenue (paid/processing/shipped/delivered), COUNT products/categories, COUNT customers, COUNT pending reviews.
+`GET /admin/dashboard` (perm `view_dashboard`) → `DashboardController::index`. Aggregation queries: COUNT orders by status, SUM revenue (paid/processing/shipped/delivered), COUNT products/categories, COUNT customers, COUNT pending reviews. Dashboard còn tổng hợp các payment PayOS `refunded` phát sinh từ audit khách tự hủy: trả count, tổng tiền và 5 đơn gần nhất để FE hiện banner “cần xử lý”, hàng đợi tác vụ và link thẳng tới chi tiết đơn. Đây là reminder cho thao tác chuyển tiền tay; chưa có trạng thái xác nhận payout thực tế nên reminder chưa thể tự đóng sau khi admin thao tác trên PayOS.
 
 ### 11.6 Health Check (AD2)
 **Actor:** Admin (perm `view_health`). **Trigger:** Monitoring system polling.
