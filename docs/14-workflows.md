@@ -805,7 +805,7 @@ Ownership: `$user->addresses()->findOrFail($addressId)`. Invariant: partial uniq
 | Op | Route | Method | Permission | Controller | Service | DB | Validation | FE |
 |---|---|---|---|---|---|---|---|---|
 | List | `/admin/vouchers` | GET | manage_vouchers | AdminVoucherController::index | VoucherService | SELECT vouchers (paginate) | — | useVouchers → table |
-| Create | `/admin/vouchers` | POST | manage_vouchers | AdminVoucherController::store | VoucherService::create | INSERT vouchers | code unique; type in [percentage,fixed]; value > 0; max_usage_per_user ≥ 1 | VoucherFormModal → invalidate |
+| Create | `/admin/vouchers` | POST | manage_vouchers | AdminVoucherController::store | VoucherService::create | INSERT vouchers | code unique; type in [percentage,fixed]; tiền `DECIMAL(12,2)`; percentage ≤ 100; max_usage_per_user ≥ 1 | VoucherFormModal → invalidate |
 | Show | `/admin/vouchers/{id}` | GET | manage_vouchers | AdminVoucherController::show | — | SELECT voucher | — | Edit form prefill |
 | Update | `/admin/vouchers/{id}` | PATCH | manage_vouchers | AdminVoucherController::update | VoucherService::update | UPDATE vouchers | Same rules as create | VoucherFormModal → invalidate |
 | Delete | `/admin/vouchers/{id}` | DELETE | manage_vouchers | AdminVoucherController::destroy | VoucherService::delete | DELETE vouchers | — | Confirm → invalidate |
