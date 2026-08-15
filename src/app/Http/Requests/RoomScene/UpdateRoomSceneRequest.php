@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Http\Requests\RoomScene;
 
 use App\Rules\IdentityFurnitureScale;
+use App\Models\RoomScene;
+use App\Support\RoomGeometryValidator;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -21,9 +23,9 @@ class UpdateRoomSceneRequest extends FormRequest
             'name' => ['sometimes', 'string', 'max:255'],
             'description' => ['sometimes', 'nullable', 'string', 'max:1000'],
             'room_type' => ['sometimes', 'string', Rule::in(['living_room', 'bedroom', 'dining_room', 'kitchen', 'workspace', 'nursery', 'entryway', 'other'])],
-            'width' => ['sometimes', 'numeric', 'min:0.01', 'max:999999.99'],
-            'depth' => ['sometimes', 'numeric', 'min:0.01', 'max:999999.99'],
-            'height' => ['sometimes', 'numeric', 'min:0.01', 'max:999999.99'],
+            'width' => ['sometimes', 'numeric', 'between:2,30'],
+            'depth' => ['sometimes', 'numeric', 'between:2,30'],
+            'height' => ['sometimes', 'numeric', 'between:2,5'],
             'wall_back' => ['sometimes', 'boolean'],
             'wall_left' => ['sometimes', 'boolean'],
             'wall_right' => ['sometimes', 'boolean'],
@@ -48,6 +50,30 @@ class UpdateRoomSceneRequest extends FormRequest
             'items.*.scale.y' => ['nullable', 'numeric', new IdentityFurnitureScale],
             'items.*.scale.z' => ['nullable', 'numeric', new IdentityFurnitureScale],
         ];
+    }
+
+    public function withValidator($validator): void
+    {
+        $validator->after(function ($validator) {
+            if ($validator->errors()->isNotEmpty()) return;
+            $sceneId = $this->route('id') ?? $this->route('room_scene');
+            $scene = RoomScene::with('items')->find($sceneId);
+            if (! $scene) return;
+
+            $items = $this->has('items') ? $this->input('items', []) : $scene->items->map(fn ($item) => [
+                'variant_id' => $item->variant_id,
+                'position' => ['x' => $item->pos_x, 'y' => $item->pos_y, 'z' => $item->pos_z],
+                'rotation' => ['x' => $item->rot_x, 'y' => $item->rot_y, 'z' => $item->rot_z],
+            ])->all();
+
+            RoomGeometryValidator::validate(
+                $validator,
+                (float) $this->input('width', $scene->width),
+                (float) $this->input('depth', $scene->depth),
+                $items,
+                $this->has('obstacles') ? $this->input('obstacles', []) : ($scene->obstacles ?? []),
+            );
+        });
     }
 
     public function messages(): array

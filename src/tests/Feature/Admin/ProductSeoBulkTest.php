@@ -332,6 +332,22 @@ class ProductSeoBulkTest extends TestCase
         $this->assertDatabaseHas('product_seo_drafts', ['product_id' => $product->id, 'status' => 'applied']);
     }
 
+    public function test_apply_rejects_a_failed_or_dismissed_draft(): void
+    {
+        $admin = $this->makeSuperAdmin();
+        $product = Product::factory()->create(['meta_title' => 'Gốc']);
+        ProductSeoDraft::create([
+            'product_id' => $product->id,
+            'status' => 'failed',
+            'meta_title' => 'Không được áp dụng',
+        ]);
+
+        $this->actingAs($admin)
+            ->postJson("/api/admin/products/{$product->id}/seo/draft/apply")
+            ->assertNotFound();
+        $this->assertSame('Gốc', $product->fresh()->meta_title);
+    }
+
     public function test_update_edits_the_pending_draft_without_changing_the_product(): void
     {
         $admin = $this->makeSuperAdmin();

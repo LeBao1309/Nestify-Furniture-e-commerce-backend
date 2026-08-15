@@ -378,6 +378,7 @@ sequenceDiagram
 - **KHÔNG gọi gateway** (PayOS hoàn tay qua dashboard). Hệ thống chỉ **ghi nhận**:
   - **Partial:** cập nhật `Payment.refunded_amount`/status — chỉ ghi tiền.
   - **Full** (status→Refunded & order đang Paid): **restock** từng item + **nhả voucher** + set Order **Cancelled** (1 điểm restock duy nhất do flow huỷ sở hữu).
+- Khi khách tự hủy đơn PayOS đã thu tiền, detail admin đọc latest payment + audit `order.cancel` để hiện số tiền đã ghi nhận, lý do hủy và cảnh báo chuyển trả PayOS thủ công; form hoàn mới bị ẩn khi payment đã `refunded` để tránh ghi trùng.
 
 > **Phản biện:** Vì sao không gọi API hoàn tiền tự động? PayOS không có sandbox hoàn tiền tiện trong scope đồ án → chọn **recorded refund** (an toàn, kiểm toán được) thay vì giả lập gateway luôn-thành-công (anti-pattern A3). Full refund huỷ đơn để tránh restock 2 lần.
 
@@ -447,7 +448,7 @@ geometry.
 `POST /room-scenes` → `CreateRoomSceneDTO` → `RoomSceneController::store` → `RoomSceneService::create($dto, $user)`.
 **Transaction:** lock row user → đếm room hiện có → nếu đã có 8 thì 422
 `error.details.fields.room` → tạo `RoomScene` (name, `room_type`,
-width/depth/height 0.01–999999.99, wall flags, `obstacles` JSON, is_public=false,
+width/depth 2–30 m, height 2–5 m, wall flags, `obstacles` JSON, is_public=false,
 share_token=null) → tạo từng `RoomSceneItem` (variant_id,
 position/rotation/scale). Scale mỗi axis phải `1 ± 0.000001`.
 **Response:** 201 `RoomSceneResource`.
@@ -458,8 +459,8 @@ position/rotation/scale). Scale mỗi axis phải `1 ± 0.000001`.
 ### 9.4 Update scene (RP4)
 `PATCH /room-scenes/{id}` → `UpdateRoomSceneDTO` → `RoomSceneController::update` → `RoomSceneService::update($scene, $dto)`.
 **Transaction:** nếu `attributes` có → update scene fields, gồm replace toàn bộ `obstacles` khi key này được gửi. Nếu `items` có → **delete toàn bộ items cũ + create mới** (replace all). Nếu không có `items` → giữ nguyên items.
-**Obstacle contract:** tối đa 50 phần tử `{id,type,x,z,width,depth,rotation}`; type thuộc `column|cutout|restricted|door_swing`. Backend kiểm kiểu/range, FE chịu trách nhiệm collision và biên phòng.
-**Scale guard:** mỗi scale component `1 ± 0.000001`. Backend chỉ validate numeric — không bounds-check hay overlap.
+**Obstacle contract:** tối đa 50 phần tử `{id,type,x,z,width,depth,rotation}`; type thuộc `column|cutout|restricted|door_swing`. Backend kiểm kiểu/range và toàn footprint sau xoay phải nằm trong biên phòng.
+**Geometry guard:** mỗi scale component `1 ± 0.000001`, Y=0. Backend kiểm bounds, footprint model đã xác nhận sau xoay Y và overlap với item/obstacle; PATCH kích thước kiểm lại geometry đang lưu. Model legacy chưa xác nhận chỉ kiểm tâm/Y vì chưa có footprint đáng tin cậy.
 
 ### 9.5 Delete scene (RP5)
 `DELETE /room-scenes/{id}` → `RoomSceneController::destroy` → `RoomSceneService::delete($scene)`: cleanup preview Cloudinary (best-effort) → `$scene->delete()` (cascade items). Ownership: route model binding scope.
@@ -625,10 +626,9 @@ docker exec nestify_app php artisan ai:embeddings-sync --drain-only
 
 ### 10c.6 Áp dụng draft — ASEO6
 `POST /admin/products/{product}/seo/draft/apply` → `BulkSeoController::apply`:
-- Chặn nếu draft không tồn tại hoặc `status === 'applied'` (404).
+- Chỉ chấp nhận draft `status === 'pending'`; trạng thái khác hoặc không tồn tại trả 404.
 - Copy **non-empty fields** từ draft sang product: `description`, `meta_title`, `meta_description`, `focus_keyword`.
 - `$product->fill($fields)->save()` + `$draft->update(['status' => 'applied'])`.
-- **Gap:** Không kiểm `status === 'pending'` — có thể apply failed/dismissed draft nếu record còn.
 
 ### 10c.7 Bỏ draft — ASEO7
 `POST /admin/products/{product}/seo/draft/dismiss` → `BulkSeoController::dismiss`:
@@ -811,7 +811,7 @@ Ownership: `$user->addresses()->findOrFail($addressId)`. Invariant: partial uniq
 | Delete | `/admin/vouchers/{id}` | DELETE | manage_vouchers | AdminVoucherController::destroy | VoucherService::delete | DELETE vouchers | — | Confirm → invalidate |
 
 ### 11.3 Admin Order Management
-**List:** `GET /admin/orders` → `AdminOrderController::index` — filter theo status, offset pagination. **Show:** `GET /admin/orders/{id}` → detail kèm items, payments, shipping address.
+**List:** `GET /admin/orders` → `AdminOrderController::index` — filter theo status, offset pagination. **Show:** `GET /admin/orders/{id}` → detail kèm items, latest payment, audit hủy của khách và shipping address; FE dùng payment/audit để hiện nghĩa vụ hoàn PayOS thay vì form trống.
 **Transition:** `PATCH /admin/orders/{id}/status {status}` → `OrderService::transition`. State machine: `PendingPayment→Cancelled`, `Paid→Processing|Cancelled`, `Processing→Shipped|Cancelled`, `Shipped→Delivered`. Cancelled → gọi `reverseOrderHolds` (release/restock inventory + release voucher). AuditLog ghi `order.status_transition`. Không tự refund.
 **Refund:** `POST /admin/orders/{id}/refund {amount?, reason?}` (perm `refund`) → `PaymentService::refund` — partial chỉ ghi tiền; full restock + cancel order.
 
@@ -819,7 +819,7 @@ Ownership: `$user->addresses()->findOrFail($addressId)`. Invariant: partial uniq
 `GET /admin/users` → `UserController::index` → `UserService::list(search?, type?, role?, perPage=20)`. Filter: `type=staff` (has non-customer role), `type=customer` (only customer role), `role=<name>` (narrow to role). Pagination offset 20/trang. Response: `UserResource` kèm roles.
 
 ### 11.5 Admin Dashboard
-`GET /admin/dashboard` (perm `view_dashboard`) → `DashboardController::index`. Aggregation queries: COUNT orders by status, SUM revenue (paid/processing/shipped/delivered), COUNT products/categories, COUNT customers, COUNT pending reviews.
+`GET /admin/dashboard` (perm `view_dashboard`) → `DashboardController::index`. Aggregation queries: COUNT orders by status, SUM revenue (paid/processing/shipped/delivered), COUNT products/categories, COUNT customers, COUNT pending reviews. Dashboard tổng hợp payment PayOS `refunded` từ audit khách tự hủy nhưng chưa có `manual_refund_completed_at`. Sau khi chuyển tiền thật, admin gọi `POST /admin/orders/{id}/refund/complete` với mã tham chiếu; hệ thống lưu actor/time/reference/note, ghi audit và đóng reminder lũy đẳng.
 
 ### 11.6 Health Check (AD2)
 **Actor:** Admin (perm `view_health`). **Trigger:** Monitoring system polling.

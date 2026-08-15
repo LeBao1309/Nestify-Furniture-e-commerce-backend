@@ -6,6 +6,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\RefundRequest;
+use App\Http\Requests\Admin\CompleteManualRefundRequest;
 use App\Http\Requests\Admin\UpdateOrderStatusRequest;
 use App\Http\Resources\Admin\OrderResource;
 use App\Models\Order;
@@ -43,7 +44,7 @@ class OrderController extends Controller
 
     public function show(int $id): JsonResponse
     {
-        $order = Order::with(['user:id,name,email', 'items', 'shippingAddress'])
+        $order = Order::with(['user:id,name,email', 'items', 'shippingAddress', 'latestPayment', 'cancellationAudit'])
             ->findOrFail($id);
 
         return response()->json(['data' => new OrderResource($order)]);
@@ -73,6 +74,25 @@ class OrderController extends Controller
             'payment_id'      => $payment->id,
             'status'          => $payment->status->value,
             'refunded_amount' => (float) $payment->refunded_amount,
+        ]]);
+    }
+
+    public function completeManualRefund(CompleteManualRefundRequest $request, int $id): JsonResponse
+    {
+        $order = Order::findOrFail($id);
+        $payment = $this->paymentService->completeManualRefund(
+            $order,
+            $request->validated('reference'),
+            $request->validated('note'),
+        );
+
+        return response()->json(['data' => [
+            'order_id' => $order->id,
+            'payment_id' => $payment->id,
+            'completed_at' => $payment->manual_refund_completed_at?->toIso8601String(),
+            'completed_by' => $payment->manual_refund_completed_by,
+            'reference' => $payment->manual_refund_reference,
+            'note' => $payment->manual_refund_note,
         ]]);
     }
 }

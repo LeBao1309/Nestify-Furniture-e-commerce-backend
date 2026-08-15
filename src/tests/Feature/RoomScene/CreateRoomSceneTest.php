@@ -168,6 +168,42 @@ class CreateRoomSceneTest extends TestCase
             ->assertJsonStructure(['error' => ['details' => ['fields' => ['items.0.variant_id']]]]);
     }
 
+    public function test_create_rejects_geometry_outside_the_room_or_above_the_floor(): void
+    {
+        $user = User::factory()->verified()->create();
+        $variant = ProductVariant::factory()->create();
+
+        $this->actingAs($user)->postJson('/api/room-scenes', $this->payload([
+            'items' => [[
+                'variant_id' => $variant->id,
+                'position' => ['x' => 9, 'y' => 1, 'z' => 0],
+            ]],
+        ]))->assertUnprocessable()
+            ->assertJsonStructure(['error' => ['details' => ['fields' => [
+                'items.0.position', 'items.0.position.y',
+            ]]]]);
+    }
+
+    public function test_create_rejects_an_obstacle_crossing_a_wall(): void
+    {
+        $user = User::factory()->verified()->create();
+        $this->actingAs($user)->postJson('/api/room-scenes', $this->payload([
+            'obstacles' => [[
+                'id' => 'outside', 'type' => 'restricted', 'x' => 2.6, 'z' => 0,
+                'width' => 1, 'depth' => 1, 'rotation' => 0,
+            ]],
+        ]))->assertUnprocessable()
+            ->assertJsonStructure(['error' => ['details' => ['fields' => ['obstacles.0']]]]);
+    }
+
+    public function test_room_dimensions_follow_the_supported_editor_limits(): void
+    {
+        $user = User::factory()->verified()->create();
+        $this->actingAs($user)->postJson('/api/room-scenes', $this->payload(['width' => 31, 'height' => 6]))
+            ->assertUnprocessable()
+            ->assertJsonStructure(['error' => ['details' => ['fields' => ['width', 'height']]]]);
+    }
+
     // ─── Response Shape ──────────────────────────────────────────────────────
 
     public function test_create_response_does_not_leak_user_id(): void
