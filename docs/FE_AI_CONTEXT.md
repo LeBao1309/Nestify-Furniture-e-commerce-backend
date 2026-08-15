@@ -372,8 +372,8 @@ via `voucher_code`. Full voucher data and CRUD remain admin-only.
 
 - **Request obstacle geometry:** optional `obstacles` array (max 50), using the `RoomSceneResource.obstacles` shape; dimensions are metres and rotation is radians.
 - **Auth:** Sanctum + verified
-- **Request:** `name: string, required, max:255` · `description: string, optional, max:1000` · `room_type: optional, default=other`, one of `living_room|bedroom|dining_room|kitchen|workspace|nursery|entryway|other` · `width, depth, height: numeric, required, min:0.01, max:999999.99` · `items: array, optional` with `items.*.variant_id: integer, required, exists:product_variants,id` and optional `position/rotation/scale` `{x,y,z}` per item
-- **Geometry enforcement:** every supplied scale component must equal identity within `±0.000001`; non-identity scale returns 422. The server does **not** clamp X/Z to room bounds, force Y=0, normalize rotation, detect overlap, or require a confirmed model. Those guards/warnings are client-side only, so a direct API caller can persist out-of-room geometry but cannot persist customer scale.
+- **Request:** `name: string, required, max:255` · `description: string, optional, max:1000` · `room_type: optional, default=other`, one of `living_room|bedroom|dining_room|kitchen|workspace|nursery|entryway|other` · `width/depth: numeric, 2–30 m` · `height: numeric, 2–5 m` · `items: array, optional` with `items.*.variant_id: integer, required, exists:product_variants,id` and optional `position/rotation/scale` `{x,y,z}` per item
+- **Geometry enforcement:** supplied scale must equal identity within `±0.000001`; Y must be `0`; item centres and obstacles must remain inside room bounds. Confirmed-size models must fit fully after Y rotation, and confirmed footprints/obstacles cannot overlap. PATCH dimensions revalidates persisted geometry. Legacy unconfirmed models have no trustworthy footprint, so the server enforces their centre/Y while the client placeholder remains temporary size evidence.
 - **Response:** `201` `{ "data": RoomSceneResource }`
 - **Errors:** `422 VALIDATION_FAILED` with `error.details.fields.room` when the home already has 8 rooms.
 
@@ -598,6 +598,7 @@ Requires `auth:sanctum` + permission `manage_orders` (refund requires `refund`).
 #### `GET /api/admin/dashboard` — Dashboard aggregates and refund reminders
 - **Auth:** permission `view_dashboard`
 - **Response:** existing order/revenue/catalog/customer/review aggregates plus `manual_refunds: {count, total_amount, orders}`. `orders` contains at most five recent `{id, order_number, amount, reason, cancelled_at}` customer-cancelled PayOS refunds for dashboard alerts and direct detail links.
+- **`POST /api/admin/orders/{id}/refund/complete`** (`refund`) — closes a manual payout after money was actually transferred. Request `{reference: string, required, max:255, note?: string, max:500}`. Stores actor/time/reference/note, writes audit `payment.manual_refund_completed`, is idempotent, and removes the payment from dashboard reminders. Order detail exposes the trace as `payment.manual_refund`.
 - **Important:** these rows are recorded refund obligations. They remain reminders because the current system does not receive confirmation that staff completed the actual PayOS transfer.
 
 #### `GET /api/admin/orders` — List all orders (offset pagination, optional `?status=` filter)

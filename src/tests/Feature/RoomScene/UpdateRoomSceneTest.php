@@ -108,4 +108,41 @@ class UpdateRoomSceneTest extends TestCase
             ->assertUnprocessable()
             ->assertJsonPath('error.code', 'VALIDATION_FAILED');
     }
+
+    public function test_room_cannot_be_shrunk_past_an_existing_confirmed_item(): void
+    {
+        $user = User::factory()->verified()->create();
+        $scene = RoomScene::factory()->create([
+            'user_id' => $user->id,
+            'width' => 6,
+            'depth' => 6,
+        ]);
+        $variant = ProductVariant::factory()->create([
+            'width_cm' => 200,
+            'depth_cm' => 100,
+            'model_scaled_at' => now(),
+        ]);
+        RoomSceneItem::factory()->create([
+            'room_scene_id' => $scene->id,
+            'variant_id' => $variant->id,
+            'pos_x' => 1.5,
+            'pos_y' => 0,
+            'pos_z' => 0,
+            'rot_y' => 0,
+        ]);
+
+        $response = $this->actingAs($user)
+            ->patchJson("/api/room-scenes/{$scene->id}", ['width' => 4]);
+
+        $response
+            ->assertUnprocessable()
+            ->assertJsonPath('error.code', 'VALIDATION_FAILED');
+
+        $this->assertSame(
+            'Nội thất phải nằm hoàn toàn bên trong phòng.',
+            $response->json('error.details.fields')['items.0.position'][0],
+        );
+
+        $this->assertDatabaseHas('room_scenes', ['id' => $scene->id, 'width' => 6]);
+    }
 }

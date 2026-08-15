@@ -339,6 +339,50 @@ class PaymentService
         });
     }
 
+    public function completeManualRefund(Order $order, string $reference, ?string $note): Payment
+    {
+        return DB::transaction(function () use ($order, $reference, $note) {
+            $payment = Payment::query()
+                ->where('order_id', $order->id)
+                ->where('gateway', 'payos')
+                ->where('status', PaymentStatus::Refunded)
+                ->lockForUpdate()
+                ->latest()
+                ->first();
+
+            if (! $payment) {
+                throw new PaymentNotFoundException;
+            }
+
+            if ($payment->manual_refund_completed_at) {
+                return $payment;
+            }
+
+            $payment->update([
+                'manual_refund_completed_at' => now(),
+                'manual_refund_completed_by' => auth()->id(),
+                'manual_refund_reference' => $reference,
+                'manual_refund_note' => $note,
+            ]);
+
+            AuditLog::create([
+                'user_id' => auth()->id(),
+                'action' => 'payment.manual_refund_completed',
+                'entity_type' => 'payment',
+                'entity_id' => $payment->id,
+                'old_values' => ['manual_refund_completed_at' => null],
+                'new_values' => [
+                    'manual_refund_completed_at' => $payment->manual_refund_completed_at?->toIso8601String(),
+                    'reference' => $reference,
+                    'note' => $note,
+                ],
+                'ip_address' => request()->ip(),
+            ]);
+
+            return $payment->fresh();
+        });
+    }
+
     /**
      * Record a full refund when a customer cancels a still-refundable order. This is
      * MONEY-ONLY: it marks the successful payment as refunded + audits it, but does

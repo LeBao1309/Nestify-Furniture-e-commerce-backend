@@ -36,6 +36,7 @@ final class DashboardController extends Controller
         $manualRefundQuery = Payment::query()
             ->where('gateway', 'payos')
             ->where('status', PaymentStatus::Refunded)
+            ->whereNull('manual_refund_completed_at')
             ->whereHas('order.cancellationAudit', fn ($query) => $query->where('new_values->refund_recorded', true));
 
         $recentManualRefunds = (clone $manualRefundQuery)

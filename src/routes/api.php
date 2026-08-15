@@ -181,6 +181,7 @@ Route::prefix('admin')->middleware(['auth:sanctum'])->group(function () {
     });
     Route::middleware('check.permission:refund')->group(function () {
         Route::post('orders/{id}/refund', [AdminOrderController::class, 'refund']);
+        Route::post('orders/{id}/refund/complete', [AdminOrderController::class, 'completeManualRefund']);
     });
     Route::middleware('check.permission:moderate_reviews')->group(function () {
         Route::get('reviews', [ReviewModerationController::class, 'index']);

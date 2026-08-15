@@ -116,7 +116,7 @@ class BulkSeoController extends Controller
     public function apply(Product $product): JsonResponse
     {
         $draft = $product->seoDraft;
-        if (! $draft || $draft->status === 'applied') {
+        if (! $draft || $draft->status !== 'pending') {
             abort(404);
         }
 

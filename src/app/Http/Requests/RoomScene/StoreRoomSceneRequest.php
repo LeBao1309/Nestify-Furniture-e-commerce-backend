@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Requests\RoomScene;
 
 use App\Rules\IdentityFurnitureScale;
+use App\Support\RoomGeometryValidator;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -21,9 +22,9 @@ class StoreRoomSceneRequest extends FormRequest
             'name' => ['required', 'string', 'max:255'],
             'description' => ['nullable', 'string', 'max:1000'],
             'room_type' => ['sometimes', 'string', Rule::in(['living_room', 'bedroom', 'dining_room', 'kitchen', 'workspace', 'nursery', 'entryway', 'other'])],
-            'width' => ['required', 'numeric', 'min:0.01', 'max:999999.99'],
-            'depth' => ['required', 'numeric', 'min:0.01', 'max:999999.99'],
-            'height' => ['required', 'numeric', 'min:0.01', 'max:999999.99'],
+            'width' => ['required', 'numeric', 'between:2,30'],
+            'depth' => ['required', 'numeric', 'between:2,30'],
+            'height' => ['required', 'numeric', 'between:2,5'],
             'wall_back' => ['sometimes', 'boolean'],
             'wall_left' => ['sometimes', 'boolean'],
             'wall_right' => ['sometimes', 'boolean'],
@@ -48,6 +49,20 @@ class StoreRoomSceneRequest extends FormRequest
             'items.*.scale.y' => ['nullable', 'numeric', new IdentityFurnitureScale],
             'items.*.scale.z' => ['nullable', 'numeric', new IdentityFurnitureScale],
         ];
+    }
+
+    public function withValidator($validator): void
+    {
+        $validator->after(function ($validator) {
+            if ($validator->errors()->isNotEmpty()) return;
+            RoomGeometryValidator::validate(
+                $validator,
+                (float) $this->input('width'),
+                (float) $this->input('depth'),
+                $this->input('items', []),
+                $this->input('obstacles', []),
+            );
+        });
     }
 
     public function messages(): array

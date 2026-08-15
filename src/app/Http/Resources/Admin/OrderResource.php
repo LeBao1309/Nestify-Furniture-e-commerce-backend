@@ -34,6 +34,12 @@ class OrderResource extends JsonResource
                 'status'          => $this->latestPayment->status->value,
                 'amount'          => (float) $this->latestPayment->amount,
                 'refunded_amount' => (float) $this->latestPayment->refunded_amount,
+                'manual_refund'   => [
+                    'completed_at' => $this->latestPayment->manual_refund_completed_at?->toIso8601String(),
+                    'completed_by' => $this->latestPayment->manual_refund_completed_by,
+                    'reference'    => $this->latestPayment->manual_refund_reference,
+                    'note'         => $this->latestPayment->manual_refund_note,
+                ],
             ] : null),
             'cancellation'    => $this->whenLoaded('cancellationAudit', fn () => $this->cancellationAudit ? [
                 'reason'          => $this->cancellationAudit->new_values['reason'] ?? null,

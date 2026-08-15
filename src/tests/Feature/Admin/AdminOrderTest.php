@@ -32,6 +32,43 @@ class AdminOrderTest extends TestCase
 
     // ── Happy path ────────────────────────────────────────────────────────────
 
+    public function test_admin_can_close_a_manual_refund_with_a_traceable_reference(): void
+    {
+        $order = Order::factory()->cancelled()->create(['user_id' => $this->customer->id, 'payment_method' => 'payos']);
+        $payment = Payment::create([
+            'order_id' => $order->id,
+            'gateway' => 'payos',
+            'gateway_transaction_id' => 'tx-manual-payout',
+            'status' => PaymentStatus::Refunded,
+            'amount' => '10000.00',
+            'refunded_amount' => '10000.00',
+        ]);
+
+        $this->actingAs($this->admin)
+            ->postJson("/api/admin/orders/{$order->id}/refund/complete", [
+                'reference' => 'PAYOS-REF-001',
+                'note' => 'Đã kiểm tra sao kê',
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.reference', 'PAYOS-REF-001')
+            ->assertJsonPath('data.completed_by', $this->admin->id);
+
+        $this->assertNotNull($payment->fresh()->manual_refund_completed_at);
+        $this->assertDatabaseHas('audit_logs', [
+            'action' => 'payment.manual_refund_completed',
+            'entity_id' => $payment->id,
+        ]);
+    }
+
+    public function test_manual_refund_completion_requires_a_reference(): void
+    {
+        $order = Order::factory()->cancelled()->create(['user_id' => $this->customer->id]);
+        $this->actingAs($this->admin)
+            ->postJson("/api/admin/orders/{$order->id}/refund/complete", [])
+            ->assertUnprocessable()
+            ->assertJsonStructure(['error' => ['details' => ['fields' => ['reference']]]]);
+    }
+
     public function test_admin_can_list_orders(): void
     {
         Order::factory()->count(3)->create();

@@ -92,6 +92,36 @@ class AdminDashboardTest extends TestCase
             ->assertJsonPath('data.manual_refunds.orders.0.reason', 'Không còn nhu cầu');
     }
 
+    public function test_dashboard_hides_a_completed_manual_refund(): void
+    {
+        $customer = User::factory()->create();
+        $admin = $this->makeSuperAdmin();
+        $order = Order::factory()->cancelled()->create(['user_id' => $customer->id, 'payment_method' => 'payos']);
+        Payment::create([
+            'order_id' => $order->id,
+            'gateway' => 'payos',
+            'gateway_transaction_id' => 'tx-completed-refund',
+            'status' => 'refunded',
+            'amount' => '10000.00',
+            'refunded_amount' => '10000.00',
+            'manual_refund_completed_at' => now(),
+            'manual_refund_completed_by' => $admin->id,
+            'manual_refund_reference' => 'BANK-001',
+        ]);
+        AuditLog::create([
+            'user_id' => $customer->id,
+            'action' => 'order.cancel',
+            'entity_type' => 'order',
+            'entity_id' => $order->id,
+            'new_values' => ['refund_recorded' => true],
+        ]);
+
+        $this->actingAs($admin)->getJson('/api/admin/dashboard')
+            ->assertOk()
+            ->assertJsonPath('data.manual_refunds.count', 0)
+            ->assertJsonPath('data.manual_refunds.total_amount', 0);
+    }
+
     public function test_customer_without_permission_cannot_access_dashboard(): void
     {
         $this->actingAs(User::factory()->verified()->create())
