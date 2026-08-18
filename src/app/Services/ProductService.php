@@ -5,6 +5,7 @@ namespace App\Services;
 use App\DTOs\ProductFilterDTO;
 use App\Enums\OrderStatus;
 use App\Enums\ProductStatus;
+use App\Models\Category;
 use App\Models\Product;
 use App\Models\ProductVariant;
 use Illuminate\Contracts\Pagination\CursorPaginator;
@@ -33,7 +34,28 @@ class ProductService
 
         // Filter by category slug
         if ($dto->category) {
-            $query->whereHas('category', fn ($q) => $q->where('slug', $dto->category));
+            $category = Category::query()->where('slug', $dto->category)->first();
+
+            if ($category) {
+                $categoryIds = [$category->id];
+                $parentIds = [$category->id];
+
+                // Categories are an adjacency list. Walk every level so browsing a
+                // parent also includes products assigned to any nested child.
+                while ($parentIds !== []) {
+                    $parentIds = Category::query()
+                        ->whereIn('parent_id', $parentIds)
+                        ->pluck('id')
+                        ->all();
+                    $categoryIds = [...$categoryIds, ...$parentIds];
+                }
+
+                $query->whereIn('category_id', $categoryIds);
+            } else {
+                // Preserve the public listing contract: an unknown category filter
+                // returns an empty collection rather than unrelated products.
+                $query->whereRaw('1 = 0');
+            }
         }
 
         // Filter by brand via JSONB attributes

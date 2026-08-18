@@ -137,6 +137,8 @@ sequenceDiagram
 
 **API:** `GET /products?filter[category]=&filter[brand]=&filter[wood_type]=&filter[price_min]=&filter[price_max]=&filter[search]=&sort=&cursor=&limit=` (public, không auth).
 
+`filter[category]` nhận slug và gom sản phẩm gắn trực tiếp vào danh mục đó cùng mọi danh mục hậu duệ. Service duyệt adjacency list `categories.parent_id` theo từng tầng rồi lọc `products.category_id IN (...)`; vì vậy chọn danh mục cha không làm mất sản phẩm đang gắn ở danh mục con/cháu. Slug không tồn tại trả collection rỗng.
+
 **Controller:** `ProductController::index` → `ProductFilterDTO::fromRequest($request)` → `ProductService::list($dto)`.
 
 **Service — ProductService::list (code: `ProductService.php:23-89`):**
