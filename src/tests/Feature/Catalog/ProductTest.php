@@ -117,6 +117,37 @@ class ProductTest extends TestCase
                  ->assertJsonCount(2, 'data');
     }
 
+    public function test_parent_category_filter_includes_products_from_all_descendants(): void
+    {
+        $parent = $this->createCategory(['name' => 'Phòng khách', 'slug' => 'phong-khach-filter-test']);
+        $child = $this->createCategory(['name' => 'Sofa', 'slug' => 'sofa-child-filter-test', 'parent_id' => $parent->id]);
+        $grandchild = $this->createCategory(['name' => 'Sofa góc', 'slug' => 'sofa-corner-filter-test', 'parent_id' => $child->id]);
+        $other = $this->createCategory(['name' => 'Phòng ngủ', 'slug' => 'phong-ngu-filter-test']);
+
+        $directProduct = $this->createProduct($parent, ['slug' => 'living-direct-' . uniqid()]);
+        $childProduct = $this->createProduct($child, ['slug' => 'living-child-' . uniqid()]);
+        $grandchildProduct = $this->createProduct($grandchild, ['slug' => 'living-grandchild-' . uniqid()]);
+        $this->createProduct($other, ['slug' => 'bedroom-other-' . uniqid()]);
+
+        $response = $this->getJson('/api/products?filter[category]=phong-khach-filter-test');
+
+        $response->assertOk()
+            ->assertJsonCount(3, 'data')
+            ->assertJsonFragment(['id' => $directProduct->id])
+            ->assertJsonFragment(['id' => $childProduct->id])
+            ->assertJsonFragment(['id' => $grandchildProduct->id]);
+    }
+
+    public function test_unknown_category_filter_returns_no_products(): void
+    {
+        $category = $this->createCategory();
+        $this->createProduct($category);
+
+        $this->getJson('/api/products?filter[category]=does-not-exist')
+            ->assertOk()
+            ->assertJsonCount(0, 'data');
+    }
+
     private function makeVariant(Product $product, float $price, bool $active = true): ProductVariant
     {
         return ProductVariant::create([

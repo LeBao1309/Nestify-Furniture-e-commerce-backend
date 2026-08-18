@@ -20,6 +20,10 @@ Furniture e-commerce backend (Laravel 13 + PostgreSQL 16 + pgvector) with two di
 
 `14-workflows.md` mô tả **luồng end-to-end của từng chức năng** (actor → tầng → side-effect → lỗi → **điểm phản biện**) — tài liệu học nhanh nhất để hiểu hệ thống và trả lời hội đồng. Các doc đánh số bên dưới là tham chiếu chi tiết theo chủ đề.
 
+Nếu chưa quen các thuật ngữ như API, Sanctum, RBAC, TTL, CORS, XSS, Redis, React,
+Three.js hay RAG, đọc [`TECHNOLOGY-CONCEPTS-HANDBOOK.md`](TECHNOLOGY-CONCEPTS-HANDBOOK.md) trước.
+Tài liệu này là cẩm nang nhập môn bao phủ cả BE, FE, AI, 3D và hạ tầng.
+
 ---
 
 ## Reading order for new contributors
@@ -49,6 +53,7 @@ Read in this order — each builds on the previous:
 
 | Need to know… | Look in |
 |---|---|
+| Khái niệm/công nghệ là gì và Nestify dùng ra sao | [`TECHNOLOGY-CONCEPTS-HANDBOOK.md`](TECHNOLOGY-CONCEPTS-HANDBOOK.md) |
 | How to run the project locally | [`05-setup.md`](05-setup.md) |
 | Full list of endpoints | [`06-api.md`](06-api.md) |
 | Error code catalog | [`06-api.md`](06-api.md#error-codes-canonical-list) |
