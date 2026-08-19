@@ -136,7 +136,7 @@ LIMIT ?;                               -- mặc định 5
 
 ### Step 3: Assemble context
 
-`ChatbotService` nối nội dung các chunk lấy được bằng separator `\n---\n`, rồi đưa vào `systemInstruction`. Sources trả về client gồm `entity_type` + `entity_id` (+ `product_name` cho product).
+`ChatbotService` chuẩn hóa câu hỏi và từng chunk, bỏ stop-word rồi loại các chunk không chia sẻ từ khóa đối tượng có nghĩa. Lớp precision này xử lý trường hợp vector gần về chủ đề mua sắm nhưng sai đối tượng, ví dụ “đàn piano” kéo nhầm bàn/giường. Sau đó service nối các chunk còn lại bằng separator `\n---\n` và đưa vào `systemInstruction`. Sources chỉ được dựng từ context đã qua lọc.
 
 > Re-rank theo recency và lọc active/approved ở tầng query **chưa implement** — hiện dựa vào threshold + việc embedding chỉ được tạo cho product active / review approved (Observer trigger). Recency-decay rerank là nâng cấp tương lai.
 

@@ -563,8 +563,9 @@ docker exec nestify_app php artisan ai:embeddings-sync --drain-only
 2. `checkBudget` (đếm Cache theo phút/ngày) — vượt → 429 `AI_TOKEN_BUDGET_EXCEEDED`.
 3. `GenerateEmbedding` câu hỏi.
 4. `RetrieveContext`: cosine distance `<0.4`, top 5 (chỉ chạy pgsql/pgvector).
-5. Rỗng → trả fallback cố định (**không gọi LLM** → chống bịa).
-6. Có context → Gemini tổng hợp; trả `reply` + `sources` (gồm `product_slug` để FE link `/p/:slug`).
+5. `filterRelevantContexts`: bỏ chunk gần về vector nhưng không chia sẻ từ khóa đối tượng có nghĩa với câu hỏi (ví dụ “đàn piano” không được kéo theo bàn/giường).
+6. Rỗng → trả fallback cố định (**không gọi LLM** → chống bịa).
+7. Có context → Gemini tổng hợp; trả `reply` + `sources` (gồm `product_slug` để FE link `/p/:slug`).
 - Vertex lỗi → **hoàn budget** (decrement) để không phạt oan, trả 503.
 
 **FE:** floating bubble (component `ChatWidget`/`ChatPanel`), **chỉ hiện cho user verified**, lịch sử giữ trong phiên (không persist).
