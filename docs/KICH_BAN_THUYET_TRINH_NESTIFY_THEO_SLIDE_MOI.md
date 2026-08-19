@@ -1,0 +1,232 @@
+# KỊCH BẢN THUYẾT TRÌNH NESTIFY THEO SLIDE MỚI
+
+Kịch bản này bám theo đúng thứ tự 32 trang trong `../../Nestify.pdf`. Phần lời nói được viết để bổ sung cho hình ảnh trên slide, không đọc lại toàn bộ chữ đang hiển thị. Với tốc độ nói vừa phải, thời lượng dự kiến khoảng 15–18 phút, chưa gồm demo và phản biện.
+
+## Phân chia phần trình bày
+
+| Người trình bày | Slide | Nội dung chính | Thời lượng dự kiến |
+|---|---:|---|---:|
+| Võ Thành Công | 1–6 | Mở đầu, bài toán, giải pháp và phạm vi | 2,5–3 phút |
+| Huỳnh Văn Tài | 7–11 | Use Case, ERD tổng quan và Identity | 2–2,5 phút |
+| Trần Đặng Chính Phước | 12–16 | Product/Variant, Order, ERD mở rộng và phạm vi giao diện | 2,5–3 phút |
+| Lê Thành Vinh | 17–23 | Cá nhân hóa, storefront, kiến trúc, AI Chat và Room Planner | 3–3,5 phút |
+| Lê Quang Gia Bảo | 24–27 | Order, bảo vệ giao dịch, kiểm thử và triển khai | 2,5–3 phút |
+| Lê Kiến Tấn | 28–32 | Giới hạn, hướng phát triển, phân công và kết luận | 2–2,5 phút |
+
+**Nguyên tắc chia:** mỗi người nói trọn một cụm nội dung; không đổi người ở giữa một luồng nghiệp vụ. Thời lượng chỉ là mốc luyện tập, không cần đọc ra khi bảo vệ.
+
+---
+
+## Phần 1 — Võ Thành Công: Mở đầu, bài toán và giải pháp
+
+## Slide 1 — Trang bìa
+
+> Kính thưa thầy và quý hội đồng. Nhóm em xin trình bày đồ án tốt nghiệp Nestify — website kinh doanh sản phẩm nội thất. Đồ án được thực hiện dưới sự hướng dẫn của thầy Trần Bá Hộ bởi sáu thành viên của lớp WD20306. Trong phần trình bày hôm nay, nhóm em sẽ tập trung vào bài toán khách hàng gặp phải, cách hệ thống được thiết kế để giải quyết bài toán đó, và những kết quả nhóm đã hiện thực được.
+
+**Chuyển ý:** Trước tiên, em xin giới thiệu ngắn gọn cấu trúc của phần trình bày.
+
+## Slide 2 — Nội dung trình bày
+
+> Bài trình bày gồm năm phần. Đầu tiên là bài toán và giải pháp. Tiếp theo, nhóm em trình bày Use Case và mô hình dữ liệu. Phần thứ ba đi vào thiết kế và cách hiện thực hệ thống. Sau đó là các chức năng nổi bật, giao dịch, kiểm thử và triển khai. Cuối cùng, nhóm em trình bày những giới hạn hiện tại và hướng phát triển.
+
+**Chuyển ý:** Để hiểu lý do Nestify được xây dựng, trước hết cần nhìn vào khó khăn khi mua nội thất trực tuyến.
+
+## Slide 3 — Chuyển phần: Bài toán và giải pháp
+
+> Phần đầu tiên là bài toán thực tế và định hướng giải pháp của Nestify.
+
+## Slide 4 — Ba câu hỏi trước khi mua
+
+> Khi mua nội thất trực tuyến, khách hàng thường có ba câu hỏi. Thứ nhất, sản phẩm có vừa với căn phòng hay không. Thứ hai, màu sắc và phong cách có phù hợp với không gian hiện tại hay không. Thứ ba, khách hàng có đủ cơ sở để tin rằng mình đang lựa chọn đúng hay không. Nếu lựa chọn sai, khách hàng không chỉ mất tiền mà còn phát sinh chi phí vận chuyển, đổi trả và sắp xếp lại. Vì vậy, vấn đề cốt lõi không phải là thiếu sản phẩm, mà là thiếu sự chắc chắn trước khi quyết định.
+
+**Chuyển ý:** Nestify được xây dựng để giảm chính sự bất định này.
+
+## Slide 5 — Nestify giải quyết điều gì?
+
+> Nestify tổ chức hành trình thành ba bước. Khách hàng khám phá đúng sản phẩm và biến thể, sau đó thấy trước sản phẩm thông qua thông tin có nguồn, AI và phòng 3D, rồi mới đưa ra quyết định mua. Điểm quan trọng là hệ thống không lựa chọn thay khách hàng. Nestify chỉ cung cấp thêm ngữ cảnh để khách hàng tự đưa ra một quyết định có cơ sở hơn.
+
+**Chuyển ý:** Từ định hướng đó, nhóm em xác định phạm vi đồ án theo ba nhóm chính.
+
+## Slide 6 — Mục tiêu và phạm vi
+
+> Nhóm thứ nhất là trải nghiệm mua sắm, gồm catalog, tìm kiếm, biến thể, wishlist, giỏ hàng, voucher, checkout, đơn hàng và đánh giá. Nhóm thứ hai là hỗ trợ quyết định bằng Room Planner 3D, trợ lý AI có nguồn và cá nhân hóa hành trình. Nhóm thứ ba là quản trị và vận hành, gồm chuẩn bị dữ liệu sản phẩm, media, model 3D, đơn hàng, người dùng và phân quyền. Trong phạm vi hiện tại, nhóm em tập trung vào website thích ứng; chưa mở rộng sang ứng dụng mobile native hoặc hệ thống phân tích kinh doanh chuyên sâu.
+
+**Chuyển người:** Tiếp theo, bạn Huỳnh Văn Tài sẽ trình bày cách nhóm chuyển các yêu cầu này thành Use Case và mô hình dữ liệu.
+
+## Phần 2 — Huỳnh Văn Tài: Use Case và dữ liệu người dùng
+
+## Slide 7 — Chuyển phần: Use Case và ERD
+
+> Phần tiếp theo trình bày ai sử dụng hệ thống, họ thực hiện những nghiệp vụ nào và dữ liệu nào bảo đảm cho các nghiệp vụ đó.
+
+## Slide 8 — Use Case khách hàng
+
+> Với khách hàng, luồng chính bắt đầu từ xem danh mục, xem chi tiết, chọn đúng variant, thêm vào giỏ, đặt hàng, thanh toán, theo dõi và cuối cùng là đánh giá sản phẩm đã mua. AI Chatbot và Room Planner là hai nhánh hỗ trợ quyết định: khách hàng có thể hỏi thêm thông tin hoặc thử sản phẩm trong phòng trước khi mua. Hai tính năng này không phải bước bắt buộc của checkout, vì người dùng vẫn có thể mua hàng theo luồng thương mại điện tử thông thường.
+
+**Chuyển ý:** Để luồng khách hàng hoạt động chính xác, phía quản trị phải chuẩn bị dữ liệu trước.
+
+## Slide 9 — Use Case quản trị
+
+> Ở phía quản trị, dữ liệu được chuẩn bị theo chuỗi từ danh mục, sản phẩm, variant, media và model 3D trước khi được công khai trên storefront. Sau khi sản phẩm được bán, quản trị viên tiếp tục theo dõi đơn hàng, voucher, review và người dùng. Hệ thống có vai trò và quyền để nhân viên chỉ thực hiện đúng phạm vi được giao, đồng thời ghi audit log cho các thao tác quan trọng.
+
+**Chuyển ý:** Các Use Case này được bảo đảm bởi một mô hình dữ liệu chung.
+
+## Slide 10 — ERD tổng quan
+
+> ERD của Nestify có thể hiểu theo ba nhóm dữ liệu. Identity trả lời ai đang sử dụng hệ thống. Possibility mô tả khách hàng có thể lựa chọn sản phẩm và biến thể nào. Commitment ghi nhận điều khách hàng đã cam kết mua thông qua giỏ hàng, đơn hàng, chi tiết đơn và thanh toán. Room Planner, RAG và Audit là những nhánh mở rộng nhưng vẫn liên kết với dữ liệu chung, chứ không tạo thành các hệ thống tách rời.
+
+**Chuyển ý:** Trước hết là nhóm dữ liệu xác định người dùng và quyền truy cập.
+
+## Slide 11 — ERD Identity
+
+> Bảng users lưu tài khoản và trạng thái người dùng. Một người dùng có thể có nhiều địa chỉ giao hàng. Quyền quản trị không được gắn cứng trực tiếp vào tài khoản mà đi qua roles, permissions và hai bảng liên kết. Cách tổ chức này giúp hệ thống phân quyền linh hoạt hơn, đồng thời backend vẫn kiểm tra quyền sở hữu để người dùng không thể truy cập địa chỉ, đơn hàng hoặc phòng của người khác.
+
+**Chuyển người:** Tiếp theo, bạn Trần Đặng Chính Phước sẽ trình bày dữ liệu sản phẩm, giao dịch và cách các yêu cầu này được chuyển thành hệ thống giao diện.
+
+## Phần 3 — Trần Đặng Chính Phước: Dữ liệu sản phẩm, giao dịch và giao diện
+
+## Slide 12 — ERD Product và Variant
+
+> Category dùng để phân loại, Product mô tả một dòng sản phẩm, còn Product Variant mới là đơn vị bán thực tế. Variant giữ SKU, giá, tồn kho và tổ hợp lựa chọn cụ thể. Media hoặc model 3D có thể dùng chung cho sản phẩm hoặc gắn với một variant. Vì vậy, khi khách hàng đổi màu hay kích thước, hệ thống phải đồng bộ lại đúng giá, tồn kho và hình ảnh của variant đó.
+
+**Chuyển ý:** Sau khi khách chọn variant, dữ liệu giao dịch phải lưu lại chính xác lựa chọn tại thời điểm mua.
+
+## Slide 13 — ERD Order và Payment
+
+> Giỏ hàng chỉ thể hiện ý định mua và chưa giữ chỗ tồn kho. Khi tạo đơn, Order Item lưu snapshot của variant, giá và số lượng; Order lưu snapshot địa chỉ giao hàng. Nhờ vậy, dữ liệu đơn cũ không bị thay đổi nếu sau này sản phẩm hoặc địa chỉ được chỉnh sửa. Payment ghi nhận quá trình thanh toán, nhưng trạng thái thanh toán và trạng thái xử lý đơn hàng vẫn là hai khái niệm riêng.
+
+**Chuyển ý:** Trên nền dữ liệu này, nhóm em mở rộng thêm Room Planner, RAG và khả năng truy vết.
+
+## Slide 14 — ERD các nhánh mở rộng
+
+> Room Planner lưu phương án phòng và từng variant đã được đặt trong phòng. Pipeline RAG lấy dữ liệu từ sản phẩm và review đã duyệt, ghi sự kiện vào Outbox rồi tạo embedding để phục vụ truy xuất. Audit Log lưu các thao tác quản trị quan trọng. Điểm chung là cả ba nhánh đều bám vào dữ liệu sản phẩm và vận hành hiện có, nhờ đó thông tin trên storefront, phòng 3D và chatbot không bị tách rời nhau.
+
+**Chuyển ý:** Sau phần nghiệp vụ và dữ liệu, nhóm em xin trình bày thiết kế và cách hiện thực hệ thống.
+
+## Slide 15 — Chuyển phần: Thiết kế và hiện thực
+
+> Phần này cho thấy các yêu cầu trong Use Case và ERD được chuyển thành giao diện và kiến trúc chạy thực tế như thế nào.
+
+## Slide 16 — Hệ thống giao diện
+
+> Nhóm em thiết kế 24 nhóm trang và chức năng chính, chia đều cho khu vực khách hàng và khu vực quản trị. Storefront bao phủ toàn bộ hành trình từ trang chủ đến sau mua hàng. Admin bao phủ việc chuẩn bị sản phẩm, media, model 3D, vận hành đơn hàng và phân quyền. Con số 24 ở đây là số nhóm trang theo sitemap, không phải tổng số frame Figma. Storefront được thiết kế cho desktop và mobile, còn admin ưu tiên không gian desktop.
+
+**Chuyển người:** Tiếp theo, bạn Lê Thành Vinh sẽ trình bày lớp cá nhân hóa, giao diện mua sắm và hai chức năng hỗ trợ quyết định nổi bật.
+
+## Phần 4 — Lê Thành Vinh: Trải nghiệm, AI Chat và Room Planner
+
+## Slide 17 — Cá nhân hóa hành trình
+
+> Journey Context sử dụng các tín hiệu có thể giải thích như phòng đã lưu, wishlist, sản phẩm đã xem và đơn hàng trước đó. Từ đó, hệ thống có thể nhắc người dùng tiếp tục một việc đang dang dở hoặc ưu tiên nhẹ một số sản phẩm, đồng thời nói rõ lý do gợi ý. Cơ chế này không thay đổi giá, voucher, tồn kho hoặc checkout. Người dùng cũng có thể tắt cá nhân hóa và xóa riêng lịch sử xem mà không ảnh hưởng đến phòng, wishlist hay đơn hàng.
+
+**Chuyển ý:** Những nguyên tắc đó được thể hiện trực tiếp trên khu vực mua sắm.
+
+## Slide 18 — Giao diện khu mua sắm
+
+> Trên storefront, khách hàng đi từ khám phá danh mục đến chi tiết sản phẩm và chọn variant cụ thể. Bộ lọc, tìm kiếm và sắp xếp giúp thu hẹp lựa chọn; trang chi tiết cung cấp media, thông số và đánh giá; khi đổi variant, giá và tồn kho cũng thay đổi theo. Mục tiêu của giao diện không chỉ là trưng bày nhiều sản phẩm, mà là giúp khách hàng đi đến đúng một lựa chọn có thể mua.
+
+**Chuyển ý:** Để storefront hiển thị đúng, dữ liệu sản phẩm phải được chuẩn bị có cấu trúc ở phía quản trị.
+
+## Slide 19 — Sản phẩm được chuẩn bị trước
+
+> Quản trị viên tạo Product, cấu hình option và variant, sau đó gắn media hoặc model 3D phù hợp. Giá, SKU và tồn kho thuộc về variant thay vì Product chung. Model 3D cần được đo và xác nhận kích thước trước khi sử dụng, vì Room Planner phải dựa trên tỷ lệ thật. Quy trình này giúp cùng một nguồn dữ liệu phục vụ catalog, checkout, Room Planner và chatbot.
+
+**Chuyển ý:** Các giao diện này được kết nối bằng kiến trúc tổng thể sau đây.
+
+## Slide 20 — Kiến trúc tổng thể
+
+> Frontend React được triển khai trên Vercel và giao tiếp với backend Laravel qua HTTPS và REST API. Nginx làm reverse proxy cho backend. PostgreSQL lưu dữ liệu nghiệp vụ và vector; Redis hỗ trợ cache và bộ đếm; queue worker xử lý các tác vụ nền. Hệ thống tích hợp Cloudinary cho media, PayOS cho thanh toán, dịch vụ AI cho embedding và sinh câu trả lời, cùng Google Cloud Storage để lưu backup. Frontend và backend được triển khai độc lập nhưng dùng chung hợp đồng API.
+
+**Chuyển ý:** Từ kiến trúc này, nhóm em xin đi vào các chức năng nổi bật và luồng giao dịch chính.
+
+## Slide 21 — Chuyển phần: Tổng quan sản phẩm
+
+> Phần tiếp theo tập trung vào những gì người dùng trực tiếp trải nghiệm và các cơ chế bảo đảm phía sau.
+
+## Slide 22 — Chức năng Chatbot AI
+
+> Chatbot của Nestify hoạt động theo mô hình RAG. Khi nhận câu hỏi, hệ thống kiểm tra phạm vi, truy xuất ngữ cảnh liên quan rồi mới cho AI tổng hợp câu trả lời và trả kèm nguồn. Nếu không có dữ liệu đủ liên quan, hệ thống trả thông báo an toàn và không gọi mô hình ngôn ngữ. Nếu câu hỏi nằm ngoài hỗ trợ mua sắm nội thất, chatbot từ chối ngắn gọn và chuyển hướng. Vì vậy, mục tiêu của chức năng này là trả lời có căn cứ, không phải trả lời mọi loại câu hỏi.
+
+**Chuyển ý:** Bên cạnh việc hỏi thông tin, khách hàng còn có thể trực tiếp thử sản phẩm trong không gian 3D.
+
+## Slide 23 — Chức năng Room Planner 3D
+
+> Người dùng tạo phòng theo kích thước thực, sau đó thêm đúng variant nội thất vào phòng. Họ có thể di chuyển và xoay sản phẩm để thử nhiều phương án, rồi lưu hoặc chia sẻ một liên kết chỉ đọc. Hệ thống cảnh báo khi sản phẩm chồng lấn hoặc gặp vùng cản. Tuy nhiên, cảnh báo chỉ hỗ trợ người dùng nhận biết rủi ro chứ không chặn hoàn toàn thao tác, vì người dùng vẫn cần quyền thử và điều chỉnh phương án.
+
+**Chuyển người:** Khi khách hàng đã chọn được sản phẩm phù hợp, hành trình chuyển sang giao dịch. Tiếp theo, bạn Lê Quang Gia Bảo sẽ trình bày luồng đơn hàng, các cơ chế bảo vệ, kiểm thử và triển khai.
+
+## Phần 5 — Lê Quang Gia Bảo: Giao dịch, kiểm thử và triển khai
+
+## Slide 24 — Từ giỏ hàng đến đơn hàng
+
+> Cart là nơi khách hàng chuẩn bị lựa chọn, nhưng chưa giữ chỗ tồn kho. Khi tạo đơn, backend kiểm tra lại giá hiện tại, voucher, địa chỉ và tồn kho khả dụng. Sau đó hệ thống tạo Order và đi theo nhánh COD hoặc PayOS. Order lưu snapshot của giá, variant và địa chỉ để giữ đúng cam kết tại thời điểm mua. Với thanh toán online, trạng thái chỉ được cập nhật khi có bằng chứng xác nhận từ cổng thanh toán.
+
+**Chuyển ý:** Để luồng này an toàn khi có nhiều yêu cầu đồng thời, nhóm em sử dụng ba cơ chế bảo vệ.
+
+## Slide 25 — Ba cơ chế bảo vệ giao dịch
+
+> Thứ nhất, hệ thống chống bán vượt tồn bằng cập nhật nguyên tử có điều kiện khi reserve hàng. Thứ hai, idempotency key giúp một thao tác đặt hàng bị nhấn lại hoặc retry không tạo ra nhiều đơn giống nhau. Thứ ba, webhook PayOS là nguồn xác nhận thanh toán chính, còn reconcile là phương án dự phòng khi webhook đến chậm. Các cơ chế này được đặt ở backend, nên độ tin cậy không phụ thuộc vào việc giao diện vừa hiển thị còn hàng hay thanh toán thành công.
+
+**Chuyển ý:** Các luồng chính và nhánh lỗi này được nhóm em kiểm tra theo một ma trận chung.
+
+## Slide 26 — Kết quả kiểm thử
+
+> Báo cáo tài liệu hóa 120 test case đại diện cho năm nhóm: mua sắm, giao dịch, Room Planner và AI, cá nhân hóa, cùng quản trị và vận hành. Ma trận gồm kiểm thử tự động, tích hợp và thủ công, vì vậy con số 120 không đồng nghĩa với 120 automated tests của một lần chạy CI. Nhóm đặc biệt kiểm tra các nhánh rủi ro như cạnh tranh tồn kho, webhook lặp, quyền sở hữu dữ liệu, opt-out cá nhân hóa và fallback khi AI không có đủ ngữ cảnh.
+
+**Lưu ý khi nói:** Không khẳng định “100% hệ thống đã được kiểm thử” hoặc “không còn lỗi”. Nếu hội đồng hỏi số PASS, chỉ dùng số đã được chốt trong bản báo cáo nộp cuối.
+
+**Chuyển ý:** Sau kiểm thử, hệ thống được đóng gói và triển khai theo một quy trình có thể lặp lại.
+
+## Slide 27 — Từ mã nguồn đến môi trường vận hành
+
+> Backend đi qua ba bước test, build và deploy theo commit SHA để có thể truy vết đúng phiên bản. Frontend được triển khai trên Vercel và CDN; backend chạy trên Google Cloud Compute Engine; dữ liệu nằm trong PostgreSQL. Nginx cung cấp HTTPS, còn bản sao lưu được đưa lên Google Cloud Storage. Website hiện được truy cập tại tên miền nestify.asia. Cách triển khai theo commit SHA cũng giúp nhóm xác định chính xác artifact nào đang chạy khi cần kiểm tra hoặc quay lại phiên bản trước.
+
+**Chuyển người:** Bên cạnh kết quả đạt được, nhóm em cũng xác định rõ những phần chưa hoàn thiện. Tiếp theo, bạn Lê Kiến Tấn sẽ trình bày giới hạn hiện tại và hướng phát triển.
+
+## Phần 6 — Lê Kiến Tấn: Giới hạn, hướng phát triển và kết luận
+
+## Slide 28 — Chuyển phần: Giới hạn và hướng phát triển
+
+> Phần cuối trình bày các giới hạn mà nhóm đã xác nhận và hướng phát triển tương ứng, thay vì coi phiên bản hiện tại là một hệ thống đã hoàn thiện tuyệt đối.
+
+## Slide 29 — Giới hạn hiện tại
+
+> Room Planner hiện kiểm tra biên và va chạm chủ yếu ở client; vùng quét cửa mới dùng hộp bao và chưa hỗ trợ mặt bằng polygon tự do. Hiệu năng WebGL còn phụ thuộc thiết bị. RAG phụ thuộc chất lượng dữ liệu đã index và AI provider. Hoàn tiền PayOS còn có bước thủ công, còn Outbox chưa tự phục hồi đầy đủ nếu tiến trình dừng đột ngột. Hạ tầng hiện có một VM và một PostgreSQL nên vẫn có điểm lỗi đơn. Backup đã được kiểm tra tính toàn vẹn nhưng chưa diễn tập khôi phục định kỳ.
+
+**Chuyển ý:** Từ các giới hạn này, nhóm em xác định sáu hướng phát triển chính.
+
+## Slide 30 — Hướng phát triển
+
+> Với Room Planner, nhóm em sẽ đưa thêm kiểm tra hình học về backend và hỗ trợ mặt bằng tự do. Với 3D, cần chuẩn hóa model và kiểm thử trên nhiều thiết bị hơn. Với RAG, cần xây dựng bộ câu hỏi đánh giá chất lượng truy hồi. Luồng thanh toán sẽ được tự động hóa thêm cho hoàn tiền và phục hồi Outbox. Về hạ tầng, nhóm cần diễn tập restore, bổ sung giám sát và chỉ mở rộng sang PostgreSQL managed, nhiều app instance hoặc load balancer sau khi có số liệu tải thực tế.
+
+**Chuyển ý:** Những phần vừa trình bày là kết quả phối hợp của sáu thành viên trong nhóm.
+
+## Slide 31 — Sáu thành viên, một sản phẩm
+
+> Nhóm phân công theo miền nghiệp vụ nhưng phối hợp ở các điểm tích hợp. Võ Thành Công phụ trách storefront, catalog và giao diện cá nhân hóa. Huỳnh Văn Tài phụ trách auth, catalog, cart, voucher và Journey Context backend. Trần Đặng Chính Phước phụ trách admin, media, variant và kiểm thử. Lê Thành Vinh phụ trách tài khoản, AI Chat và Room Planner frontend. Lê Quang Gia Bảo phụ trách RBAC, order, payment, inventory và RAG backend. Lê Kiến Tấn phụ trách wishlist, cart, checkout, order và review. Các phần giao nhau được phối hợp thông qua hợp đồng API và kiểm thử chung.
+
+**Chuyển ý:** Sau đây, nhóm em xin kết thúc phần trình bày và sẵn sàng cho phần demo hoặc câu hỏi của hội đồng.
+
+## Slide 32 — Kết thúc
+
+> Nestify kết nối dữ liệu sản phẩm, Room Planner 3D, trợ lý AI và nghiệp vụ thương mại điện tử thành một hệ thống chung. Hệ thống không quyết định thay khách hàng, mà giúp khách hàng thấy trước và đưa ra lựa chọn có cơ sở hơn. Nhóm em xin chân thành cảm ơn thầy và quý hội đồng đã lắng nghe. Nhóm em xin phép chuyển sang phần demo và trả lời câu hỏi.
+
+---
+
+## Các câu phải dùng nhất quán khi trình bày
+
+- Nói: **“120 test case đại diện được tài liệu hóa trong báo cáo.”** Không nói: “120 automated tests”.
+- Nói: **“Cảnh báo chồng lấn hỗ trợ quyết định nhưng không chặn thao tác.”**
+- Nói: **“Variant là đơn vị bán thực tế.”**
+- Nói: **“Cart chưa giữ chỗ tồn kho; tồn kho được kiểm tra và reserve khi tạo Order.”**
+- Nói: **“Webhook là luồng xác nhận chính; reconcile là phương án dự phòng.”**
+- Nói: **“Không đủ ngữ cảnh thì chatbot không gọi mô hình ngôn ngữ.”**
+- Nói: **“Cá nhân hóa chỉ hỗ trợ khám phá, không thay đổi điều kiện giao dịch.”**
+- Không khẳng định hệ thống đã có high availability, tự động hoàn tiền PayOS hoặc chịu được tải lớn khi chưa có benchmark.
+
+## Cách phối hợp khi nhiều thành viên cùng nói
+
+- Người kết thúc một phần phải nói luôn câu chuyển ý trước khi giao micro.
+- Người tiếp theo bắt đầu trực tiếp bằng nội dung slide, không chào lại hội đồng.
+- Nếu đổi người tại slide chuyển chương, chỉ cần nói: **“Tiếp theo, bạn ... sẽ trình bày về ...”**
+- Không giải thích chi tiết code trên slide chính. Khi hội đồng hỏi sâu, mở sơ đồ hoặc slide phụ lục tương ứng.
