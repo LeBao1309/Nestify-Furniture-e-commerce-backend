@@ -38,6 +38,13 @@ class ChatbotService
         'den trang tri', 'guong', 'rem cua', 'decor',
     ];
 
+    /** Generic words that do not prove a retrieved chunk discusses the requested object. */
+    private const RELEVANCE_STOP_WORDS = [
+        'nestify', 'co', 'khong', 'ban', 'cho', 'toi', 'minh', 'nay', 'kia', 'do',
+        'la', 'cua', 'va', 'voi', 'mot', 'nhung', 'cac', 'san', 'pham', 'noi', 'that',
+        'gia', 'bao', 'nhieu', 'tien', 'mua', 'tim', 'can', 'muon', 'duoc', 'nao',
+    ];
+
     public function __construct(
         private readonly GenerateEmbedding $generateEmbedding,
         private readonly RetrieveContext $retrieveContext,
@@ -71,6 +78,7 @@ class ChatbotService
                 ->implode("\n");
             $embedding = $this->generateEmbedding->execute($retrievalQuery, 'RETRIEVAL_QUERY');
             $contexts = $this->retrieveContext->execute($embedding);
+            $contexts = $this->filterRelevantContexts($message, $contexts);
 
             if ($contexts->isEmpty()) {
                 return [
@@ -104,6 +112,33 @@ class ChatbotService
         return collect(self::SCOPE_TERMS)->contains(
             fn (string $term) => preg_match('/(?<![a-z0-9])'.preg_quote($term, '/').'(?![a-z0-9])/u', $normalized) === 1
         );
+    }
+
+    private function filterRelevantContexts(string $message, Collection $contexts): Collection
+    {
+        $queryTerms = $this->meaningfulTerms($message);
+
+        if ($queryTerms === []) {
+            return $contexts;
+        }
+
+        return $contexts->filter(function ($context) use ($queryTerms): bool {
+            $contextTerms = $this->meaningfulTerms((string) $context->content);
+
+            return array_intersect($queryTerms, $contextTerms) !== [];
+        })->values();
+    }
+
+    private function meaningfulTerms(string $text): array
+    {
+        $normalized = Str::lower(Str::ascii($text));
+        preg_match_all('/[a-z0-9]+/u', $normalized, $matches);
+
+        return array_values(array_unique(array_filter(
+            $matches[0],
+            fn (string $term): bool => strlen($term) >= 3
+                && ! in_array($term, self::RELEVANCE_STOP_WORDS, true)
+        )));
     }
 
     private function refundBudget(User $user): void

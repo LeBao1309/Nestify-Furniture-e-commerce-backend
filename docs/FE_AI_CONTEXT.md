@@ -438,7 +438,7 @@ via `voucher_code`. Full voucher data and CRUD remain admin-only.
 - **Response:** `200` `{ "data": { "reply": "string", "sources": [{ "entity_type": "string", "entity_id": "number", "product_name"?: "string", "product_slug"?: "string", "product_price"?: number|null, "product_thumbnail"?: string|null }] } }`
   - Các field `product_*` chỉ có khi `entity_type === "product"`; `product_price` là giá thấp nhất hiện tại, ảnh lấy từ thumbnail chung rồi fallback media đầu tiên. Không trả `cloudinary_id`.
   - Backend dùng câu hỏi hiện tại và lịch sử user gần nhất để nhận diện phạm vi. Câu ngoài nội thất/mua sắm Nestify trả lời chuyển hướng cố định với `sources: []`, không gọi Vertex và không tiêu hao hạn mức.
-  - Nếu không truy xuất được catalog context đủ liên quan, backend trả fallback với `sources: []` và không gọi LLM. Mọi thông tin cụ thể về sản phẩm Nestify phải dựa trên catalog context.
+  - Sau vector retrieval, backend lọc tiếp context không cùng từ khóa đối tượng để tránh product card gần chủ đề nhưng sai câu hỏi. Nếu không còn catalog context đủ liên quan, backend trả fallback với `sources: []` và không gọi LLM. Mọi thông tin cụ thể về sản phẩm Nestify phải dựa trên catalog context.
 - **Errors:** `429 AI_TOKEN_BUDGET_EXCEEDED` (daily/per-minute budget exceeded) · `5xx` (AI provider unavailable)
 
 ---

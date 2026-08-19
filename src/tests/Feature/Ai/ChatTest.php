@@ -124,6 +124,32 @@ class ChatTest extends TestCase
         Http::assertNotSent(fn ($request) => str_contains($request->url(), 'generateContent'));
     }
 
+    public function test_chat_discards_semantically_near_but_lexically_unrelated_product_context(): void
+    {
+        $user = User::factory()->verified()->create();
+        Http::fake([
+            '*:predict' => Http::response(['predictions' => [['embeddings' => ['values' => array_fill(0, 8, 0.01)]]]], 200),
+            '*generateContent*' => Http::response([
+                'candidates' => [['content' => ['parts' => [['text' => 'Không bán piano nhưng bạn có thể xem các sản phẩm khác.']]]]],
+            ], 200),
+        ]);
+        $this->mock(RetrieveContext::class, function ($mock) {
+            $mock->shouldReceive('execute')->andReturn(collect([
+                (object) ['entity_type' => 'product', 'entity_id' => 1, 'content' => 'Bàn Học Mầm Xanh bằng gỗ.', 'similarity' => 0.7],
+                (object) ['entity_type' => 'product', 'entity_id' => 2, 'content' => 'Bệ Ngủ Hoàng Hôn cho phòng ngủ.', 'similarity' => 0.68],
+                (object) ['entity_type' => 'product', 'entity_id' => 3, 'content' => 'Bàn Làm Việc Mộc An.', 'similarity' => 0.65],
+            ]));
+        });
+
+        $this->actingAs($user)
+            ->postJson('/api/ai/chat', ['message' => 'Nestify có bán đàn piano điện không?'])
+            ->assertOk()
+            ->assertJsonPath('data.reply', 'Mình chưa tìm thấy dữ liệu sản phẩm phù hợp để xác nhận chi tiết này.')
+            ->assertJsonPath('data.sources', []);
+
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), 'generateContent'));
+    }
+
     public function test_chat_returns_reply_and_sources_when_context_found(): void
     {
         $user = User::factory()->verified()->create();
@@ -219,7 +245,7 @@ class ChatTest extends TestCase
         ]);
         $this->mock(RetrieveContext::class, function ($mock) use ($product) {
             $mock->shouldReceive('execute')->andReturn(collect([
-                (object) ['entity_type' => 'product', 'entity_id' => $product->id, 'content' => 'x', 'similarity' => 0.9],
+                (object) ['entity_type' => 'product', 'entity_id' => $product->id, 'content' => 'IKEA Kallax là sản phẩm nội thất.', 'similarity' => 0.9],
             ]));
         });
 
