@@ -14,6 +14,7 @@ use App\Services\Ai\VertexClient;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 
 class ChatbotService
 {
@@ -22,6 +23,20 @@ class ChatbotService
     private const DAILY_LIMIT = 50;
 
     private const NO_CONTEXT_REPLY = 'Mình chưa tìm thấy dữ liệu sản phẩm phù hợp để xác nhận chi tiết này.';
+
+    private const OUT_OF_SCOPE_REPLY = 'Mình là trợ lý mua sắm của Nestify nên chỉ hỗ trợ các câu hỏi về nội thất và sản phẩm của cửa hàng. Bạn muốn tìm món đồ nào cho không gian của mình?';
+
+    /** Terms that establish a furniture, room-planning, or Nestify shopping context. */
+    private const SCOPE_TERMS = [
+        'nestify', 'noi that', 'san pham', 'phong khach', 'phong ngu', 'phong an',
+        'phong lam viec', 'can phong', 'khong gian', 'room planner', 'trang tri',
+        'bo tri', 'kich thuoc', 'chat lieu', 'mau sac', 'phong cach', 'bao hanh',
+        'giao hang', 'ton kho', 'gio hang', 'dat hang', 'voucher', 'danh gia',
+        'gia bao nhieu', 'bao nhieu tien', 'muon mua', 'can mua', 'tim mua',
+        'sofa', 'ghe', 'ban an', 'ban hoc', 'ban tra', 'ban lam viec', 'tu quan ao',
+        'tu giay', 'tu bep', 'giuong', 'ke sach', 'ke tivi', 'nem', 'tham trai san',
+        'den trang tri', 'guong', 'rem cua', 'decor',
+    ];
 
     public function __construct(
         private readonly GenerateEmbedding $generateEmbedding,
@@ -32,6 +47,15 @@ class ChatbotService
     public function chat(string $message, User $user, array $history = []): array
     {
         Log::info('[AI] chat', ['user_id' => $user->id]);
+
+        if (! $this->isInScope($message, $history)) {
+            Log::info('[AI] chat redirected outside scope', ['user_id' => $user->id]);
+
+            return [
+                'reply' => self::OUT_OF_SCOPE_REPLY,
+                'sources' => [],
+            ];
+        }
 
         // Increment up front so concurrent requests are gated atomically, but refund
         // the use if the AI provider itself fails — a failed request shouldn't burn
@@ -48,6 +72,13 @@ class ChatbotService
             $embedding = $this->generateEmbedding->execute($retrievalQuery, 'RETRIEVAL_QUERY');
             $contexts = $this->retrieveContext->execute($embedding);
 
+            if ($contexts->isEmpty()) {
+                return [
+                    'reply' => self::NO_CONTEXT_REPLY,
+                    'sources' => [],
+                ];
+            }
+
             $contextText = $contexts->map(fn ($c) => $c->content)->implode("\n---\n");
 
             return [
@@ -58,6 +89,21 @@ class ChatbotService
             $this->refundBudget($user);
             throw $e;
         }
+    }
+
+    private function isInScope(string $message, array $history): bool
+    {
+        $recentUserContext = collect($history)
+            ->where('role', 'user')
+            ->pluck('text')
+            ->take(-2)
+            ->push($message)
+            ->implode(' ');
+        $normalized = Str::lower(Str::ascii($recentUserContext));
+
+        return collect(self::SCOPE_TERMS)->contains(
+            fn (string $term) => preg_match('/(?<![a-z0-9])'.preg_quote($term, '/').'(?![a-z0-9])/u', $normalized) === 1
+        );
     }
 
     private function refundBudget(User $user): void
@@ -116,7 +162,7 @@ PROMPT;
 
         if ($response->failed()) {
             Log::error('[AI] chat completion request failed', [
-                'status'  => $response->status(),
+                'status' => $response->status(),
                 'message' => $response->json('error.message'),
             ]);
 
