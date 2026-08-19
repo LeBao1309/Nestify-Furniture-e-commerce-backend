@@ -72,7 +72,45 @@ class ChatTest extends TestCase
 
     // ─── Happy path ──────────────────────────────────────────────────────────
 
-    public function test_user_still_receives_general_design_guidance_when_no_catalog_context_found(): void
+    public function test_chat_redirects_out_of_scope_question_without_calling_ai_or_returning_products(): void
+    {
+        $user = User::factory()->verified()->create();
+        Http::fake();
+
+        $this->actingAs($user)
+            ->postJson('/api/ai/chat', ['message' => '1 + 1 bằng mấy?'])
+            ->assertOk()
+            ->assertJsonPath(
+                'data.reply',
+                'Mình là trợ lý mua sắm của Nestify nên chỉ hỗ trợ các câu hỏi về nội thất và sản phẩm của cửa hàng. Bạn muốn tìm món đồ nào cho không gian của mình?'
+            )
+            ->assertJsonPath('data.sources', []);
+
+        Http::assertNothingSent();
+        $this->assertNull(Cache::get("ai_chat:{$user->id}:m:".now()->format('YmdHi')));
+        $this->assertNull(Cache::get("ai_chat:{$user->id}:d:".now()->format('Ymd')));
+    }
+
+    public function test_chat_accepts_short_follow_up_when_recent_history_is_about_furniture(): void
+    {
+        $user = User::factory()->verified()->create();
+        $this->fakeEmbedding();
+
+        $this->actingAs($user)
+            ->postJson('/api/ai/chat', [
+                'message' => 'Còn cái đó thì sao?',
+                'history' => [
+                    ['role' => 'user', 'text' => 'Sofa nào hợp phòng khách nhỏ?'],
+                    ['role' => 'assistant', 'text' => 'Bạn nên ưu tiên sofa hai chỗ ngồi.'],
+                ],
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.reply', 'Mình chưa tìm thấy dữ liệu sản phẩm phù hợp để xác nhận chi tiết này.');
+
+        Http::assertSent(fn ($request) => str_contains($request->url(), ':predict'));
+    }
+
+    public function test_chat_does_not_call_completion_when_no_catalog_context_found(): void
     {
         $user = User::factory()->verified()->create();
         $this->fakeEmbedding();
@@ -80,8 +118,10 @@ class ChatTest extends TestCase
         $this->actingAs($user)
             ->postJson('/api/ai/chat', ['message' => 'Sản phẩm nào bán chạy nhất?'])
             ->assertOk()
-            ->assertJsonPath('data.reply', 'Mình có thể giúp bạn phân tích cách bố trí.')
+            ->assertJsonPath('data.reply', 'Mình chưa tìm thấy dữ liệu sản phẩm phù hợp để xác nhận chi tiết này.')
             ->assertJsonPath('data.sources', []);
+
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), 'generateContent'));
     }
 
     public function test_chat_returns_reply_and_sources_when_context_found(): void

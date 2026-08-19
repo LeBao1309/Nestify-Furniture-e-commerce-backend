@@ -107,6 +107,13 @@ $vector = $response->json('predictions.0.embeddings.values'); // float[1536]
 
 Triggered từ `POST /api/ai/chat` (`ChatbotService` → `RetrieveContext`).
 
+### Step 0: Scope guard
+
+Backend chuẩn hóa câu hỏi hiện tại cùng hai câu user gần nhất rồi kiểm tra các tín hiệu thuộc phạm vi nội thất,
+không gian và mua sắm Nestify. Câu ngoài phạm vi trả câu chuyển hướng cố định với `sources: []`; bước này chạy
+trước budget, embedding và completion nên không gọi Vertex và không tiêu hao hạn mức. Lịch sử gần nhất giúp
+các câu nối tiếp ngắn như “Còn cái đó thì sao?” vẫn được xử lý nếu cuộc hội thoại đang nói về nội thất.
+
 ### Step 1: Embed query
 
 Cùng model với stored embeddings (`gemini-embedding-001`), `task_type = RETRIEVAL_QUERY`.
@@ -159,10 +166,10 @@ $reply = $response->json('candidates.0.content.parts.0.text') ?? 'Tôi không c�
 
 ## Fallback
 
-**NEVER gọi LLM khi không có context.** Nếu `RetrieveContext` trả về collection rỗng (không chunk nào dưới threshold 0.4) → trả thẳng:
+**NEVER gọi LLM khi câu hỏi ngoài phạm vi hoặc không có context.** Nếu `RetrieveContext` trả về collection rỗng (không chunk nào dưới threshold 0.4) → trả thẳng:
 
 ```
-Tôi không có thông tin này.
+Mình chưa tìm thấy dữ liệu sản phẩm phù hợp để xác nhận chi tiết này.
 ```
 
 (`ChatbotService::NO_CONTEXT_REPLY`, `sources: []`). Việc này chặn LLM bịa khi catalog không có thông tin liên quan.
