@@ -552,9 +552,10 @@ docker exec nestify_app php artisan ai:embeddings-sync --drain-only
 
 - FE gửi tối đa 6 lượt `history`; hai câu user gần nhất được ghép vào retrieval query để các câu nối tiếp như
   “kích thước của nó?” vẫn truy hồi đúng sản phẩm. Toàn bộ history hợp lệ được đưa vào Gemini theo role.
-- Trước khi trừ hạn mức hoặc gọi Vertex, backend kiểm tra câu hỏi hiện tại cùng hai câu user gần nhất có thuộc
-  phạm vi nội thất/mua sắm Nestify hay không. Câu ngoài phạm vi được chuyển hướng bằng câu trả lời cố định,
-  `sources: []`, không gọi embedding/LLM và không tiêu hao hạn mức.
+- Trước khi trừ hạn mức hoặc gọi Vertex, backend kiểm tra phạm vi trên câu hiện tại. Chỉ khi câu hiện tại có
+  dấu hiệu nối tiếp rõ (“cái đó”, “nó”, “loại này”...) mới dùng hai câu user gần nhất để xác nhận phạm vi.
+  Vì vậy từ “Nestify” ở lượt trước không thể hợp thức hóa câu độc lập `1+1=?`. Câu ngoài phạm vi được chuyển
+  hướng với `sources: []`, không gọi embedding/LLM và không tiêu hao hạn mức.
 - Thông tin cụ thể về sản phẩm Nestify bắt buộc bám catalog context. Nếu retrieval không có context đủ liên
   quan, backend trả fallback cố định với `sources: []` và không gọi LLM.
 - Source sản phẩm trả thêm `product_price` và `product_thumbnail` để FE dựng card thay vì chip tên đơn lẻ;

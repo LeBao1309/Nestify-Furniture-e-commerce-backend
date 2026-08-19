@@ -45,6 +45,13 @@ class ChatbotService
         'gia', 'bao', 'nhieu', 'tien', 'mua', 'tim', 'can', 'muon', 'duoc', 'nao',
     ];
 
+    /** Pronouns/phrases that make a short message depend on the recent conversation. */
+    private const FOLLOW_UP_TERMS = [
+        'cai do', 'mon do', 'san pham do', 'mau do', 'loai do', 'phuong an do',
+        'no co', 'no thi', 'con no', 'con cai', 'con mon', 'cai nay', 'loai nay',
+        'nhu vay', 'y tren', 'vua noi', 'vua goi y',
+    ];
+
     public function __construct(
         private readonly GenerateEmbedding $generateEmbedding,
         private readonly RetrieveContext $retrieveContext,
@@ -101,16 +108,30 @@ class ChatbotService
 
     private function isInScope(string $message, array $history): bool
     {
+        $normalizedMessage = Str::lower(Str::ascii($message));
+
+        if ($this->containsAnyTerm($normalizedMessage, self::SCOPE_TERMS)) {
+            return true;
+        }
+
+        if (! $this->containsAnyTerm($normalizedMessage, self::FOLLOW_UP_TERMS)) {
+            return false;
+        }
+
         $recentUserContext = collect($history)
             ->where('role', 'user')
             ->pluck('text')
             ->take(-2)
-            ->push($message)
             ->implode(' ');
-        $normalized = Str::lower(Str::ascii($recentUserContext));
+        $normalizedHistory = Str::lower(Str::ascii($recentUserContext));
 
-        return collect(self::SCOPE_TERMS)->contains(
-            fn (string $term) => preg_match('/(?<![a-z0-9])'.preg_quote($term, '/').'(?![a-z0-9])/u', $normalized) === 1
+        return $this->containsAnyTerm($normalizedHistory, self::SCOPE_TERMS);
+    }
+
+    private function containsAnyTerm(string $normalizedText, array $terms): bool
+    {
+        return collect($terms)->contains(
+            fn (string $term) => preg_match('/(?<![a-z0-9])'.preg_quote($term, '/').'(?![a-z0-9])/u', $normalizedText) === 1
         );
     }
 
