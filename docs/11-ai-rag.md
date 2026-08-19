@@ -109,10 +109,11 @@ Triggered từ `POST /api/ai/chat` (`ChatbotService` → `RetrieveContext`).
 
 ### Step 0: Scope guard
 
-Backend chuẩn hóa câu hỏi hiện tại cùng hai câu user gần nhất rồi kiểm tra các tín hiệu thuộc phạm vi nội thất,
-không gian và mua sắm Nestify. Câu ngoài phạm vi trả câu chuyển hướng cố định với `sources: []`; bước này chạy
-trước budget, embedding và completion nên không gọi Vertex và không tiêu hao hạn mức. Lịch sử gần nhất giúp
-các câu nối tiếp ngắn như “Còn cái đó thì sao?” vẫn được xử lý nếu cuộc hội thoại đang nói về nội thất.
+Backend chuẩn hóa và kiểm tra phạm vi trên câu hỏi hiện tại trước. Chỉ khi message có đại từ/cụm tham chiếu rõ
+như “cái đó”, “nó”, “loại này” hoặc “vừa gợi ý” mới dùng hai câu user gần nhất để xác nhận phạm vi. Nhờ vậy,
+từ khóa “Nestify” ở lượt trước không làm một câu độc lập như `1+1=?` lọt qua guard. Câu ngoài phạm vi trả câu
+chuyển hướng cố định với `sources: []`; bước này chạy trước budget, embedding và completion nên không gọi Vertex
+và không tiêu hao hạn mức.
 
 ### Step 1: Embed query
 

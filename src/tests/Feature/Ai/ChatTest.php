@@ -91,6 +91,29 @@ class ChatTest extends TestCase
         $this->assertNull(Cache::get("ai_chat:{$user->id}:d:".now()->format('Ymd')));
     }
 
+    public function test_previous_nestify_question_does_not_make_a_new_arithmetic_question_in_scope(): void
+    {
+        $user = User::factory()->verified()->create();
+        Http::fake();
+
+        $this->actingAs($user)
+            ->postJson('/api/ai/chat', [
+                'message' => '1 + 1 = ?',
+                'history' => [
+                    ['role' => 'user', 'text' => 'Nestify có bán đàn piano điện không?'],
+                    ['role' => 'assistant', 'text' => 'Mình chưa tìm thấy dữ liệu sản phẩm phù hợp để xác nhận chi tiết này.'],
+                ],
+            ])
+            ->assertOk()
+            ->assertJsonPath(
+                'data.reply',
+                'Mình là trợ lý mua sắm của Nestify nên chỉ hỗ trợ các câu hỏi về nội thất và sản phẩm của cửa hàng. Bạn muốn tìm món đồ nào cho không gian của mình?'
+            )
+            ->assertJsonPath('data.sources', []);
+
+        Http::assertNothingSent();
+    }
+
     public function test_chat_accepts_short_follow_up_when_recent_history_is_about_furniture(): void
     {
         $user = User::factory()->verified()->create();
