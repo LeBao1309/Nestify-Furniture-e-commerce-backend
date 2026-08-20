@@ -213,6 +213,274 @@ Kịch bản này bám theo đúng thứ tự 32 trang trong `../../Nestify.pdf`
 
 ---
 
+# KỊCH BẢN DEMO THEO PHÂN CÔNG THÀNH VIÊN
+
+## Mục tiêu và thời lượng
+
+Phần demo kể một hành trình liên tục: **quản trị viên chuẩn bị dữ liệu → khách hàng khám phá → tìm hiểu bằng AI và phòng 3D → đưa ra quyết định mua → hệ thống ghi nhận và bảo vệ giao dịch**. Không demo theo kiểu mỗi người mở một chức năng độc lập.
+
+Thời lượng mục tiêu là **11–12 phút**, chưa gồm câu hỏi của hội đồng.
+
+| Thứ tự | Người demo | Phần chịu trách nhiệm được thể hiện | Thời lượng |
+|---:|---|---|---:|
+| 1 | Trần Đặng Chính Phước | Admin, Product, Variant, media/model 3D | 1,5 phút |
+| 2 | Võ Thành Công | Storefront, catalog, chi tiết sản phẩm, cá nhân hóa phía giao diện | 1,5 phút |
+| 3 | Huỳnh Văn Tài | Auth, cart, voucher và Journey Context phía backend | 1,5 phút |
+| 4 | Lê Thành Vinh | Tài khoản, AI Chat và Room Planner phía frontend | 2,5 phút |
+| 5 | Lê Kiến Tấn | Wishlist, cart, checkout, order và review phía frontend | 2,5 phút |
+| 6 | Lê Quang Gia Bảo | RBAC, order, payment, inventory và RAG phía backend | 2 phút |
+
+**Nguyên tắc demo:** người thao tác cũng là người nói. Người tiếp theo nhận chuột và tiếp tục trên trạng thái hiện tại; không đăng nhập, nhập dữ liệu hoặc tìm trang lại từ đầu nếu có thể chuẩn bị trước.
+
+## Dữ liệu và cửa sổ phải chuẩn bị trước
+
+### Tài khoản
+
+- Một tài khoản **customer đã xác minh email**, có địa chỉ mặc định.
+- Một tài khoản **admin toàn quyền**.
+- Một tài khoản **nhân viên bị giới hạn quyền**, ví dụ chỉ có `manage_orders`, để chứng minh RBAC.
+- Không dùng tài khoản admin để thử mua hàng vì hệ thống chỉ cho customer mua.
+
+### Dữ liệu nghiệp vụ
+
+- Một sản phẩm demo có tên ngắn, dễ đọc; trong kịch bản gọi là **Sản phẩm A**.
+- Sản phẩm A có ít nhất hai variant khác màu hoặc kích thước, giá/tồn kho khác nhau và có ảnh tương ứng.
+- Variant sẽ demo phải còn tối thiểu 3 sản phẩm và có `model_3d_url` hợp lệ để xuất hiện trong Room Planner.
+- Một mã voucher hợp lệ, trong kịch bản gọi là **NESTIFY10**; nếu mã thật khác thì thay đồng bộ trong lời thoại.
+- Customer có sẵn một phòng đã lưu chứa Sản phẩm A; đồng thời kiểm tra vẫn còn quota tạo/lưu phòng.
+- Customer có một đơn `delivered` chứa Sản phẩm A nhưng chưa đánh giá, dùng cho phần review.
+- Có sẵn một đơn PayOS đã thanh toán hoặc dữ liệu thanh toán hợp lệ để dự phòng khi cổng PayOS không ổn định.
+- AI/RAG đã index Sản phẩm A và có dữ liệu thông số đủ rõ để trả lời câu hỏi demo.
+
+### Bố trí trình duyệt
+
+Chuẩn bị hai cửa sổ hoặc hai profile để không phải đăng xuất qua lại:
+
+1. **Cửa sổ CUSTOMER:** đã đăng nhập customer, mở trang chủ.
+2. **Cửa sổ ADMIN:** đã đăng nhập admin, mở trang sửa Sản phẩm A tại `/admin/products/{id}`.
+
+Mở sẵn các tab nền, nhưng chỉ chuyển tab khi đến lượt:
+
+- Admin sửa Sản phẩm A.
+- Admin danh sách/chi tiết đơn hàng.
+- Admin vai trò hoặc tài khoản nhân viên.
+- Customer trang chủ.
+- Customer phòng đã lưu.
+- Customer chi tiết đơn `delivered` dùng để đánh giá.
+
+Trước giờ bảo vệ phải chạy thử toàn bộ luồng trên đúng mạng và máy trình chiếu. Tắt extension che nội dung, tắt thông báo hệ điều hành, đặt zoom trình duyệt khoảng 90–100% và không mở DevTools trong luồng demo chính.
+
+---
+
+## Demo 1 — Trần Đặng Chính Phước: Chuẩn bị sản phẩm ở Admin
+
+**Màn hình bắt đầu:** cửa sổ ADMIN, trang sửa Sản phẩm A.
+
+### Thao tác và lời thoại
+
+1. Mở tab **Thông tin**, chỉ nhanh tên, danh mục và trạng thái sản phẩm.
+
+   > Trước khi một sản phẩm xuất hiện trên cửa hàng, quản trị viên phải chuẩn bị dữ liệu có cấu trúc. Đây là Sản phẩm A, đã được gắn danh mục và trạng thái bán phù hợp.
+
+2. Chuyển sang tab **Biến thể**, chỉ hai variant và nhấn vào variant sẽ dùng trong demo.
+
+   > Product mô tả dòng sản phẩm, còn variant mới là đơn vị bán thực tế. Mỗi variant có SKU, giá, tồn kho và tổ hợp màu hoặc kích thước riêng. Variant em chọn hiện còn **[đọc số tồn kho đang hiển thị]** sản phẩm; nhóm sẽ đối chiếu lại con số này sau khi đặt hàng.
+
+3. Chuyển sang tab **Hình ảnh**, chỉ media và model 3D đã gắn.
+
+   > Media có thể thay đổi theo variant. Model 3D cũng được gắn vào đúng variant và chuẩn hóa tỷ lệ để cùng dữ liệu này có thể phục vụ cả trang chi tiết lẫn Room Planner.
+
+4. Không sửa hoặc bấm lưu trong buổi demo nếu dữ liệu đã đúng.
+
+**Chuyển người:**
+
+> Sau khi dữ liệu được công khai, khách hàng có thể khám phá sản phẩm trên storefront. Mời bạn Võ Thành Công tiếp tục hành trình này.
+
+---
+
+## Demo 2 — Võ Thành Công: Khám phá và chọn đúng variant
+
+**Màn hình bắt đầu:** cửa sổ CUSTOMER, trang chủ.
+
+### Thao tác và lời thoại
+
+1. Từ trang chủ, mở một danh mục và sử dụng một bộ lọc hoặc sắp xếp để tìm Sản phẩm A.
+
+   > Ở storefront, khách hàng có thể đi từ danh mục, tìm kiếm và bộ lọc để thu hẹp lựa chọn. Mục tiêu không phải hiển thị càng nhiều sản phẩm càng tốt, mà là giúp người dùng tìm được lựa chọn phù hợp hơn.
+
+2. Mở chi tiết Sản phẩm A. Chọn lần lượt hai màu hoặc kích thước để làm giá, tồn kho hoặc media thay đổi.
+
+   > Khi em đổi lựa chọn, giao diện resolve sang đúng variant. Giá, tồn kho và hình ảnh thay đổi theo SKU đang chọn, thay vì lấy một giá hoặc tồn kho chung cho toàn bộ Product.
+
+3. Nếu khu vực **đã xem gần đây/tiếp tục hành trình** đang có dữ liệu, cuộn tới và chỉ nội dung đó. Nếu chưa có, quay về trang chủ để Journey Continuation xuất hiện sau khi lượt xem vừa được ghi nhận.
+
+   > Lượt xem này được ghi nhận để hỗ trợ khách hàng tiếp tục hành trình. Hệ thống chỉ sử dụng tín hiệu có thể giải thích như sản phẩm đã xem, wishlist hoặc phòng đã lưu; không thay đổi giá, voucher hay điều kiện checkout.
+
+**Không chờ lâu nếu khối cá nhân hóa chưa xuất hiện:** nói “Tín hiệu vừa được ghi nhận và sẽ được dùng cho lần tải tiếp theo”, rồi chuyển phần.
+
+**Chuyển người:**
+
+> Phía sau giao diện này, dữ liệu tài khoản, giỏ hàng, voucher và Journey Context được backend kiểm tra thống nhất. Mời bạn Huỳnh Văn Tài trình bày phần tiếp theo.
+
+---
+
+## Demo 3 — Huỳnh Văn Tài: Auth, cart, voucher và Journey Context
+
+**Màn hình bắt đầu:** vẫn ở chi tiết Sản phẩm A, đúng variant đã chọn.
+
+### Thao tác và lời thoại
+
+1. Chỉ trạng thái customer đã đăng nhập; thêm variant vào giỏ và mở trang `/cart`.
+
+   > Customer đã xác minh mới thực hiện được luồng mua. Khi thêm sản phẩm, backend không tin dữ liệu giá hay tồn kho do trình duyệt tự gửi mà xác định lại variant, quyền truy cập và số lượng hợp lệ.
+
+2. Thay đổi số lượng một lần để chứng minh cart được cập nhật từ server.
+
+   > Giỏ hàng được lưu theo tài khoản nên trạng thái không chỉ nằm trong trình duyệt. Tuy nhiên, cart mới thể hiện ý định mua và chưa giữ chỗ tồn kho.
+
+3. Nhập voucher **NESTIFY10** và bấm áp dụng.
+
+   > Ở bước này voucher chỉ được kiểm tra và tính thử mức giảm. Khi tạo đơn, backend sẽ kiểm tra lại điều kiện và consume voucher trong transaction để tránh hai yêu cầu cùng sử dụng vượt giới hạn.
+
+4. Nếu khối Journey Context đã hiện ở trang chủ, có thể chuyển nhanh sang tab đó và chỉ lý do gợi ý. Không dành quá 15 giây.
+
+   > Journey Context tổng hợp các tín hiệu có nguồn như lượt xem, wishlist và phòng đã lưu. Backend chỉ trả ngữ cảnh có thể giải thích; frontend không tự suy đoán sở thích khi thiếu bằng chứng.
+
+**Chuyển người:**
+
+> Trước khi quyết định mua, khách hàng còn có thể hỏi thêm thông tin và thử sản phẩm trong không gian 3D. Mời bạn Lê Thành Vinh tiếp tục.
+
+---
+
+## Demo 4 — Lê Thành Vinh: AI Chat và Room Planner 3D
+
+### Phần A — AI Chat
+
+1. Mở Chatbot và hỏi câu đã kiểm tra trước, ví dụ:
+
+   **“Sản phẩm A có kích thước bao nhiêu và phù hợp với phòng khách nhỏ không?”**
+
+2. Khi chatbot trả lời, chỉ phần nguồn tham chiếu.
+
+   > Chatbot không trả lời từ trí nhớ chung ngay lập tức. Hệ thống truy xuất dữ liệu liên quan, sau đó AI tổng hợp câu trả lời và trả kèm nguồn để người dùng kiểm tra. Nếu không đủ ngữ cảnh, hệ thống dừng an toàn thay vì tạo một câu trả lời thiếu căn cứ.
+
+3. Không nhập câu hỏi ngoài phạm vi trong demo chính. Chỉ nói khi cần:
+
+   > Câu hỏi ngoài phạm vi mua sắm nội thất sẽ bị từ chối ngắn gọn để giới hạn mục đích sử dụng và chi phí AI.
+
+### Phần B — Room Planner
+
+1. Chuyển sang tab phòng đã lưu hoặc vào `/account/rooms`, mở phòng demo.
+2. Chỉ kích thước phòng, thêm variant của Sản phẩm A từ catalog nếu phòng chưa có sẵn sản phẩm đó.
+3. Di chuyển và xoay sản phẩm. Kéo sản phẩm vào vùng cản hoặc chồng lên món khác để làm xuất hiện cảnh báo, rồi đưa về vị trí hợp lý.
+
+   > Phòng sử dụng kích thước thực theo mét và sản phẩm dùng model của đúng variant. Người dùng có thể di chuyển, xoay và thử nhiều phương án. Khi sản phẩm chồng lấn hoặc đi vào vùng cản, hệ thống cảnh báo nhưng không khóa thao tác, vì đây là công cụ hỗ trợ quyết định chứ không phải phần mềm thiết kế kỹ thuật tuyệt đối.
+
+4. Bấm lưu nếu scene đã được chuẩn bị để lưu an toàn. Nếu có liên kết chia sẻ, mở nhanh chế độ chỉ đọc.
+
+   > Phương án có thể được lưu theo tài khoản và chia sẻ bằng liên kết chỉ đọc. Trên thiết bị không hỗ trợ WebGL hoặc màn hình quá nhỏ, hệ thống hiển thị hướng dẫn chuyển sang thiết bị phù hợp thay vì cố tải canvas 3D.
+
+**Chuyển người:**
+
+> Sau khi đã xem thông tin và thử trong phòng, khách hàng chuyển từ cân nhắc sang giao dịch. Mời bạn Lê Kiến Tấn thực hiện phần mua hàng.
+
+---
+
+## Demo 5 — Lê Kiến Tấn: Wishlist, checkout, order và review
+
+### Phần A — Wishlist và checkout
+
+1. Quay lại chi tiết Sản phẩm A. Thêm đúng variant vào wishlist rồi mở `/wishlist`. Vì variant đã có trong cart từ Demo 3, chỉ chỉ ra hành động **Chuyển vào giỏ**, không bấm để tránh tăng số lượng ngoài kịch bản. Nếu nhóm quyết định làm sạch cart trước Demo 5 thì có thể bấm hành động này để đưa variant vào cart.
+
+   > Wishlist lưu đúng variant để khách hàng theo dõi lâu dài. Khi chuyển vào giỏ, hệ thống kiểm tra lại trạng thái bán và tồn kho thay vì mặc định dữ liệu cũ vẫn còn hợp lệ.
+
+2. Mở cart, giữ số lượng là 1, xác nhận voucher và bấm sang checkout.
+3. Chọn địa chỉ mặc định và đọc nhanh phần tổng tiền.
+
+   > Checkout tổng hợp giỏ hàng, địa chỉ, voucher và phương thức thanh toán. Các con số trên giao diện giúp khách hàng xác nhận, nhưng backend vẫn kiểm tra lại toàn bộ khi tạo Order.
+
+4. Chọn một trong hai nhánh đã thống nhất trước buổi bảo vệ:
+
+   - **Nhánh ổn định — COD:** chọn COD và xác nhận đặt hàng.
+   - **Nhánh PayOS:** chọn PayOS, tạo phiên thanh toán và chỉ tiếp tục quét/thanh toán nếu môi trường sandbox hoặc tài khoản demo đã được kiểm tra chắc chắn.
+
+   > Khi gửi yêu cầu, frontend giữ một Idempotency-Key cho lần checkout này. Nếu mất phản hồi và phải thử lại, hệ thống dùng lại cùng key để không tạo nhiều đơn giống nhau.
+
+5. Mở trang chi tiết đơn vừa tạo.
+
+   > Chi tiết đơn đọc snapshot của variant, giá và địa chỉ tại thời điểm mua. Vì vậy đơn cũ không bị thay đổi nếu sau này cửa hàng sửa tên, giá hoặc địa chỉ.
+
+### Phần B — Review
+
+1. Chuyển sang tab đơn `delivered` đã chuẩn bị, bấm hành động đánh giá Sản phẩm A.
+2. Chọn số sao, nhập một nhận xét ngắn đã chuẩn bị và gửi.
+
+   > Chỉ sản phẩm thuộc đơn đã giao mới đủ điều kiện đánh giá. Backend kiểm tra quyền sở hữu và điều kiện đã mua; review được công khai hay chờ duyệt tùy kết quả moderation, chứ frontend không tự gắn nhãn đã mua.
+
+**Chuyển người:**
+
+> Đơn hàng vừa tạo còn được bảo vệ bởi các cơ chế giao dịch, phân quyền và xử lý thanh toán ở backend. Mời bạn Lê Quang Gia Bảo kết thúc phần demo.
+
+---
+
+## Demo 6 — Lê Quang Gia Bảo: Bảo vệ giao dịch, inventory, payment và RBAC
+
+**Màn hình bắt đầu:** cửa sổ ADMIN, danh sách đơn hàng.
+
+### Thao tác và lời thoại
+
+1. Tìm đơn vừa tạo bằng mã đơn/customer, mở chi tiết và chỉ trạng thái order, payment cùng snapshot dòng hàng.
+
+   > Đây là cùng đơn vừa được tạo từ storefront. Trạng thái xử lý đơn và trạng thái thanh toán được lưu riêng. Với COD, đơn không cần phiên thanh toán online; với PayOS, hệ thống chỉ công nhận thanh toán sau khi webhook hoặc reconcile xác minh với cổng thanh toán, không tin tham số trên URL trả về.
+
+2. Nếu đã chạy nhánh PayOS thành công, chỉ payment record và trạng thái xác nhận. Nếu đã chạy COD, mở tab đơn PayOS chuẩn bị sẵn trong tối đa 15 giây để minh họa.
+
+   > Payment record giúp truy vết từng lần thanh toán. Webhook là luồng xác nhận chính; reconcile là phương án dự phòng khi webhook đến chậm.
+
+3. Quay lại variant của Sản phẩm A và đối chiếu tồn kho với số đã đọc ở Demo 1.
+
+   > Khi tạo đơn, backend reserve tồn kho bằng cập nhật nguyên tử có điều kiện. Vì số lượng đặt là một, tồn khả dụng đã giảm tương ứng. Nếu nhiều người cùng mua phần tồn cuối, chỉ yêu cầu thỏa điều kiện mới thành công nên hệ thống không dựa vào con số cũ trên giao diện để chống bán vượt tồn.
+
+4. Mở phần vai trò hoặc chuyển sang cửa sổ nhân viên giới hạn quyền. Truy cập mục được phép rồi thử mở một mục không được phép, ví dụ quản lý sản phẩm hoặc người dùng.
+
+   > RBAC giới hạn nhân viên theo permission. Việc ẩn menu chỉ là hỗ trợ giao diện; backend vẫn kiểm tra quyền ở API nên gõ trực tiếp URL cũng không tạo thêm quyền. Tài khoản staff đồng thời bị chặn khỏi hành vi mua hàng vì chỉ customer mới được đặt hàng.
+
+5. Liên hệ lại phần Chatbot thay vì mở lại chatbot:
+
+   > Ở phần AI vừa demo, backend RAG chỉ cho mô hình sử dụng ngữ cảnh đã truy xuất từ sản phẩm và review được phép công khai. Redis lưu các bộ đếm giới hạn lời gọi và cache dữ liệu ngắn hạn; dữ liệu nghiệp vụ lâu dài vẫn nằm trong PostgreSQL.
+
+**Kết thúc demo:**
+
+> Qua luồng vừa rồi, nhóm đã minh họa một dữ liệu sản phẩm được dùng thống nhất từ quản trị, storefront, AI, Room Planner đến checkout và vận hành đơn hàng. Nestify không chỉ bán một món nội thất, mà cung cấp thêm ngữ cảnh để khách hàng thấy trước, kiểm tra và đưa ra quyết định có cơ sở hơn. Phần demo của nhóm em xin kết thúc; nhóm em sẵn sàng trả lời câu hỏi của hội đồng.
+
+---
+
+## Phương án dự phòng khi demo gặp lỗi
+
+| Sự cố | Cách xử lý ngay | Câu nói thống nhất |
+|---|---|---|
+| Mạng chậm hoặc API timeout | Chờ tối đa 5 giây, retry một lần, sau đó chuyển sang tab đã mở sẵn hoặc ảnh/video dự phòng | “Môi trường trực tuyến đang phản hồi chậm; nhóm xin dùng trạng thái đã chuẩn bị để tiếp tục đúng luồng nghiệp vụ.” |
+| AI trả lời chậm | Chờ tối đa 10 giây; mở ảnh chụp câu trả lời có nguồn | “AI provider đang phản hồi chậm; đây là kết quả của cùng câu hỏi đã được nhóm chạy trước, gồm phần trả lời và nguồn truy xuất.” |
+| AI báo không đủ ngữ cảnh | Không hỏi ngẫu nhiên liên tục; dùng chính kết quả đó để giải thích fallback rồi mở ảnh dự phòng | “Đây là cơ chế an toàn: khi không đủ ngữ cảnh, hệ thống không gọi hoặc không cố tạo câu trả lời thiếu căn cứ.” |
+| Room Planner không tải WebGL/model | Reload đúng một lần; sau đó mở video 30–45 giây đã quay sẵn | “Thiết bị hoặc tài nguyên 3D hiện chưa tải thành công; nhóm xin dùng bản ghi trên cùng phiên bản để minh họa thao tác.” |
+| PayOS không truy cập được | Không tạo lại nhiều Order; chuyển sang COD hoặc mở đơn PayOS đã chuẩn bị | “Order đã tồn tại nên nhóm không tạo lại. Hệ thống cho retry payment session; nhóm xin dùng payment record đã chuẩn bị để minh họa bước xác nhận.” |
+| Voucher hết hạn/hết lượt | Bỏ voucher và tiếp tục checkout; không dừng demo để sửa admin | “Voucher được backend kiểm tra lại theo trạng thái hiện tại; mã này không còn đủ điều kiện nên hệ thống không áp dụng.” |
+| Sản phẩm hết hàng | Chuyển sang variant dự phòng đã chuẩn bị | “Tồn kho được kiểm tra theo variant; variant này vừa hết hàng nên giao diện không cho tiếp tục mua.” |
+| Không tìm thấy đơn vừa tạo ở admin | Dùng mã đơn vừa hiển thị, reload một lần; sau đó mở đơn dự phòng | “Nhóm chuyển sang đơn đã chuẩn bị có cùng cấu trúc để không làm gián đoạn phần trình bày.” |
+
+## Những việc không làm trong demo chính
+
+- Không tạo mới tài khoản, sản phẩm, variant hoặc model 3D từ đầu.
+- Không chỉnh tồn kho trực tiếp để giả lập bán hàng.
+- Không cố double-click nút đặt hàng để “chứng minh” idempotency; cơ chế này nên giải thích hoặc chứng minh bằng test khi hội đồng hỏi.
+- Không hỏi AI câu ngẫu nhiên chưa chạy thử.
+- Không thanh toán PayOS bằng tiền thật nếu chưa được nhóm và môi trường demo cho phép.
+- Không mở source code hoặc database giữa luồng người dùng, trừ khi hội đồng yêu cầu phản biện kỹ thuật.
+- Không khẳng định cảnh báo Room Planner là kiểm tra hình học tuyệt đối.
+- Không nói Redis đang xử lý queue chính: cấu hình hiện tại dùng database queue; Redis chủ yếu phục vụ cache, session và bộ đếm.
+
+---
+
 ## Các câu phải dùng nhất quán khi trình bày
 
 - Nói: **“120 test case đại diện được tài liệu hóa trong báo cáo.”** Không nói: “120 automated tests”.
