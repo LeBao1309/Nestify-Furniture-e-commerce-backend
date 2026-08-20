@@ -8,6 +8,7 @@ use App\DTOs\RegisterDTO;
 use App\Enums\UserStatus;
 use App\Exceptions\InvalidCredentialsException;
 use App\Exceptions\AccountArchivedException;
+use App\Models\Role;
 use App\Models\User;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\DB;
@@ -27,13 +28,22 @@ final class AuthService
                 'password' => Hash::make($registerDto->password),
             ]);
 
+            // New accounts use the explicit system marker. Legacy shoppers with
+            // no roles remain valid customers through User::isStaff(), so this
+            // rollout is backward-compatible and requires no production backfill.
+            $customerRole = Role::firstOrCreate(
+                ['name' => 'customer'],
+                ['display_name' => 'Customer'],
+            );
+            $user->roles()->syncWithoutDetaching([$customerRole->id]);
+
             $token = $user->createToken(
                 self::TOKEN_NAME,
                 [],
                 now()->addDays(self::TOKEN_TTL_DAYS)
             )->plainTextToken;
 
-                return ['user' => $user, 'token' => $token];
+            return ['user' => $user, 'token' => $token];
         });
 
         // Sending the verification email must never block registration: the

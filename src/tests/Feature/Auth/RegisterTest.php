@@ -26,13 +26,15 @@ class RegisterTest extends TestCase
         ]);
 
         $response->assertCreated()
-            ->assertJsonStructure(['data' => ['token', 'user' => ['id', 'email']]]);
+            ->assertJsonStructure(['data' => ['token', 'user' => ['id', 'email']]])
+            ->assertJsonPath('data.user.roles', ['customer']);
 
         $this->assertDatabaseHas('users', ['email' => 'newuser@gmail.com']);
 
         // Regression: the verification notification must actually be sendable
         // (User must use the MustVerifyEmail trait — otherwise this 500s).
         $user = User::where('email', 'newuser@gmail.com')->firstOrFail();
+        $this->assertTrue($user->hasRole('customer'));
         Notification::assertSentTo($user, VerifyEmailNotification::class);
     }
 

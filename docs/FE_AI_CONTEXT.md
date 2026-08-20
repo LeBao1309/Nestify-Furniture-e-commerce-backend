@@ -60,7 +60,7 @@ Error responses use `{ "error": { "code", "message", "details"? } }`. See
 
 ### Auth
 
-> **`UserResource.roles`** (array of role-name strings) is now eager-loaded on **register, login, and `/me`**, so the FE always has it right after auth — no extra `/me` round-trip needed to know the user's roles. The FE admin gate (`AdminRoute`, the Header "Quản trị" link) allows **any staff role**, i.e. any role other than `customer` (`isStaff(user)` in `src/lib/roles.js`), not just `super_admin`. Each admin endpoint still enforces its own fine-grained `check.permission` server-side. A freshly-registered customer has `roles: []`.
+> **`UserResource.roles`** (array of role-name strings) is eager-loaded on **register, login, and `/me`**, so the FE always has it right after auth — no extra `/me` round-trip is needed. New registrations receive the explicit system role `customer`. For backward compatibility, legacy users with `roles: []` are still customers. The FE admin gate (`AdminRoute`, the Header "Quản trị" link) treats any role other than `customer` as staff (`isStaff(user)` in `src/lib/roles.js`), not just `super_admin`; each admin endpoint still enforces its own fine-grained `check.permission` server-side.
 
 #### `POST /api/auth/register` — Create a customer account and send a verification email
 - **Auth:** none

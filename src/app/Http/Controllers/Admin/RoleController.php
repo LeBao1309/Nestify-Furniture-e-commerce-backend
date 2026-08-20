@@ -9,6 +9,7 @@ use App\Http\Requests\Admin\StoreRoleRequest;
 use App\Http\Requests\Admin\UpdateRoleRequest;
 use App\Http\Resources\RoleResource;
 use App\Models\Role;
+use App\Models\User;
 use App\Services\RoleService;
 use Illuminate\Http\JsonResponse;
 
@@ -24,6 +25,15 @@ class RoleController extends Controller
     public function index(): JsonResponse
     {
         $roles = Role::withCount('users')->with('permissions')->orderBy('id')->get();
+
+        // During the compatibility period, both legacy users with no role and
+        // explicitly tagged customer-only users are shoppers. Reflect that
+        // business definition instead of counting only customer pivot rows.
+        $customerCount = User::query()
+            ->whereDoesntHave('roles', fn ($query) => $query->where('name', '!=', 'customer'))
+            ->count();
+
+        $roles->firstWhere('name', 'customer')?->setAttribute('users_count', $customerCount);
 
         return response()->json(['data' => RoleResource::collection($roles)]);
     }

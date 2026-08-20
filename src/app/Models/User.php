@@ -53,9 +53,9 @@ class User extends Authenticatable implements MustVerifyEmailContract
     /**
      * Whether the user is a staff member (any back-office role) rather than a
      * plain shopper. Canonical definition shared with UserService: a customer
-     * has no role other than 'customer' (a freshly-registered user has none at
-     * all). Staff — super_admin included — are blocked from purchasing, and are
-     * the only accounts allowed into the admin area.
+     * has no role other than 'customer'. New registrations receive that marker;
+     * legacy shoppers may still have no role. Staff — super_admin included — are
+     * blocked from purchasing and are the only accounts allowed into the admin area.
      */
     public function isStaff(): bool
     {

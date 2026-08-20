@@ -74,8 +74,9 @@ sequenceDiagram
 
 ### 1.1. Đăng ký (`AuthService::register`, trong `DB::transaction`)
 1. `User::create` (name/email/password **hashed** qua cast `'password'=>'hashed'`); `email_verified_at` để **null** (chưa verify).
-2. **Cấp Sanctum token ngay** (TTL 30 ngày) → đăng ký xong **đăng nhập được liền**, nhưng bị chặn ở các route cần verify (xem 1.3).
-3. Gửi mail verify **best-effort**: bọc `try/catch` NGOÀI transaction — user đã commit rồi; SMTP lỗi thì chỉ `Log::warning`, **không** rollback đăng ký. Notification `implements ShouldQueue` → đẩy vào queue, mail chậm không block response.
+2. Gán system role `customer` cho tài khoản mới trong cùng transaction. Để tương thích dữ liệu cũ, user `roles: []` vẫn được xem là customer; mọi user có ít nhất một role khác `customer` là staff.
+3. **Cấp Sanctum token ngay** (TTL 30 ngày) → đăng ký xong **đăng nhập được liền**, nhưng bị chặn ở các route cần verify (xem 1.3).
+4. Gửi mail verify **best-effort**: bọc `try/catch` NGOÀI transaction — user đã commit rồi; SMTP lỗi thì chỉ `Log::warning`, **không** rollback đăng ký. Notification `implements ShouldQueue` → đẩy vào queue, mail chậm không block response.
 
 ### 1.2. Verify email — **bằng gì & như thế nào** (câu hỏi trọng tâm) — ĐÃ VÁ 2026-07-04
 - **Token = HMAC ký + có hạn** (đã thay cho `sha1(email)` cũ). Cơ chế:
@@ -963,7 +964,7 @@ Ownership: `$user->addresses()->findOrFail($addressId)`. Invariant: partial uniq
 5. **Chỉ ghi denial cho user đã login** — 401 không ghi (tránh bot spam).
 
 ### 12.1 Role list (AR1)
-`GET /admin/roles` → `RoleController::index` → `Role::withCount('users')->with('permissions')->orderBy('id')->get()`. Response: `RoleResource[]` với `locked` (bool = `name ∈ {super_admin,customer}`), `permissions[]` (slug), `users_count`.
+`GET /admin/roles` → `RoleController::index` → load role, permission và số user. Riêng `customer.users_count` dùng định nghĩa nghiệp vụ tương thích ngược: đếm user không có role nào khác `customer`, nên gồm cả khách cũ `roles: []` và khách mới chỉ có role `customer`, nhưng loại mọi tài khoản có role staff. Response: `RoleResource[]` với `locked` (bool = `name ∈ {super_admin,customer}`), `permissions[]` (slug), `users_count`.
 
 ### 12.2 Role create (AR2)
 `POST /admin/roles {display_name, permissions[]?}` → `StoreRoleRequest` → `name = Str::slug(display_name, '_')` → validate unique → `RoleService::create(name, displayName, permissions)`.
