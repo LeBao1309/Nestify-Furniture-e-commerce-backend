@@ -44,4 +44,26 @@ class RoleResourceTest extends TestCase
         $this->assertContains('manage_orders', $byName['order_staff']['permissions']);
         $this->assertSame(1, $byName['order_staff']['users_count']);
     }
+
+    public function test_customer_count_includes_legacy_roleless_and_explicit_customer_only_users(): void
+    {
+        $customer = Role::create(['name' => 'customer', 'display_name' => 'Khách hàng']);
+        $staff = Role::create(['name' => 'order_staff', 'display_name' => 'Order Staff']);
+
+        User::factory()->create(); // Legacy customer: no role.
+        $explicitCustomer = User::factory()->create();
+        $explicitCustomer->roles()->attach($customer->id);
+        $staffUser = User::factory()->create();
+        $staffUser->roles()->attach($staff->id);
+        $mixedUser = User::factory()->create();
+        $mixedUser->roles()->attach([$customer->id, $staff->id]);
+
+        $data = $this->actingAs($this->userManager())->getJson('/api/admin/roles')
+            ->assertOk()
+            ->json('data');
+
+        $byName = collect($data)->keyBy('name');
+        $this->assertSame(2, $byName['customer']['users_count']);
+        $this->assertSame(2, $byName['order_staff']['users_count']);
+    }
 }
