@@ -89,7 +89,7 @@ class PaymentReconcileTest extends TestCase
         $this->assertDatabaseHas('payments', [
             'order_id' => $this->order->id,
             'gateway' => 'payos',
-            'status' => PaymentStatus::Success->value,
+            'status' => PaymentStatus::Paid->value,
         ]);
     }
 
@@ -147,7 +147,7 @@ class PaymentReconcileTest extends TestCase
             'order_id' => $this->order->id,
             'gateway' => 'payos',
             'gateway_transaction_id' => (string) $this->order->id,
-            'status' => PaymentStatus::Success->value,
+            'status' => PaymentStatus::Paid->value,
             'amount' => '500000',
             'raw_response' => [],
         ]);

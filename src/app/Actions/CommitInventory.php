@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Actions;
 
+use App\Models\ProductVariant;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -18,14 +19,19 @@ use Illuminate\Support\Facades\DB;
  */
 class CommitInventory
 {
-    public function execute(int $variantId, int $quantity): void
+    use RecordsStockMovement;
+
+    public function execute(int $variantId, int $quantity, ?string $key = null, ?int $orderId = null, ?string $reason = null): void
     {
-        DB::update(
-            'UPDATE product_variants
-             SET stock_quantity    = CASE WHEN stock_quantity    < ? THEN 0 ELSE stock_quantity    - ? END,
-                 reserved_quantity = CASE WHEN reserved_quantity < ? THEN 0 ELSE reserved_quantity - ? END
-             WHERE id = ?',
-            [$quantity, $quantity, $quantity, $quantity, $variantId]
-        );
+        DB::transaction(function () use ($variantId, $quantity, $key, $orderId, $reason) {
+            if ($this->alreadyApplied($variantId, $key)) return;
+            $variant = ProductVariant::query()->lockForUpdate()->findOrFail($variantId);
+            $before = $variant->replicate(); $before->id = $variant->id;
+            $variant->update([
+                'stock_quantity' => max(0, $variant->stock_quantity - $quantity),
+                'reserved_quantity' => max(0, $variant->reserved_quantity - $quantity),
+            ]);
+            $this->recordMovement($before, $variant->fresh(), 'sale', -$quantity, $key, $orderId, $reason);
+        });
     }
 }

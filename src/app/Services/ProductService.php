@@ -8,6 +8,7 @@ use App\Enums\ProductStatus;
 use App\Models\Category;
 use App\Models\Product;
 use App\Models\ProductVariant;
+use App\Models\StockMovement;
 use Illuminate\Contracts\Pagination\CursorPaginator;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
@@ -258,6 +259,22 @@ class ProductService
         }
 
         $variant = $product->variants()->create($data);
+        StockMovement::query()->firstOrCreate(
+            [
+                'variant_id' => $variant->id,
+                'idempotency_key' => "variant:{$variant->id}:opening_balance",
+            ],
+            [
+                'actor_id' => auth()->id(),
+                'type' => 'opening_balance',
+                'quantity_delta' => $variant->stock_quantity,
+                'stock_before' => 0,
+                'stock_after' => $variant->stock_quantity,
+                'reserved_before' => (int) $variant->reserved_quantity,
+                'reserved_after' => (int) $variant->reserved_quantity,
+                'reason' => 'variant_created',
+            ],
+        );
         Log::info('ProductService: variant created', ['product_id' => $product->id, 'variant_id' => $variant->id]);
 
         return $variant;

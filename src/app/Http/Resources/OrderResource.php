@@ -22,6 +22,21 @@ class OrderResource extends JsonResource
             'notes'           => $this->notes,
             'items'           => OrderItemResource::collection($this->whenLoaded('items')),
             'shipping_address' => $this->whenLoaded('shippingAddress'),
+            'payment'         => $this->whenLoaded('latestPayment', fn () => $this->latestPayment ? [
+                'status' => $this->latestPayment->status->value,
+                'method' => $this->latestPayment->gateway,
+                'amount' => (float) $this->latestPayment->amount,
+                'paid_amount' => (float) $this->latestPayment->paid_amount,
+                'paid_at' => $this->latestPayment->paid_at?->toIso8601String(),
+            ] : null),
+            'fulfillment' => [
+                'carrier_name' => $this->carrier_name,
+                'tracking_number' => $this->tracking_number,
+                'shipped_at' => $this->shipped_at?->toIso8601String(),
+                'delivered_at' => $this->delivered_at?->toIso8601String(),
+                'delivery_failed_at' => $this->delivery_failed_at?->toIso8601String(),
+                'returned_to_store_at' => $this->returned_to_store_at?->toIso8601String(),
+            ],
             'created_at'      => $this->created_at?->toIso8601String(),
         ];
     }

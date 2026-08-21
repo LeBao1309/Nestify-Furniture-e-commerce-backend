@@ -2,9 +2,12 @@
 
 namespace App\Http\Controllers\Admin;
 
+use App\Actions\AdjustInventory;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\AdminProductVariantResource;
 use App\Models\Product;
+use App\Models\ProductVariant;
+use App\Models\StockMovement;
 use App\Services\ProductService;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -14,7 +17,10 @@ use Illuminate\Validation\ValidationException;
 
 class ProductVariantController extends Controller
 {
-    public function __construct(private readonly ProductService $service) {}
+    public function __construct(
+        private readonly ProductService $service,
+        private readonly AdjustInventory $adjustInventory,
+    ) {}
 
     /**
      * POST /api/admin/products/{id}/variants — create a variant.
@@ -91,7 +97,6 @@ class ProductVariantController extends Controller
         $data = $request->validate([
             'name' => ['sometimes', 'string', 'max:255'],
             'price' => ['sometimes', 'numeric', 'min:0'],
-            'stock_quantity' => ['sometimes', 'integer', 'min:0'],
             'attributes' => ['nullable', 'array'],
             'model_3d_url' => ['nullable', 'string', 'url', 'max:500'],
             'is_active' => ['sometimes', 'boolean'],
@@ -108,5 +113,48 @@ class ProductVariantController extends Controller
                 'error' => ['code' => 'NOT_FOUND', 'message' => 'Biến thể không tồn tại.'],
             ], 404);
         }
+    }
+
+    public function adjustStock(Request $request, ProductVariant $variant): JsonResponse
+    {
+        $data = $request->validate([
+            'quantity_delta' => ['required', 'integer', 'not_in:0'],
+            'reason' => ['required', 'string', 'min:3', 'max:500'],
+            'idempotency_key' => ['required', 'string', 'max:100'],
+        ]);
+
+        $variant = $this->adjustInventory->execute(
+            $variant->id,
+            (int) $data['quantity_delta'],
+            $data['reason'],
+            $data['idempotency_key'],
+        );
+
+        return response()->json(['data' => new AdminProductVariantResource($variant)]);
+    }
+
+    public function movements(ProductVariant $variant): JsonResponse
+    {
+        $movements = StockMovement::query()
+            ->where('variant_id', $variant->id)
+            ->with(['actor:id,name', 'order:id,order_number'])
+            ->latest('id')
+            ->paginate(30);
+
+        return response()->json(['data' => $movements]);
+    }
+
+    public function lowStock(Request $request): JsonResponse
+    {
+        $threshold = max(0, min(1000, $request->integer('threshold', 5)));
+        $variants = ProductVariant::query()
+            ->with('product:id,name,slug')
+            ->whereRaw('(stock_quantity - reserved_quantity) <= ?', [$threshold])
+            ->orderByRaw('(stock_quantity - reserved_quantity) asc')
+            ->paginate(30);
+
+        return AdminProductVariantResource::collection($variants)
+            ->additional(['threshold' => $threshold])
+            ->response();
     }
 }

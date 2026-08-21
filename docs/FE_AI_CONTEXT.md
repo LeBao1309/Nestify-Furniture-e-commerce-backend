@@ -865,3 +865,12 @@ Vietnamese. `details` = optional context for the frontend. Canonical codes:
 ---
 
 Doc generated from commit `58b5418` on 2026-06-12.
+
+## Commerce-core contract update — 2026-08-21
+
+- Order status: `pending_confirmation|processing|shipped|delivered|delivery_failed|returned_to_store|cancelled` (legacy reader có thể còn gặp `pending_payment|paid` trong rollout).
+- Payment status: `pending|paid|failed|refunded|partially_refunded|waived`. `OrderResource.payment` là nguồn thật của tiền; không suy payment từ order status.
+- `PATCH /api/admin/orders/{id}/status`: `{status, carrier_name?, tracking_number?}`; `carrier_name` bắt buộc khi shipped.
+- `POST /api/admin/orders/{id}/collect-cod`: `{collected_amount}`; atomically delivered+paid khi shipped COD thu đúng đủ.
+- Inventory: `POST /api/admin/variants/{id}/stock-adjustments`; `GET .../stock-movements`; `GET /api/admin/inventory/low-stock?threshold=5`.
+- Dashboard nhận `date_from`, `date_to`, `interval=day|week|month`; dùng object `finance` và `operations`.

@@ -34,6 +34,8 @@ class OrderResource extends JsonResource
                 'status'          => $this->latestPayment->status->value,
                 'amount'          => (float) $this->latestPayment->amount,
                 'refunded_amount' => (float) $this->latestPayment->refunded_amount,
+                'paid_amount'     => (float) $this->latestPayment->paid_amount,
+                'paid_at'         => $this->latestPayment->paid_at?->toIso8601String(),
                 'manual_refund'   => [
                     'completed_at' => $this->latestPayment->manual_refund_completed_at?->toIso8601String(),
                     'completed_by' => $this->latestPayment->manual_refund_completed_by,
@@ -41,6 +43,14 @@ class OrderResource extends JsonResource
                     'note'         => $this->latestPayment->manual_refund_note,
                 ],
             ] : null),
+            'fulfillment' => [
+                'carrier_name' => $this->carrier_name,
+                'tracking_number' => $this->tracking_number,
+                'shipped_at' => $this->shipped_at?->toIso8601String(),
+                'delivered_at' => $this->delivered_at?->toIso8601String(),
+                'delivery_failed_at' => $this->delivery_failed_at?->toIso8601String(),
+                'returned_to_store_at' => $this->returned_to_store_at?->toIso8601String(),
+            ],
             'cancellation'    => $this->whenLoaded('cancellationAudit', fn () => $this->cancellationAudit ? [
                 'reason'          => $this->cancellationAudit->new_values['reason'] ?? null,
                 'refund_recorded' => (bool) ($this->cancellationAudit->new_values['refund_recorded'] ?? false),

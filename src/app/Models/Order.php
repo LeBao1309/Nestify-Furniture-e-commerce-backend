@@ -13,11 +13,11 @@ class Order extends Model
 {
     use HasFactory;
 
-    protected $fillable = ['user_id', 'voucher_id', 'order_number', 'status', 'payment_method', 'subtotal', 'discount_amount', 'total', 'notes', 'idempotency_key', 'idempotency_fingerprint', 'payment_url', 'payment_session_expires_at'];
+    protected $fillable = ['user_id', 'voucher_id', 'order_number', 'status', 'payment_method', 'subtotal', 'discount_amount', 'total', 'notes', 'carrier_name', 'tracking_number', 'shipped_at', 'delivered_at', 'delivery_failed_at', 'returned_to_store_at', 'idempotency_key', 'idempotency_fingerprint', 'payment_url', 'payment_session_expires_at'];
 
     protected $hidden = ['idempotency_key', 'idempotency_fingerprint', 'payment_url', 'payment_session_expires_at'];
 
-    protected $casts = ['status' => OrderStatus::class, 'subtotal' => 'decimal:2', 'discount_amount' => 'decimal:2', 'total' => 'decimal:2', 'payment_session_expires_at' => 'datetime'];
+    protected $casts = ['status' => OrderStatus::class, 'subtotal' => 'decimal:2', 'discount_amount' => 'decimal:2', 'total' => 'decimal:2', 'payment_session_expires_at' => 'datetime', 'shipped_at' => 'datetime', 'delivered_at' => 'datetime', 'delivery_failed_at' => 'datetime', 'returned_to_store_at' => 'datetime'];
 
     public function user()
     {
@@ -69,6 +69,13 @@ class Order extends Model
 
     public function scopeExpired($query)
     {
-        return $query->pendingPayment()->where('created_at', '<', now()->subMinutes(30));
+        return $query->where(function ($query) {
+            $query->where('status', OrderStatus::PendingPayment)
+                ->orWhere(function ($query) {
+                    $query->where('status', OrderStatus::PendingConfirmation)
+                        ->where('payment_method', 'payos')
+                        ->whereHas('latestPayment', fn ($payment) => $payment->whereIn('status', ['pending', 'failed']));
+                });
+        })->where('created_at', '<', now()->subMinutes(30));
     }
 }

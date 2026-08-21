@@ -6,6 +6,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\RefundRequest;
+use App\Http\Requests\Admin\CollectCodRequest;
 use App\Http\Requests\Admin\CompleteManualRefundRequest;
 use App\Http\Requests\Admin\UpdateOrderStatusRequest;
 use App\Http\Resources\Admin\OrderResource;
@@ -24,7 +25,7 @@ class OrderController extends Controller
 
     public function index(Request $request): JsonResponse
     {
-        $orders = Order::with(['user:id,name,email', 'items'])
+        $orders = Order::with(['user:id,name,email', 'items', 'latestPayment'])
             ->when($request->query('status'), fn ($q, $status) => $q->where('status', $status))
             ->latest()
             ->paginate(20);
@@ -54,7 +55,11 @@ class OrderController extends Controller
     {
         $order = Order::findOrFail($id);
 
-        $order = $this->orderService->transition($order, $request->validated('status'));
+        $order = $this->orderService->transition(
+            $order,
+            $request->validated('status'),
+            $request->safe()->except('status'),
+        );
 
         return response()->json(['data' => new OrderResource($order)]);
     }
@@ -94,5 +99,16 @@ class OrderController extends Controller
             'reference' => $payment->manual_refund_reference,
             'note' => $payment->manual_refund_note,
         ]]);
+    }
+
+    public function collectCod(CollectCodRequest $request, int $id): JsonResponse
+    {
+        $order = Order::findOrFail($id);
+        $order = $this->orderService->confirmCodDeliveryAndCollect(
+            $order,
+            (string) $request->validated('collected_amount'),
+        );
+
+        return response()->json(['data' => new OrderResource($order)]);
     }
 }

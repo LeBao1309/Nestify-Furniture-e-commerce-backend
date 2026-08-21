@@ -14,8 +14,10 @@ use App\Actions\RestockInventory;
 use App\Actions\SnapshotOrderData;
 use App\DTOs\OrderCreateDTO;
 use App\Enums\OrderStatus;
+use App\Enums\PaymentStatus;
 use App\Events\OrderCancelledByCustomer;
 use App\Exceptions\DuplicateIdempotencyKeyException;
+use App\Exceptions\CodAmountMismatchException;
 use App\Exceptions\InsufficientStockException;
 use App\Exceptions\InvalidOrderTransitionException;
 use App\Exceptions\StaffCannotPurchaseException;
@@ -23,6 +25,7 @@ use App\Exceptions\VoucherExhaustedException;
 use App\Exceptions\VoucherNotApplicableException;
 use App\Models\AuditLog;
 use App\Models\Order;
+use App\Models\Payment;
 use App\Models\User;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
@@ -99,11 +102,6 @@ class OrderService
             // Address must belong to the current user
             $user->addresses()->findOrFail($dto->addressId);
 
-            // Reserve inventory for each cart item — throws InsufficientStockException on failure
-            foreach ($cart->items as $item) {
-                $this->reserveInventory->execute($item->variant_id, $item->quantity);
-            }
-
             // Calculate subtotal from snapshotted prices
             $subtotal = $cart->items->sum(fn ($i) => $i->unit_price_snapshot * $i->quantity);
             $discount = 0;
@@ -126,7 +124,7 @@ class OrderService
 
             $order = $user->orders()->create([
                 'voucher_id' => $voucherId,
-                'status' => $requiresOnlinePayment ? OrderStatus::PendingPayment : OrderStatus::Processing,
+                'status' => OrderStatus::PendingConfirmation,
                 'payment_method' => $dto->paymentMethod,
                 'subtotal' => $subtotal,
                 'discount_amount' => $discount,
@@ -141,12 +139,23 @@ class OrderService
             $order->order_number = sprintf('NES-%s-%04d', now()->format('ymd'), $order->id);
             $order->save();
 
-            // Orders that do not require online payment are final at placement, so commit
-            // inventory now (the same commit PayOS performs after a successful payment).
-            if (! $requiresOnlinePayment) {
-                foreach ($cart->items as $item) {
-                    $this->commitInventory->execute($item->variant_id, $item->quantity);
-                }
+            Payment::create([
+                'order_id' => $order->id,
+                'gateway' => $total == 0 ? 'waived' : $dto->paymentMethod,
+                'gateway_transaction_id' => null,
+                'status' => $total == 0 ? PaymentStatus::Waived : PaymentStatus::Pending,
+                'amount' => $total,
+                'paid_amount' => 0,
+            ]);
+
+            foreach ($cart->items as $item) {
+                $this->reserveInventory->execute(
+                    $item->variant_id,
+                    $item->quantity,
+                    "order:{$order->id}:reserve:{$item->variant_id}",
+                    $order->id,
+                    'checkout',
+                );
             }
 
             // Consume the voucher now that we have an order to attach the usage to.
@@ -161,7 +170,7 @@ class OrderService
             // Clear cart after successful checkout
             $this->cartService->clearAfterCheckout($cart);
 
-            return $order->load(['items', 'shippingAddress']);
+            return $order->load(['items', 'shippingAddress', 'latestPayment']);
         });
     }
 
@@ -190,7 +199,7 @@ class OrderService
             }
 
             abort_unless(
-                in_array($order->status, [OrderStatus::PendingPayment, OrderStatus::Paid, OrderStatus::Processing], true),
+                in_array($order->status, [OrderStatus::PendingConfirmation, OrderStatus::PendingPayment, OrderStatus::Paid, OrderStatus::Processing], true),
                 422,
                 match ($order->status) {
                     OrderStatus::Shipped => 'Đơn hàng đang được giao, không thể tự huỷ. Vui lòng liên hệ CSKH.',
@@ -238,9 +247,10 @@ class OrderService
     {
         $order->loadMissing('items');
 
-        $committed = in_array(
+        $payment = $order->latestPayment()->lockForUpdate()->first();
+        $committed = $payment?->status === PaymentStatus::Paid || in_array(
             $order->status,
-            [OrderStatus::Paid, OrderStatus::Processing, OrderStatus::Shipped],
+            [OrderStatus::Paid, OrderStatus::Processing, OrderStatus::Shipped, OrderStatus::DeliveryFailed, OrderStatus::ReturnedToStore],
             true,
         );
 
@@ -250,9 +260,9 @@ class OrderService
             }
 
             if ($committed) {
-                $this->restockInventory->execute($item->variant_id, $item->quantity);
+                $this->restockInventory->execute($item->variant_id, $item->quantity, "order:{$order->id}:restock:{$item->variant_id}", $order->id, 'order_cancelled');
             } else {
-                $this->releaseInventory->execute($item->variant_id, $item->quantity);
+                $this->releaseInventory->execute($item->variant_id, $item->quantity, "order:{$order->id}:release:{$item->variant_id}", $order->id, 'order_cancelled');
             }
         }
 
@@ -267,7 +277,7 @@ class OrderService
     public function list(User $user): LengthAwarePaginator
     {
         return $user->orders()
-            ->with('items')
+            ->with(['items', 'latestPayment'])
             ->latest()
             ->paginate(10);
     }
@@ -278,7 +288,7 @@ class OrderService
      */
     public function show(int $orderId, User $user): Order
     {
-        $order = Order::with(['items', 'shippingAddress'])->findOrFail($orderId);
+        $order = Order::with(['items', 'shippingAddress', 'latestPayment'])->findOrFail($orderId);
 
         abort_unless($user->id === $order->user_id, 403, 'Không có quyền xem đơn hàng này.');
 
@@ -290,15 +300,18 @@ class OrderService
      *
      * @throws InvalidOrderTransitionException
      */
-    public function transition(Order $order, string $newStatus): Order
+    public function transition(Order $order, string $newStatus, array $metadata = []): Order
     {
         $allowedTransitions = [
+            OrderStatus::PendingConfirmation->value => [OrderStatus::Processing->value, OrderStatus::Cancelled->value],
             OrderStatus::PendingPayment->value => [OrderStatus::Cancelled->value],
             OrderStatus::Paid->value => [OrderStatus::Processing->value, OrderStatus::Cancelled->value],
             // Processing covers confirmed COD orders too; allow admin cancellation
             // (inventory is restocked via reverseOrderHolds).
             OrderStatus::Processing->value => [OrderStatus::Shipped->value, OrderStatus::Cancelled->value],
-            OrderStatus::Shipped->value => [OrderStatus::Delivered->value],
+            OrderStatus::Shipped->value => [OrderStatus::Delivered->value, OrderStatus::DeliveryFailed->value],
+            OrderStatus::DeliveryFailed->value => [OrderStatus::ReturnedToStore->value],
+            OrderStatus::ReturnedToStore->value => [OrderStatus::Cancelled->value],
         ];
 
         $currentStatus = $order->status->value;
@@ -309,7 +322,39 @@ class OrderService
 
         Log::info('[Order] transition', ['order_id' => $order->id, 'from' => $currentStatus, 'to' => $newStatus]);
 
-        return DB::transaction(function () use ($order, $currentStatus, $newStatus) {
+        return DB::transaction(function () use ($order, $currentStatus, $newStatus, $metadata) {
+            $order = Order::query()->whereKey($order->id)->lockForUpdate()->firstOrFail();
+            if ($order->status->value !== $currentStatus) {
+                throw new InvalidOrderTransitionException($order->status->value, $newStatus);
+            }
+            $payment = $order->latestPayment()->lockForUpdate()->first();
+
+            if ($newStatus === OrderStatus::Processing->value) {
+                $paymentReady = $currentStatus === OrderStatus::Paid->value
+                    || $payment?->status === PaymentStatus::Waived || match ($order->payment_method) {
+                    'payos' => $payment?->status === PaymentStatus::Paid,
+                    'cod' => $payment?->status === PaymentStatus::Pending,
+                    default => false,
+                };
+                if (! $paymentReady) {
+                    throw new InvalidOrderTransitionException($currentStatus, $newStatus);
+                }
+
+                if ($currentStatus !== OrderStatus::Paid->value && in_array($payment?->gateway, ['cod', 'waived'], true)) {
+                    $order->loadMissing('items');
+                    foreach ($order->items as $item) {
+                        if ($item->variant_id) {
+                            $this->commitInventory->execute($item->variant_id, $item->quantity, "order:{$order->id}:sale:{$item->variant_id}", $order->id, 'order_confirmed');
+                        }
+                    }
+                }
+            }
+
+            if ($newStatus === OrderStatus::Delivered->value
+                && ! in_array($payment?->status, [PaymentStatus::Paid, PaymentStatus::Waived], true)) {
+                throw new InvalidOrderTransitionException($currentStatus, $newStatus);
+            }
+
             // Cancelling must unwind inventory + voucher, just like owner cancel()
             // and the expiry sweep — otherwise reserved/sold stock leaks and voucher
             // capacity stays burned.
@@ -317,7 +362,18 @@ class OrderService
                 $this->reverseOrderHolds($order);
             }
 
-            $order->update(['status' => $newStatus]);
+            $timestamps = match ($newStatus) {
+                OrderStatus::Shipped->value => [
+                    'shipped_at' => now(),
+                    'carrier_name' => $metadata['carrier_name'] ?? null,
+                    'tracking_number' => $metadata['tracking_number'] ?? null,
+                ],
+                OrderStatus::Delivered->value => ['delivered_at' => now()],
+                OrderStatus::DeliveryFailed->value => ['delivery_failed_at' => now()],
+                OrderStatus::ReturnedToStore->value => ['returned_to_store_at' => now()],
+                default => [],
+            };
+            $order->update(['status' => $newStatus] + $timestamps);
 
             AuditLog::create([
                 'user_id' => auth()->id(),
@@ -325,11 +381,62 @@ class OrderService
                 'entity_type' => 'order',
                 'entity_id' => $order->id,
                 'old_values' => ['status' => $currentStatus],
-                'new_values' => ['status' => $newStatus],
+                'new_values' => ['status' => $newStatus] + ($newStatus === OrderStatus::Shipped->value ? [
+                    'carrier_name' => $metadata['carrier_name'] ?? null,
+                    'tracking_number' => $metadata['tracking_number'] ?? null,
+                ] : []),
                 'ip_address' => request()->ip(),
             ]);
 
-            return $order->fresh(['items', 'shippingAddress']);
+            return $order->fresh(['items', 'shippingAddress', 'latestPayment']);
+        });
+    }
+
+    public function confirmCodDeliveryAndCollect(Order $order, string $collectedAmount): Order
+    {
+        return DB::transaction(function () use ($order, $collectedAmount) {
+            $order = Order::query()->whereKey($order->id)->lockForUpdate()->firstOrFail();
+            $payment = $order->latestPayment()->lockForUpdate()->firstOrFail();
+
+            if ($order->status === OrderStatus::Delivered && $payment->status === PaymentStatus::Paid) {
+                if (bccomp($collectedAmount, (string) $payment->amount, 2) !== 0) {
+                    throw new CodAmountMismatchException;
+                }
+                return $order->load(['items', 'shippingAddress', 'latestPayment']);
+            }
+
+            if ($order->status !== OrderStatus::Shipped
+                || $order->payment_method !== 'cod'
+                || $payment->gateway !== 'cod'
+                || $payment->status !== PaymentStatus::Pending) {
+                throw new InvalidOrderTransitionException($order->status->value, OrderStatus::Delivered->value);
+            }
+
+            if (bccomp($collectedAmount, (string) $payment->amount, 2) !== 0) {
+                throw new CodAmountMismatchException;
+            }
+
+            $now = now();
+            $payment->update([
+                'status' => PaymentStatus::Paid,
+                'paid_amount' => $payment->amount,
+                'paid_at' => $now,
+                'confirmed_by' => auth()->id(),
+                'terminal_reason' => null,
+            ]);
+            $order->update(['status' => OrderStatus::Delivered, 'delivered_at' => $now]);
+
+            AuditLog::create([
+                'user_id' => auth()->id(),
+                'action' => 'order.cod_collected',
+                'entity_type' => 'order',
+                'entity_id' => $order->id,
+                'old_values' => ['status' => OrderStatus::Shipped->value, 'payment_status' => PaymentStatus::Pending->value],
+                'new_values' => ['status' => OrderStatus::Delivered->value, 'payment_status' => PaymentStatus::Paid->value, 'collected_amount' => (float) $payment->amount],
+                'ip_address' => request()->ip(),
+            ]);
+
+            return $order->fresh(['items', 'shippingAddress', 'latestPayment']);
         });
     }
 }

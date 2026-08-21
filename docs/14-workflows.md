@@ -1276,3 +1276,13 @@ Chia **không đều có chủ đích**: phần khó/chí mạng (transaction, w
 | Tồn kho (4 Action) | `ReserveInventory`/`CommitInventory`/`ReleaseInventory`/`RestockInventory`, `ReleaseExpiredReservations` | `OrderServiceTest`, `CreateOrderTest`, `PayosWebhookTest`, `ReleaseExpiredReservationsConcurrencyTest` |
 | Media Library | `MediaService` (`uploadToLibrary`/`attachToProduct`/`detach`/`deleteAsset`/`usageCount`), `MediaLibraryController`, `ProductMediaController::attach` | `MediaLibraryTest`, `AdminMediaAttachTest`, `AdminCategoryMediaTest`, `MediaServiceLibraryTest`, `BackfillMediaAssetsTest` |
 | Admin dashboard | `DashboardController` | `AdminDashboardTest` |
+
+## Cập nhật commerce core — 2026-08-21
+
+- `orders.status` chỉ biểu diễn fulfillment: `pending_confirmation -> processing -> shipped -> delivered`; giao thất bại đi qua `delivery_failed -> returned_to_store -> cancelled`. Không cho hủy trực tiếp sau `shipped`.
+- Mọi đơn đều có payment record độc lập: COD/PayOS bắt đầu `pending`, đơn 0 đồng là `waived`. COD chỉ chuyển `paid` cùng transaction xác nhận `delivered` khi số tiền thu khớp tuyệt đối.
+- PayOS webhook, reconcile và expiry đều khóa theo thứ tự order rồi payment. Webhook phải qua HMAC; scheduler reconcile stale chạy trước release quá hạn 30 phút.
+- Bốn action tồn kho cùng ghi `stock_movements` trong transaction, chống lặp bằng unique `(variant_id,idempotency_key)`. Điều chỉnh thủ công bắt buộc actor và reason.
+- Dashboard dùng `paid_at/refunded_at`, không suy tiền từ order status. Chỉ số chuẩn gồm order value, cash collected, refunds, net revenue, COD receivable và units sold theo `delivered_at`.
+
+Test hồi quy chính: `CommerceCoreOrderFlowTest`, `InventoryManagementTest`, `ReconcileStalePaymentsCommandTest`, `PayosWebhookTest`, `AdminDashboardTest`.

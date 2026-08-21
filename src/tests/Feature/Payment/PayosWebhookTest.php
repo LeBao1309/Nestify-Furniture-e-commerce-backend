@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Payment;
 
+use App\Actions\ReleaseExpiredReservations;
 use App\Enums\OrderStatus;
 use App\Enums\PaymentStatus;
 use App\Models\Order;
@@ -104,7 +105,7 @@ class PayosWebhookTest extends TestCase
             'order_id'               => $this->order->id,
             'gateway'                => 'payos',
             'gateway_transaction_id' => (string) $this->order->id,
-            'status'                 => PaymentStatus::Success->value,
+            'status'                 => PaymentStatus::Paid->value,
         ]);
 
         $this->assertDatabaseHas('orders', [
@@ -152,6 +153,39 @@ class PayosWebhookTest extends TestCase
         $variant->refresh();
         $this->assertSame(7, $variant->stock_quantity);
         $this->assertSame(0, $variant->reserved_quantity);
+    }
+
+    public function test_expiry_winner_keeps_a_late_success_webhook_from_committing_released_stock(): void
+    {
+        $this->order->update([
+            'status' => OrderStatus::PendingConfirmation,
+            'payment_method' => 'payos',
+        ]);
+        $this->order->forceFill(['created_at' => now()->subMinutes(35)])->saveQuietly();
+        $variant = ProductVariant::factory()->create(['stock_quantity' => 10, 'reserved_quantity' => 3]);
+        OrderItem::factory()->create([
+            'order_id' => $this->order->id,
+            'variant_id' => $variant->id,
+            'quantity' => 3,
+        ]);
+        Payment::create([
+            'order_id' => $this->order->id,
+            'gateway' => 'payos',
+            'status' => PaymentStatus::Pending,
+            'amount' => '500000.00',
+        ]);
+
+        app(ReleaseExpiredReservations::class)->execute();
+        $this->postJson('/api/webhooks/payment/payos', $this->buildPayload())->assertOk();
+
+        $this->assertSame(OrderStatus::Cancelled, $this->order->fresh()->status);
+        $this->assertDatabaseHas('payments', [
+            'order_id' => $this->order->id,
+            'status' => PaymentStatus::Failed->value,
+            'terminal_reason' => 'reservation_expired',
+        ]);
+        $this->assertSame(10, $variant->fresh()->stock_quantity);
+        $this->assertSame(0, $variant->fresh()->reserved_quantity);
     }
 
     public function test_valid_failed_callback_creates_payment_but_does_not_change_order_status(): void

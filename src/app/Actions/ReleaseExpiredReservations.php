@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Actions;
 
 use App\Enums\OrderStatus;
+use App\Enums\PaymentStatus;
 use App\Models\Order;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -34,21 +35,28 @@ class ReleaseExpiredReservations
                         // row lock and re-check after acquiring it so concurrent
                         // schedulers/payment transitions cannot release the same hold.
                         $order = Order::query()
-                            ->with('items')
+                            ->with(['items', 'latestPayment'])
                             ->lockForUpdate()
                             ->find($candidate->id);
 
                         if (
                             ! $order
-                            || $order->status !== OrderStatus::PendingPayment
+                            || ! in_array($order->status, [OrderStatus::PendingPayment, OrderStatus::PendingConfirmation], true)
                             || $order->created_at->gte(now()->subMinutes(30))
                         ) {
                             return;
                         }
 
+                        $payment = $order->latestPayment()->lockForUpdate()->first();
+                        if ($order->status === OrderStatus::PendingConfirmation
+                            && ($order->payment_method !== 'payos'
+                                || ! in_array($payment?->status, [PaymentStatus::Pending, PaymentStatus::Failed], true))) {
+                            return;
+                        }
+
                         foreach ($order->items as $item) {
                             if ($item->variant_id) {
-                                $this->releaseInventory->execute($item->variant_id, $item->quantity);
+                                $this->releaseInventory->execute($item->variant_id, $item->quantity, "order:{$order->id}:release:{$item->variant_id}", $order->id, 'reservation_expired');
                             }
                         }
 
@@ -58,6 +66,11 @@ class ReleaseExpiredReservations
                         }
 
                         $order->update(['status' => OrderStatus::Cancelled]);
+                        if ($payment?->status === PaymentStatus::Pending) {
+                            $payment->update(['status' => PaymentStatus::Failed, 'terminal_reason' => 'reservation_expired']);
+                        } elseif ($payment?->status === PaymentStatus::Failed && ! $payment->terminal_reason) {
+                            $payment->update(['terminal_reason' => 'reservation_expired']);
+                        }
 
                         Log::info('[Order] Released expired reservation', [
                             'order_id' => $order->id,

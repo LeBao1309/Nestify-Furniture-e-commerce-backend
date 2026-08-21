@@ -50,12 +50,12 @@ class ConvertToOrderTest extends TestCase
         $this->actingAs($user)
             ->postJson("/api/room-scenes/{$scene->id}/convert-to-order", ['address_id' => $address->id])
             ->assertCreated()
-            ->assertJsonPath('data.status', 'pending_payment')
+            ->assertJsonPath('data.status', 'pending_confirmation')
             ->assertJsonPath('data.total', 500000);
 
         $this->assertDatabaseHas('orders', [
             'user_id' => $user->id,
-            'status'  => 'pending_payment',
+            'status'  => 'pending_confirmation',
         ]);
 
         // Inventory should be reserved for the converted item

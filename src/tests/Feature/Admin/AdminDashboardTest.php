@@ -23,8 +23,19 @@ class AdminDashboardTest extends TestCase
     {
         $products = Product::factory()->count(3)->create();
 
-        Order::factory()->paid()->create(['total' => '100000.00']);
-        Order::factory()->paid()->create(['total' => '50000.00']);
+        $firstPaidOrder = Order::factory()->paid()->create(['total' => '100000.00']);
+        $secondPaidOrder = Order::factory()->paid()->create(['total' => '50000.00']);
+        foreach ([[$firstPaidOrder, '100000.00'], [$secondPaidOrder, '50000.00']] as [$order, $amount]) {
+            Payment::create([
+                'order_id' => $order->id,
+                'gateway' => 'payos',
+                'gateway_transaction_id' => 'dashboard-'.$order->id,
+                'status' => 'paid',
+                'amount' => $amount,
+                'paid_amount' => $amount,
+                'paid_at' => now(),
+            ]);
+        }
         Order::factory()->create(['status' => OrderStatus::PendingPayment, 'total' => '999.00']); // excluded from revenue
         Order::factory()->create(['status' => OrderStatus::Cancelled, 'total' => '777.00']);      // excluded from revenue
 
@@ -46,6 +57,8 @@ class AdminDashboardTest extends TestCase
             ->assertJsonPath('data.orders.cancelled', 1)
             ->assertJsonPath('data.orders.delivered', 1)
             ->assertJsonPath('data.revenue', 150000)
+            ->assertJsonPath('data.finance.cash_collected', 150000)
+            ->assertJsonPath('data.finance.net_revenue', 150000)
             ->assertJsonPath('data.catalog.products', 3)
             ->assertJsonPath('data.pending_reviews', 1)
             ->assertJsonStructure(['data' => ['orders', 'revenue', 'catalog' => ['products', 'active_products'], 'customers', 'pending_reviews']]);

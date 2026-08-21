@@ -154,6 +154,9 @@ Route::prefix('admin')->middleware(['auth:sanctum'])->group(function () {
         Route::post('products/{id}/variants/bulk', [AdminProductVariantController::class, 'bulkStore']);
         Route::post('products/{id}/variants', [AdminProductVariantController::class, 'store']);
         Route::patch('variants/{id}', [AdminProductVariantController::class, 'update']);
+        Route::get('inventory/low-stock', [AdminProductVariantController::class, 'lowStock']);
+        Route::get('variants/{variant}/stock-movements', [AdminProductVariantController::class, 'movements']);
+        Route::post('variants/{variant}/stock-adjustments', [AdminProductVariantController::class, 'adjustStock']);
         Route::post('variants/{variant}/model/presign', [VariantModelController::class, 'presign']);
         Route::post('variants/{variant}/model/measure', [VariantModelController::class, 'measure']);
         Route::post('variants/{variant}/model/confirm', [VariantModelController::class, 'confirm']);
@@ -178,6 +181,7 @@ Route::prefix('admin')->middleware(['auth:sanctum'])->group(function () {
         Route::get('orders', [AdminOrderController::class, 'index']);
         Route::get('orders/{id}', [AdminOrderController::class, 'show']);
         Route::patch('orders/{id}/status', [AdminOrderController::class, 'updateStatus']);
+        Route::post('orders/{id}/collect-cod', [AdminOrderController::class, 'collectCod']);
     });
     Route::middleware('check.permission:refund')->group(function () {
         Route::post('orders/{id}/refund', [AdminOrderController::class, 'refund']);

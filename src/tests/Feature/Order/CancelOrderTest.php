@@ -111,7 +111,7 @@ class CancelOrderTest extends TestCase
                 'order_id' => $order->id,
                 'gateway' => 'payos',
                 'gateway_transaction_id' => 'tx-'.$order->id,
-                'status' => PaymentStatus::Success,
+                'status' => PaymentStatus::Paid,
                 'amount' => $total,
                 'refunded_amount' => 0,
                 'raw_response' => [],

@@ -9,6 +9,9 @@ class AdminProductVariantResource extends ProductVariantResource
     public function toArray(Request $request): array
     {
         return array_merge(parent::toArray($request), [
+            'stock_quantity' => (int) $this->stock_quantity,
+            'reserved_quantity' => (int) $this->reserved_quantity,
+            'available_stock' => (int) $this->available_stock,
             'model_3d_key' => $this->model_3d_key,
             'model_source_bounds' => $this->model_source_bounds,
             'model_axis_map' => $this->model_axis_map,
