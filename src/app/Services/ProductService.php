@@ -4,13 +4,13 @@ namespace App\Services;
 
 use App\DTOs\ProductFilterDTO;
 use App\Enums\OrderStatus;
-use App\Enums\ProductStatus;
 use App\Models\Category;
 use App\Models\Product;
 use App\Models\ProductVariant;
 use App\Models\StockMovement;
 use Illuminate\Contracts\Pagination\CursorPaginator;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -19,6 +19,7 @@ use Illuminate\Validation\ValidationException;
 class ProductService
 {
     private const SIG_SEP = "\x01";
+
     /**
      * List products with cursor pagination, filtering, and sorting.
      */
@@ -26,11 +27,17 @@ class ProductService
     {
         Log::info('ProductService: listing products', ['filters' => (array) $dto]);
 
+        $priceAt = now();
+        $effectivePriceSql = 'CAST(CASE WHEN sale_price IS NOT NULL'
+            .' AND (sale_starts_at IS NULL OR sale_starts_at <= ?)'
+            .' AND (sale_ends_at IS NULL OR sale_ends_at > ?)'
+            .' THEN sale_price ELSE price END AS DECIMAL(18, 2))';
+
         $query = Product::active()
             ->with([
                 'category',
                 'variants' => fn ($q) => $q->active(),
-                'media'    => fn ($q) => $q->orderBy('sort_order')->limit(1),
+                'media' => fn ($q) => $q->orderBy('sort_order')->limit(1),
             ]);
 
         // Filter by category slug
@@ -61,7 +68,7 @@ class ProductService
 
         // Filter by brand via JSONB attributes
         if ($dto->brand) {
-            $query->whereRaw("attributes @> ?", [json_encode(['brand' => $dto->brand])]);
+            $query->whereRaw('attributes @> ?', [json_encode(['brand' => $dto->brand])]);
         }
 
         // Filter by wood_type via JSONB attributes
@@ -69,12 +76,19 @@ class ProductService
             $query->whereRaw("attributes->>'wood_type' = ?", [$dto->woodType]);
         }
 
-        // Filter by price range (through variants)
-        if ($dto->priceMin !== null) {
-            $query->whereHas('variants', fn ($q) => $q->active()->where('price', '>=', $dto->priceMin));
-        }
-        if ($dto->priceMax !== null) {
-            $query->whereHas('variants', fn ($q) => $q->active()->where('price', '<=', $dto->priceMax));
+        // Price filters and sorting use the same server-side effective price.
+        // Keeping both bounds in one whereHas also prevents two different
+        // variants from independently satisfying min and max.
+        if ($dto->priceMin !== null || $dto->priceMax !== null) {
+            $query->whereHas('variants', function ($variantQuery) use ($dto, $effectivePriceSql, $priceAt) {
+                $variantQuery->active();
+                if ($dto->priceMin !== null) {
+                    $variantQuery->whereRaw("{$effectivePriceSql} >= ?", [$priceAt, $priceAt, $dto->priceMin]);
+                }
+                if ($dto->priceMax !== null) {
+                    $variantQuery->whereRaw("{$effectivePriceSql} <= ?", [$priceAt, $priceAt, $dto->priceMax]);
+                }
+            });
         }
 
         // Full-text search via tsvector.
@@ -89,20 +103,24 @@ class ProductService
         }
 
         // Sorting: "-field" → desc, "field" → asc. Public sort keys map to real,
-        // indexable columns so cursor pagination can keyset on them. Price sorts
-        // use the denormalised products.min_price (kept in sync by
-        // ProductVariantObserver) — the listing cannot keyset on a variant
-        // aggregate subquery.
+        // indexable columns so cursor pagination can keyset on them. Scheduled
+        // prices need a live aggregate because a sale can begin/end without a
+        // database write; the denormalised regular min_price cannot represent it.
         $sortField = ltrim($dto->sort, '-');
-        $sortDir   = str_starts_with($dto->sort, '-') ? 'desc' : 'asc';
+        $sortDir = str_starts_with($dto->sort, '-') ? 'desc' : 'asc';
         $sortColumns = [
             'created_at' => 'created_at',
-            'name'       => 'name',
-            'slug'       => 'slug',
-            'price'      => 'min_price',
-            'base_price' => 'min_price',
+            'name' => 'name',
+            'slug' => 'slug',
         ];
-        if (isset($sortColumns[$sortField])) {
+        if (in_array($sortField, ['price', 'base_price'], true)) {
+            $query->addSelect([
+                'effective_min_price' => ProductVariant::query()
+                    ->selectRaw("MIN({$effectivePriceSql})", [$priceAt, $priceAt])
+                    ->whereColumn('product_variants.product_id', 'products.id')
+                    ->where('is_active', true),
+            ])->orderBy('effective_min_price', $sortDir);
+        } elseif (isset($sortColumns[$sortField])) {
             $query->orderBy($sortColumns[$sortField], $sortDir);
         } else {
             $query->orderBy('created_at', 'desc');
@@ -117,7 +135,7 @@ class ProductService
      * (order_items.variant_id is null) cannot be attributed to a product and are
      * excluded by the inner join.
      *
-     * @return \Illuminate\Database\Eloquent\Collection<int, Product>
+     * @return Collection<int, Product>
      */
     public function bestSellers(int $limit = 8): Collection
     {
@@ -133,14 +151,14 @@ class ProductService
 
         $orderedIds = $ranking->pluck('product_id')->all();
         if ($orderedIds === []) {
-            return new Collection();
+            return new Collection;
         }
 
         return Product::active()
             ->with([
                 'category',
                 'variants' => fn ($q) => $q->active(),
-                'media'    => fn ($q) => $q->orderBy('sort_order')->limit(1),
+                'media' => fn ($q) => $q->orderBy('sort_order')->limit(1),
             ])
             ->whereIn('id', $orderedIds)
             ->get()
@@ -152,7 +170,7 @@ class ProductService
      * Active products explicitly curated by staff. Position is deterministic;
      * creation time and id break ties without pretending sales evidence exists.
      *
-     * @return \Illuminate\Database\Eloquent\Collection<int, Product>
+     * @return Collection<int, Product>
      */
     public function featured(int $limit = 8): Collection
     {
@@ -174,7 +192,7 @@ class ProductService
     /**
      * Find a product by its slug with full detail (category, active variants, media).
      *
-     * @throws \Illuminate\Database\Eloquent\ModelNotFoundException
+     * @throws ModelNotFoundException
      */
     public function findBySlug(string $slug): Product
     {
@@ -208,7 +226,7 @@ class ProductService
     /**
      * Update an existing product (admin).
      *
-     * @throws \Illuminate\Database\Eloquent\ModelNotFoundException
+     * @throws ModelNotFoundException
      */
     public function update(int $id, array $data): Product
     {
@@ -223,7 +241,7 @@ class ProductService
     /**
      * Delete (soft-delete) a product (admin).
      *
-     * @throws \Illuminate\Database\Eloquent\ModelNotFoundException
+     * @throws ModelNotFoundException
      */
     public function delete(int $id): void
     {
@@ -302,6 +320,7 @@ class ProductService
         foreach ($options as $option) {
             $parts[] = (string) ($attributes[$option['name']] ?? '');
         }
+
         return implode(self::SIG_SEP, $parts);
     }
 
@@ -314,6 +333,7 @@ class ProductService
                 $parts[] = $attributes[$option['name']];
             }
         }
+
         return implode(' / ', $parts);
     }
 
@@ -366,6 +386,7 @@ class ProductService
 
     /**
      * Tạo các tổ hợp còn thiếu (idempotent theo signature). Trả về toàn bộ variants của product.
+     *
      * @param  array<int,array{attributes:array,price:numeric,stock_quantity:int,sku?:?string}>  $rows
      */
     public function bulkCreateVariants(int $productId, array $rows): \Illuminate\Support\Collection
@@ -385,10 +406,10 @@ class ProductService
                     continue; // đã có → bỏ qua
                 }
                 $this->createVariant($product, [
-                    'attributes'     => $attributes,
-                    'price'          => $row['price'],
+                    'attributes' => $attributes,
+                    'price' => $row['price'],
                     'stock_quantity' => $row['stock_quantity'],
-                    'sku'            => $row['sku'] ?? null,
+                    'sku' => $row['sku'] ?? null,
                 ]);
                 $existing[] = $sig;
             }
@@ -400,7 +421,7 @@ class ProductService
     /**
      * Update a product variant (admin).
      *
-     * @throws \Illuminate\Database\Eloquent\ModelNotFoundException
+     * @throws ModelNotFoundException
      */
     public function updateVariant(int $variantId, array $data): ProductVariant
     {

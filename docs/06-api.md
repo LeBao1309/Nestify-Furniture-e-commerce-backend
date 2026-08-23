@@ -219,6 +219,9 @@ not depend on the browser's `Idempotency-Key`.
 | `PATCH` | `/api/cart/items/{id}` | own | Update quantity |
 | `DELETE` | `/api/cart/items/{id}` | own | Remove |
 | `POST` | `/api/cart/apply-voucher` | — | Preview discount |
+| `GET` | `/api/voucher-campaigns` | public | Public active voucher campaigns |
+| `GET` | `/api/me/vouchers` | verified customer | Claimed voucher wallet |
+| `POST` | `/api/voucher-campaigns/{voucher}/claim` | verified customer | Claim idempotently |
 | `GET` | `/api/orders` | — | My orders |
 | `POST` | `/api/orders` | — | Create (from cart or scene) |
 | `GET` | `/api/orders/{id}` | own | Detail |

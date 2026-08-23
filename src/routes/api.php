@@ -28,17 +28,18 @@ use App\Http\Controllers\Auth\ProfileController;
 use App\Http\Controllers\Auth\RegisterController;
 use App\Http\Controllers\CartController;
 use App\Http\Controllers\CategoryController;
-use App\Http\Controllers\CollectionController;
 use App\Http\Controllers\ChatbotController;
+use App\Http\Controllers\CollectionController;
+use App\Http\Controllers\JourneyContextController;
 use App\Http\Controllers\OrderController;
 use App\Http\Controllers\PaymentSessionController;
 use App\Http\Controllers\PaymentWebhookController;
 use App\Http\Controllers\ProductController;
 use App\Http\Controllers\RecentlyViewedController;
-use App\Http\Controllers\JourneyContextController;
 use App\Http\Controllers\ReviewController;
-use App\Http\Controllers\RoomSceneController;
 use App\Http\Controllers\RoomDraftController;
+use App\Http\Controllers\RoomSceneController;
+use App\Http\Controllers\VoucherWalletController;
 use App\Http\Controllers\WishlistController;
 use Illuminate\Support\Facades\Route;
 
@@ -63,6 +64,7 @@ Route::get('categories', [CategoryController::class, 'index']);
 Route::get('categories/{slug}', [CategoryController::class, 'show']);
 Route::get('collections', [CollectionController::class, 'index']);
 Route::get('collections/{slug}', [CollectionController::class, 'show']);
+Route::get('voucher-campaigns', [VoucherWalletController::class, 'campaigns']);
 Route::get('products', [ProductController::class, 'index']);
 Route::get('products/best-sellers', [ProductController::class, 'bestSellers']);
 Route::get('products/featured', [ProductController::class, 'featured']);
@@ -78,6 +80,8 @@ Route::post('webhooks/payment/payos', [PaymentWebhookController::class, 'payos']
 
 // ─── Authed Customer ───────────────────────────────────────────────────────
 Route::middleware(['auth:sanctum', 'verified'])->group(function () {
+    Route::get('me/vouchers', [VoucherWalletController::class, 'wallet']);
+    Route::post('voucher-campaigns/{voucher}/claim', [VoucherWalletController::class, 'claim']);
     Route::get('auth/me', [LoginController::class, 'me']);
     Route::patch('auth/profile', [ProfileController::class, 'update']);
     Route::post('auth/logout', [LogoutController::class, 'destroy']);

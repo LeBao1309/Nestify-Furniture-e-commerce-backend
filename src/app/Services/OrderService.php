@@ -16,8 +16,8 @@ use App\DTOs\OrderCreateDTO;
 use App\Enums\OrderStatus;
 use App\Enums\PaymentStatus;
 use App\Events\OrderCancelledByCustomer;
-use App\Exceptions\DuplicateIdempotencyKeyException;
 use App\Exceptions\CodAmountMismatchException;
+use App\Exceptions\DuplicateIdempotencyKeyException;
 use App\Exceptions\InsufficientStockException;
 use App\Exceptions\InvalidOrderTransitionException;
 use App\Exceptions\StaffCannotPurchaseException;
@@ -109,7 +109,8 @@ class OrderService
 
             // Apply voucher if provided — throws VoucherExhaustedException/VoucherNotApplicableException
             if ($dto->voucherCode) {
-                $result = $this->applyVoucher->execute($dto->voucherCode, (float) $subtotal, $user->id);
+                $containsSaleItems = $cart->items->contains(fn ($item) => $item->variant->is_on_sale);
+                $result = $this->applyVoucher->execute($dto->voucherCode, (float) $subtotal, $user->id, $containsSaleItems);
                 $discount = $result['discount_amount'];
                 $voucherId = $result['voucher_id'];
             }
@@ -332,10 +333,10 @@ class OrderService
             if ($newStatus === OrderStatus::Processing->value) {
                 $paymentReady = $currentStatus === OrderStatus::Paid->value
                     || $payment?->status === PaymentStatus::Waived || match ($order->payment_method) {
-                    'payos' => $payment?->status === PaymentStatus::Paid,
-                    'cod' => $payment?->status === PaymentStatus::Pending,
-                    default => false,
-                };
+                        'payos' => $payment?->status === PaymentStatus::Paid,
+                        'cod' => $payment?->status === PaymentStatus::Pending,
+                        default => false,
+                    };
                 if (! $paymentReady) {
                     throw new InvalidOrderTransitionException($currentStatus, $newStatus);
                 }
@@ -402,6 +403,7 @@ class OrderService
                 if (bccomp($collectedAmount, (string) $payment->amount, 2) !== 0) {
                     throw new CodAmountMismatchException;
                 }
+
                 return $order->load(['items', 'shippingAddress', 'latestPayment']);
             }
 

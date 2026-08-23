@@ -13,6 +13,7 @@ use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Validation\ValidationException;
 
 class ProductVariantController extends Controller
@@ -33,6 +34,9 @@ class ProductVariantController extends Controller
             'price' => ['required', 'numeric', 'min:0'],
             'stock_quantity' => ['required', 'integer', 'min:0'],
             'attributes' => ['nullable', 'array'],
+            'sale_price' => ['nullable', 'numeric', 'min:0', 'lt:price'],
+            'sale_starts_at' => ['nullable', 'date'],
+            'sale_ends_at' => ['nullable', 'date', 'after:sale_starts_at'],
             'model_3d_url' => ['nullable', 'string', 'url', 'max:500'],
         ]);
 
@@ -98,9 +102,24 @@ class ProductVariantController extends Controller
             'name' => ['sometimes', 'string', 'max:255'],
             'price' => ['sometimes', 'numeric', 'min:0'],
             'attributes' => ['nullable', 'array'],
+            'sale_price' => ['nullable', 'numeric', 'min:0'],
+            'sale_starts_at' => ['nullable', 'date'],
+            'sale_ends_at' => ['nullable', 'date'],
             'model_3d_url' => ['nullable', 'string', 'url', 'max:500'],
             'is_active' => ['sometimes', 'boolean'],
         ]);
+
+        $existing = ProductVariant::findOrFail($id);
+        $regularPrice = (string) ($data['price'] ?? $existing->price);
+        $salePrice = array_key_exists('sale_price', $data) ? $data['sale_price'] : $existing->sale_price;
+        if ($salePrice !== null && bccomp((string) $salePrice, $regularPrice, 2) >= 0) {
+            throw ValidationException::withMessages(['sale_price' => 'Giá sale phải thấp hơn giá thường.']);
+        }
+        $start = array_key_exists('sale_starts_at', $data) ? $data['sale_starts_at'] : $existing->sale_starts_at;
+        $end = array_key_exists('sale_ends_at', $data) ? $data['sale_ends_at'] : $existing->sale_ends_at;
+        if ($start && $end && Carbon::parse($end)->lessThanOrEqualTo(Carbon::parse($start))) {
+            throw ValidationException::withMessages(['sale_ends_at' => 'Thời điểm kết thúc phải sau thời điểm bắt đầu.']);
+        }
 
         try {
             $variant = $this->service->updateVariant($id, $data);

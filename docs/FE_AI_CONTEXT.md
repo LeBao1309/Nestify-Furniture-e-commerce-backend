@@ -121,7 +121,7 @@ Error responses use `{ "error": { "code", "message", "details"? } }`. See
 
 #### `GET /api/products` — List products with faceted filter + cursor pagination
 - **Auth:** none
-- **Request:** query params — `filter[category]` (slug; includes products assigned directly to that category and to descendants at any depth), `filter[brand]`, `filter[wood_type]`, `filter[price_min]`, `filter[price_max]`, `filter[search]` (full-text, safe for any string), `sort` (single key: `-created_at` default, `created_at`, `name`/`-name`, `slug`, `base_price`/`-base_price` = lowest active-variant price), `cursor`, `limit` (default 20, max 100)
+- **Request:** query params — `filter[category]` (slug; includes products assigned directly to that category and to descendants at any depth), `filter[brand]`, `filter[wood_type]`, `filter[price_min]`, `filter[price_max]`, `filter[search]` (full-text, safe for any string), `sort` (single key: `-created_at` default, `created_at`, `name`/`-name`, `slug`, `base_price`/`-base_price` = lowest active-variant **effective price**), `cursor`, `limit` (default 20, max 100). Price filtering/sorting uses active scheduled sale price; future/expired sale configuration is ignored.
 - **Response:** `200` `{ "data": [ProductResource], "meta": { "pagination": { "next_cursor", "has_more", "limit" } } }` — `ProductResource`: `id, name, slug, description, meta_title, meta_description, focus_keyword, base_price, attributes, status ("active"|"archived"), thumbnail, category: CategoryResource, created_at`. `description` is rich **HTML** (semantic tags from the admin editor) — sanitize with DOMPurify before rendering. `meta_title`/`meta_description`/`focus_keyword` are nullable SEO fields used by the storefront `<title>`/meta/JSON-LD.
 
 #### `GET /api/products/best-sellers` — Top products by units sold
@@ -137,7 +137,7 @@ Error responses use `{ "error": { "code", "message", "details"? } }`. See
 #### `GET /api/products/{slug}` — Product detail with variants
 - **Auth:** none
 - **Request:** none
-- **Response:** `200` `{ "data": ProductResource }` (incl. `meta_title`, `meta_description`, `focus_keyword`, `variant_options`) with `variants: [ProductVariantResource]` and `media: [ProductMediaResource]` populated. `ProductVariantResource`: `id, sku, name, attributes, price, available_stock, model_3d_url, model_scale_confirmed, width_cm, height_cm, depth_cm, model_size: {x,y,z}|null, model_variant_fidelity_confirmed, is_active`; the three centimetre dimensions are semantic/user-facing, while `model_size` is the confirmed local GLB-axis size in metres for rendering/collision. Both are trustworthy only when `model_scale_confirmed=true`. `ProductMediaResource`: `id, product_id, variant_id, is_thumbnail, media_asset_id, url, type ("image"|"video"), sort_order` — `variant_id=null` means shared gallery media; `is_thumbnail=true` independently marks the single product/card thumbnail and does not change media scope. `url`/`type` are sourced from the underlying reusable `MediaAsset` (see Media Library below); `cloudinary_id` is never exposed
+- **Response:** `200` `{ "data": ProductResource }` (incl. `meta_title`, `meta_description`, `focus_keyword`, `variant_options`) with `variants: [ProductVariantResource]` and `media: [ProductMediaResource]` populated. `ProductVariantResource`: `id, sku, name, attributes, price` (effective server price), `regular_price`, `sale_price` (only while active), `is_on_sale`, `sale_starts_at`, `sale_ends_at`, `available_stock, model_3d_url, model_scale_confirmed, width_cm, height_cm, depth_cm, model_size: {x,y,z}|null, model_variant_fidelity_confirmed, is_active`; the three centimetre dimensions are semantic/user-facing, while `model_size` is the confirmed local GLB-axis size in metres for rendering/collision. Both are trustworthy only when `model_scale_confirmed=true`. `ProductMediaResource`: `id, product_id, variant_id, is_thumbnail, media_asset_id, url, type ("image"|"video"), sort_order` — `variant_id=null` means shared gallery media; `is_thumbnail=true` independently marks the single product/card thumbnail and does not change media scope. `url`/`type` are sourced from the underlying reusable `MediaAsset` (see Media Library below); `cloudinary_id` is never exposed
   - `variant_options` (Shopify-style option definitions, default `[]`) hỗ trợ `text`, `color`, `surface`. `color` dùng `{label,hex}` và bắt buộc hex. `surface` dùng `{label,image_url,material_kind}`; ảnh HTTP(S) bắt buộc và kind thuộc `wood|stone|fabric|leather|metal|other`. Each `variant.attributes` maps `{ optionName: label }`; tên variant vẫn derive từ label nên dữ liệu cũ tương thích.
 - **Errors:** `404 NOT_FOUND`
 
@@ -182,7 +182,7 @@ Error responses use `{ "error": { "code", "message", "details"? } }`. See
 #### `GET /api/cart/available-vouchers` — List vouchers applicable to the current cart
 - **Auth:** Sanctum + verified
 - **Response:** `200` `{ "data": [{ "code", "type", "value", "discount_amount", "final_total", "expires_at" }] }`
-- **Behavior:** filters by active window, cart subtotal, global usage and the authenticated user's usage limit. Order creation still revalidates and consumes atomically.
+- **Behavior:** filters by active window, cart subtotal, global/user usage, wallet claim when required, and `stack_with_sale`. Order creation still reprices, revalidates and consumes atomically.
 
 ---
 
@@ -265,10 +265,10 @@ Error responses use `{ "error": { "code", "message", "details"? } }`. See
 
 ### Vouchers
 
-Vouchers are listed for the current cart via `GET /api/cart/available-vouchers`,
+Public claim campaigns are listed via `GET /api/voucher-campaigns`. A verified customer claims idempotently with `POST /api/voucher-campaigns/{voucher}/claim` and reads their wallet via `GET /api/me/vouchers`; staff cannot claim purchase vouchers. Only active public `claim_required` campaigns inside their time window are claimable. Vouchers are listed for the current cart via `GET /api/cart/available-vouchers`,
 previewed via `POST /api/cart/apply-voucher`, and consumed at `POST /api/orders`
 via `voucher_code`. Full voucher data and CRUD remain admin-only.
-`VoucherResource`: `id, code, type ("percentage"|"fixed"), value, max_discount, min_order_value, max_usage_total, current_usage, max_usage_per_user, starts_at, expires_at, status, created_at`
+`VoucherResource`: `id, code, type ("percentage"|"fixed"), value, max_discount, min_order_value, max_usage_total, current_usage, max_usage_per_user, starts_at, expires_at, status, is_public, claim_required, stack_with_sale, created_at`
 
 ---
 
@@ -653,7 +653,7 @@ Requires `auth:sanctum` + permission `manage_vouchers`.
 - **Response:** `200` `{ "data": [VoucherResource], "meta": { "pagination": { "total", "page", "last_page", "per_page" } } }`
 
 #### `POST /api/admin/vouchers` — Create a voucher
-- **Request:** `code: string, required, max:50, unique` · `type: string, required, in:fixed,percentage` · `value: numeric, required, min:0` (`percentage` max `100`; `fixed` max `9,999,999,999.99`) · `max_discount: numeric, optional, min:0, max:9,999,999,999.99` · `min_order_value: numeric, optional, min:0` · `max_usage_total: integer, required, min:1` · `max_usage_per_user: integer, required, min:1` · `starts_at: date, optional` · `expires_at: date, optional, after_or_equal:starts_at` · `status: string, optional, in:active,inactive`
+- **Request:** `code: string, required, max:50, unique` · `type: string, required, in:fixed,percentage` · `value: numeric, required, min:0` (`percentage` max `100`; `fixed` max `9,999,999,999.99`) · `max_discount: numeric, optional, min:0, max:9,999,999,999.99` · `min_order_value: numeric, optional, min:0` · `max_usage_total: integer, required, min:1` · `max_usage_per_user: integer, required, min:1` · `starts_at: date, optional` · `expires_at: date, optional, after_or_equal:starts_at` · `status: string, optional, in:active,inactive` · `is_public`, `claim_required`, `stack_with_sale`: boolean, optional, default false.
 - **Response:** `201` `{ "data": VoucherResource }`
 - **Errors:** `422 VALIDATION_FAILED`
 
