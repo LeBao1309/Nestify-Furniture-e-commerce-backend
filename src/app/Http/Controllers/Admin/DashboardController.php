@@ -14,6 +14,7 @@ use App\Models\OrderItem;
 use App\Models\Payment;
 use App\Models\Product;
 use App\Models\ProductVariant;
+use App\Models\ReturnRequest;
 use App\Models\Review;
 use App\Models\StockMovement;
 use App\Models\User;
@@ -172,6 +173,69 @@ final class DashboardController extends Controller
                 'delivered_value' => (float) $row->delivered_value,
             ]);
 
+        $flashSaleVariants = ProductVariant::query()
+            ->with('product:id,name')
+            ->where('flash_sale_enabled', true)
+            ->orderBy('sale_ends_at')
+            ->orderBy('id')
+            ->get();
+        $flashVariantIds = $flashSaleVariants->pluck('id');
+        $flashAllocationTotals = DB::table('flash_sale_allocations')
+            ->whereIn('variant_id', $flashVariantIds)
+            ->groupBy('variant_id', 'status')
+            ->select('variant_id', 'status', DB::raw('SUM(quantity) as units'), DB::raw('COUNT(DISTINCT order_id) as orders_count'))
+            ->get()
+            ->groupBy('variant_id');
+        $flashDeliveredTotals = DB::table('flash_sale_allocations')
+            ->join('orders', 'orders.id', '=', 'flash_sale_allocations.order_id')
+            ->join('order_items', function ($join) {
+                $join->on('order_items.order_id', '=', 'flash_sale_allocations.order_id')
+                    ->on('order_items.variant_id', '=', 'flash_sale_allocations.variant_id');
+            })
+            ->whereIn('flash_sale_allocations.variant_id', $flashVariantIds)
+            ->where('flash_sale_allocations.status', 'allocated')
+            ->where('orders.status', OrderStatus::Delivered->value)
+            ->whereBetween('orders.delivered_at', [$from->copy()->utc(), $to->copy()->utc()])
+            ->groupBy('flash_sale_allocations.variant_id')
+            ->select(
+                'flash_sale_allocations.variant_id',
+                DB::raw('SUM(flash_sale_allocations.quantity) as delivered_units'),
+                DB::raw('SUM(flash_sale_allocations.quantity * order_items.unit_price) as delivered_revenue'),
+            )
+            ->get()
+            ->keyBy('variant_id');
+        $flashRows = $flashSaleVariants->map(function (ProductVariant $variant) use ($flashAllocationTotals, $flashDeliveredTotals): array {
+            $allocations = $flashAllocationTotals->get($variant->id, collect());
+            $allocated = (int) ($allocations->firstWhere('status', 'allocated')->units ?? 0);
+            $released = (int) ($allocations->firstWhere('status', 'released')->units ?? 0);
+            $ordersAllocated = (int) ($allocations->firstWhere('status', 'allocated')->orders_count ?? 0);
+            $delivered = $flashDeliveredTotals->get($variant->id);
+            $status = match (true) {
+                $variant->sale_starts_at?->isFuture() => 'scheduled',
+                $variant->sale_ends_at?->isPast() => 'ended',
+                $variant->flash_sale_remaining <= 0 => 'sold_out',
+                default => 'active',
+            };
+
+            return [
+                'id' => $variant->id,
+                'product_id' => $variant->product_id,
+                'product_name' => $variant->product->name,
+                'variant_name' => $variant->name,
+                'sku' => $variant->sku,
+                'status' => $status,
+                'quota' => (int) $variant->flash_sale_stock,
+                'allocated_units' => $allocated,
+                'released_units' => $released,
+                'remaining_units' => $variant->flash_sale_remaining,
+                'orders_allocated' => $ordersAllocated,
+                'delivered_units' => (int) ($delivered->delivered_units ?? 0),
+                'delivered_revenue' => (float) ($delivered->delivered_revenue ?? 0),
+                'sale_starts_at' => $variant->sale_starts_at?->toIso8601String(),
+                'sale_ends_at' => $variant->sale_ends_at?->toIso8601String(),
+            ];
+        });
+
         return response()->json([
             'data' => [
                 'orders' => [
@@ -213,6 +277,16 @@ final class DashboardController extends Controller
                     'series' => array_values($movementSeries),
                 ],
                 'top_sellers' => $topSellers,
+                'flash_sales' => [
+                    'active_variants' => $flashRows->where('status', 'active')->count(),
+                    'total_quota' => $flashRows->sum('quota'),
+                    'allocated_units' => $flashRows->sum('allocated_units'),
+                    'released_units' => $flashRows->sum('released_units'),
+                    'remaining_units' => $flashRows->sum('remaining_units'),
+                    'delivered_units' => $flashRows->sum('delivered_units'),
+                    'delivered_revenue' => $flashRows->sum('delivered_revenue'),
+                    'variants' => $flashRows->take(10)->values(),
+                ],
                 'operations' => [
                     'pending_confirmation' => (int) ($ordersByStatus[OrderStatus::PendingConfirmation->value] ?? 0),
                     'processing' => (int) ($ordersByStatus[OrderStatus::Processing->value] ?? 0),
@@ -220,6 +294,9 @@ final class DashboardController extends Controller
                     'delivery_failed' => (int) ($ordersByStatus[OrderStatus::DeliveryFailed->value] ?? 0),
                     'cod_receivable_count' => Payment::query()->where('gateway', 'cod')->where('status', PaymentStatus::Pending)->count(),
                     'low_stock' => ProductVariant::query()->whereRaw('(stock_quantity - reserved_quantity) <= 5')->count(),
+                    'return_requests_pending' => ReturnRequest::query()->where('status', 'requested')->count(),
+                    'return_refunds_pending' => ReturnRequest::query()->where('status', 'received')->count(),
+                    'return_payouts_pending' => ReturnRequest::query()->where('status', 'refund_pending')->count(),
                 ],
                 'catalog' => [
                     'products' => (int) Product::count(),

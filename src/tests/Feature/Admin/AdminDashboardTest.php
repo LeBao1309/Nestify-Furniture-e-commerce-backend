@@ -7,6 +7,7 @@ namespace Tests\Feature\Admin;
 use App\Enums\OrderStatus;
 use App\Enums\ReviewStatus;
 use App\Models\AuditLog;
+use App\Models\FlashSaleAllocation;
 use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\Payment;
@@ -231,6 +232,48 @@ class AdminDashboardTest extends TestCase
         $this->actingAs(User::factory()->verified()->create())
             ->getJson('/api/admin/dashboard')
             ->assertForbidden();
+    }
+
+    public function test_dashboard_reports_current_flash_sale_capacity_and_period_deliveries(): void
+    {
+        $product = Product::factory()->create(['name' => 'Sofa Flash']);
+        $variant = ProductVariant::factory()->for($product)->create([
+            'name' => 'Vải kem',
+            'flash_sale_enabled' => true,
+            'flash_sale_stock' => 10,
+            'flash_sale_reserved_quantity' => 4,
+            'sale_price' => 700000,
+            'sale_starts_at' => now()->subDay(),
+            'sale_ends_at' => now()->addDay(),
+        ]);
+        $delivered = Order::factory()->delivered()->create(['delivered_at' => now()]);
+        $processing = Order::factory()->create(['status' => OrderStatus::Processing]);
+        $cancelled = Order::factory()->cancelled()->create();
+        foreach ([[$delivered, 2, 'allocated'], [$processing, 2, 'allocated'], [$cancelled, 1, 'released']] as [$order, $quantity, $status]) {
+            OrderItem::factory()->for($order)->for($variant, 'variant')->create([
+                'quantity' => $quantity,
+                'unit_price' => 700000,
+            ]);
+            FlashSaleAllocation::create([
+                'order_id' => $order->id,
+                'variant_id' => $variant->id,
+                'quantity' => $quantity,
+                'status' => $status,
+                'released_at' => $status === 'released' ? now() : null,
+            ]);
+        }
+
+        $this->actingAs($this->makeSuperAdmin())->getJson('/api/admin/dashboard')
+            ->assertOk()
+            ->assertJsonPath('data.flash_sales.active_variants', 1)
+            ->assertJsonPath('data.flash_sales.total_quota', 10)
+            ->assertJsonPath('data.flash_sales.allocated_units', 4)
+            ->assertJsonPath('data.flash_sales.released_units', 1)
+            ->assertJsonPath('data.flash_sales.remaining_units', 6)
+            ->assertJsonPath('data.flash_sales.delivered_units', 2)
+            ->assertJsonPath('data.flash_sales.delivered_revenue', 1400000)
+            ->assertJsonPath('data.flash_sales.variants.0.product_name', 'Sofa Flash')
+            ->assertJsonPath('data.flash_sales.variants.0.orders_allocated', 2);
     }
 
     public function test_dashboard_rejects_invalid_or_unbounded_report_ranges(): void

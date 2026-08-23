@@ -435,7 +435,6 @@ class PaymentService
         return DB::transaction(function () use ($order, $reference, $note) {
             $payment = Payment::query()
                 ->where('order_id', $order->id)
-                ->where('gateway', 'payos')
                 ->where('status', PaymentStatus::Refunded)
                 ->lockForUpdate()
                 ->latest()

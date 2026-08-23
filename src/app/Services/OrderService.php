@@ -258,7 +258,7 @@ class OrderService
     {
         $order->loadMissing('items');
 
-        $payment = $order->latestPayment()->lockForUpdate()->first();
+        $payment = Payment::query()->where('order_id', $order->id)->latest('id')->lockForUpdate()->first();
         $committed = $payment?->status === PaymentStatus::Paid || in_array(
             $order->status,
             [OrderStatus::Paid, OrderStatus::Processing, OrderStatus::Shipped, OrderStatus::DeliveryFailed, OrderStatus::ReturnedToStore],
@@ -290,7 +290,7 @@ class OrderService
     public function list(User $user): LengthAwarePaginator
     {
         return $user->orders()
-            ->with(['items', 'latestPayment'])
+            ->with(['items', 'latestPayment', 'returnRequest'])
             ->latest()
             ->paginate(10);
     }
@@ -301,7 +301,7 @@ class OrderService
      */
     public function show(int $orderId, User $user): Order
     {
-        $order = Order::with(['items', 'shippingAddress', 'latestPayment'])->findOrFail($orderId);
+        $order = Order::with(['items', 'shippingAddress', 'latestPayment', 'returnRequest'])->findOrFail($orderId);
 
         abort_unless($user->id === $order->user_id, 403, 'Không có quyền xem đơn hàng này.');
 
@@ -340,7 +340,7 @@ class OrderService
             if ($order->status->value !== $currentStatus) {
                 throw new InvalidOrderTransitionException($order->status->value, $newStatus);
             }
-            $payment = $order->latestPayment()->lockForUpdate()->first();
+            $payment = Payment::query()->where('order_id', $order->id)->latest('id')->lockForUpdate()->first();
 
             if ($newStatus === OrderStatus::Processing->value) {
                 $paymentReady = $currentStatus === OrderStatus::Paid->value
@@ -427,7 +427,7 @@ class OrderService
     {
         return DB::transaction(function () use ($order, $collectedAmount) {
             $order = Order::query()->whereKey($order->id)->lockForUpdate()->firstOrFail();
-            $payment = $order->latestPayment()->lockForUpdate()->firstOrFail();
+            $payment = Payment::query()->where('order_id', $order->id)->latest('id')->lockForUpdate()->firstOrFail();
 
             if ($order->status === OrderStatus::Delivered && $payment->status === PaymentStatus::Paid) {
                 if (bccomp($collectedAmount, (string) $payment->amount, 2) !== 0) {

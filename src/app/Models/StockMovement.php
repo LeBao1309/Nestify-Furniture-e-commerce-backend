@@ -10,7 +10,7 @@ class StockMovement extends Model
 {
     protected $fillable = [
         'variant_id', 'order_id', 'actor_id', 'type', 'quantity_delta', 'stock_before', 'stock_after',
-        'reserved_before', 'reserved_after', 'reason', 'idempotency_key',
+        'reserved_before', 'reserved_after', 'reason', 'reference', 'idempotency_key',
     ];
 
     protected $casts = [
@@ -29,5 +29,10 @@ class StockMovement extends Model
     public function order()
     {
         return $this->belongsTo(Order::class);
+    }
+
+    public function variant()
+    {
+        return $this->belongsTo(ProductVariant::class);
     }
 }

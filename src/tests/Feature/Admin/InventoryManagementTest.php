@@ -20,7 +20,9 @@ final class InventoryManagementTest extends TestCase
             'reserved_quantity' => 2,
         ]);
         $payload = [
+            'operation' => 'inventory_gain',
             'quantity_delta' => 3,
+            'reference' => 'KK-T34-2026',
             'reason' => 'Kiểm kê kho tuần 34',
             'idempotency_key' => 'inventory-count-34-'.$variant->id,
         ];
@@ -39,11 +41,18 @@ final class InventoryManagementTest extends TestCase
         $this->assertDatabaseHas('stock_movements', [
             'variant_id' => $variant->id,
             'actor_id' => $admin->id,
-            'type' => 'adjustment',
+            'type' => 'inventory_gain',
             'quantity_delta' => 3,
             'stock_before' => 10,
             'stock_after' => 13,
             'reason' => 'Kiểm kê kho tuần 34',
+            'reference' => 'KK-T34-2026',
+        ]);
+        $this->assertDatabaseHas('audit_logs', [
+            'user_id' => $admin->id,
+            'action' => 'inventory.adjusted',
+            'entity_type' => 'product_variant',
+            'entity_id' => $variant->id,
         ]);
     }
 
@@ -53,6 +62,7 @@ final class InventoryManagementTest extends TestCase
 
         $this->actingAs($this->makeSuperAdmin())
             ->postJson("/api/admin/variants/{$variant->id}/stock-adjustments", [
+                'operation' => 'inventory_loss',
                 'quantity_delta' => -7,
                 'reason' => 'Kiểm kê phát hiện thiếu',
                 'idempotency_key' => 'unsafe-adjustment-'.$variant->id,
@@ -69,18 +79,66 @@ final class InventoryManagementTest extends TestCase
         $admin = $this->makeSuperAdmin();
 
         $this->actingAs($admin)->postJson("/api/admin/variants/{$low->id}/stock-adjustments", [
+            'operation' => 'stock_in',
             'quantity_delta' => 1,
+            'reference' => 'PN-2026-034',
             'reason' => 'Bổ sung một sản phẩm trưng bày',
             'idempotency_key' => 'display-return-'.$low->id,
         ])->assertOk();
 
         $this->actingAs($admin)->getJson("/api/admin/variants/{$low->id}/stock-movements")
             ->assertOk()
-            ->assertJsonPath('data.data.0.type', 'adjustment');
+            ->assertJsonPath('data.data.0.type', 'stock_in')
+            ->assertJsonPath('data.data.0.reference', 'PN-2026-034');
 
         $this->actingAs($admin)->getJson('/api/admin/inventory/low-stock?threshold=5')
             ->assertOk()
             ->assertJsonPath('data.0.id', $low->id)
             ->assertJsonPath('threshold', 5);
+    }
+
+    public function test_manual_stock_operation_rejects_a_conflicting_quantity_direction(): void
+    {
+        $variant = ProductVariant::factory()->create(['stock_quantity' => 10, 'reserved_quantity' => 0]);
+
+        $this->actingAs($this->makeSuperAdmin())
+            ->postJson("/api/admin/variants/{$variant->id}/stock-adjustments", [
+                'operation' => 'stock_out',
+                'quantity_delta' => 2,
+                'reason' => 'Xuất hàng trưng bày',
+                'idempotency_key' => 'wrong-direction-'.$variant->id,
+            ])
+            ->assertUnprocessable();
+
+        $this->assertDatabaseHas('product_variants', ['id' => $variant->id, 'stock_quantity' => 10]);
+    }
+
+    public function test_admin_can_search_all_variants_not_only_low_stock(): void
+    {
+        $variant = ProductVariant::factory()->create(['sku' => 'SOFA-HIGH-99', 'stock_quantity' => 99, 'reserved_quantity' => 0]);
+
+        $this->actingAs($this->makeSuperAdmin())
+            ->getJson('/api/admin/inventory/variants?q=HIGH-99')
+            ->assertOk()
+            ->assertJsonPath('data.0.id', $variant->id)
+            ->assertJsonPath('data.0.available_stock', 99);
+    }
+
+    public function test_admin_can_filter_paginated_movements_and_export_the_same_ledger(): void
+    {
+        $admin = $this->makeSuperAdmin();
+        $variant = ProductVariant::factory()->create(['sku' => 'LEDGER-01', 'stock_quantity' => 10]);
+        $this->actingAs($admin)->postJson("/api/admin/variants/{$variant->id}/stock-adjustments", [
+            'operation' => 'stock_in', 'quantity_delta' => 2, 'reference' => 'PN-FILTER-01',
+            'reason' => 'Nhập hàng kiểm thử', 'idempotency_key' => 'filter-'.$variant->id,
+        ])->assertOk();
+
+        $params = 'type=stock_in&reference=FILTER&actor='.urlencode($admin->name);
+        $this->actingAs($admin)->getJson("/api/admin/variants/{$variant->id}/stock-movements?{$params}")
+            ->assertOk()->assertJsonCount(1, 'data.data')->assertJsonPath('data.data.0.reference', 'PN-FILTER-01');
+
+        $response = $this->actingAs($admin)->get("/api/admin/variants/{$variant->id}/stock-movements/export?{$params}");
+        $response->assertOk()->assertHeader('content-type', 'text/csv; charset=UTF-8');
+        $this->assertStringContainsString('PN-FILTER-01', $response->streamedContent());
     }
 }

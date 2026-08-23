@@ -7,6 +7,7 @@ namespace App\Actions;
 use App\Enums\OrderStatus;
 use App\Enums\PaymentStatus;
 use App\Models\Order;
+use App\Models\Payment;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -47,7 +48,7 @@ class ReleaseExpiredReservations
                             return;
                         }
 
-                        $payment = $order->latestPayment()->lockForUpdate()->first();
+                        $payment = Payment::query()->where('order_id', $order->id)->latest('id')->lockForUpdate()->first();
                         if ($order->status === OrderStatus::PendingConfirmation
                             && ($order->payment_method !== 'payos'
                                 || ! in_array($payment?->status, [PaymentStatus::Pending, PaymentStatus::Failed], true))) {

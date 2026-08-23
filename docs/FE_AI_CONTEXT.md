@@ -181,8 +181,8 @@ Error responses use `{ "error": { "code", "message", "details"? } }`. See
 
 #### `GET /api/cart/available-vouchers` — List vouchers applicable to the current cart
 - **Auth:** Sanctum + verified
-- **Response:** `200` `{ "data": [{ "code", "type", "value", "discount_amount", "final_total", "expires_at" }] }`
-- **Behavior:** filters by active window, cart subtotal, global/user usage, wallet claim when required, and `stack_with_sale`. Order creation still reprices, revalidates and consumes atomically.
+- **Response:** `200` `{ "data": [{ "code", "type", "value", "discount_amount", "final_total", "remaining_usage", "expires_at", "is_best_value" }] }`
+- **Behavior:** filters by active window, cart subtotal, global/user usage, wallet claim when required, and `stack_with_sale`; ranks by the actual discount for this cart (descending), then nearest expiry, and marks only the first item `is_best_value=true`. This is decision support, not a guarantee: order creation still reprices, revalidates and consumes atomically.
 
 ---
 
@@ -604,7 +604,7 @@ Requires `auth:sanctum` + permission `manage_orders` (refund requires `refund`).
 #### `GET /api/admin/dashboard` — Dashboard aggregates and refund reminders
 - **Auth:** permission `view_dashboard`
 - **Request:** optional `date_from`, `date_to` in local calendar dates and `interval=day|week|month`; report boundary is always `Asia/Ho_Chi_Minh`.
-- **Response:** order/catalog/customer/review aggregates plus `finance`, `inventory`, `top_sellers`, `operations` and `manual_refunds`. `finance` defines order value, cash collected by `paid_at`, refunds by `refunded_at`, net revenue, COD receivable, delivered `units_sold`, period order counts and series. `inventory` returns current on-hand/reserved/available/out/low stock plus physical stock and reservation movement totals/series for the selected period. `top_sellers` contains at most ten `{id,name,slug,units_sold,delivered_value}` ranked only from orders delivered in the period. `manual_refunds.orders` contains at most five direct detail links.
+- **Response:** order/catalog/customer/review aggregates plus `finance`, `inventory`, `top_sellers`, `flash_sales`, `operations` and `manual_refunds`. `finance` defines order value, cash collected by `paid_at`, refunds by `refunded_at`, net revenue, COD receivable, delivered `units_sold`, period order counts and series. `inventory` returns current on-hand/reserved/available/out/low stock plus physical stock and reservation movement totals/series for the selected period. `top_sellers` contains at most ten `{id,name,slug,units_sold,delivered_value}` ranked only from orders delivered in the period. `flash_sales` separates current campaign capacity (`active_variants,total_quota,allocated_units,released_units,remaining_units`) from period-scoped delivered units/revenue and returns at most ten variant rows with product drill-down IDs. `manual_refunds.orders` contains at most five direct detail links.
 - **`POST /api/admin/orders/{id}/refund/complete`** (`refund`) — closes a manual payout after money was actually transferred. Request `{reference: string, required, max:255, note?: string, max:500}`. Stores actor/time/reference/note, writes audit `payment.manual_refund_completed`, is idempotent, and removes the payment from dashboard reminders. Order detail exposes the trace as `payment.manual_refund`.
 - **Important:** these rows are recorded refund obligations. They remain reminders because the current system does not receive confirmation that staff completed the actual PayOS transfer.
 
@@ -613,7 +613,7 @@ Requires `auth:sanctum` + permission `manage_orders` (refund requires `refund`).
 
 #### `GET /api/admin/orders/{id}` — Show one order
 - **Auth:** permission `manage_orders`
-- **Response:** `200` `{ "data": Admin OrderResource }` — includes `payment_method`, `user: {id, name, email}`, `items`, `shipping_address`, latest `payment: {id, gateway, status, amount, refunded_amount}|null`, and customer `cancellation: {reason, refund_recorded, cancelled_at}|null`. A cancellation with `refund_recorded=true` means the accounting record exists, but staff must still transfer the money manually through PayOS.
+- **Response:** `200` `{ "data": Admin OrderResource }` — includes `payment_method`, `user: {id, name, email}`, `items`, `shipping_address`, latest `payment: {id, gateway, status, amount, refunded_amount}|null`, customer `cancellation: {reason, refund_recorded, cancelled_at}|null`, and `timeline[]`. Each timeline item is an allow-listed projection of an order audit (`action, from_status, status, payment_status, carrier_name, tracking_number, reason, actor:{id,name}|null, occurred_at`); raw audit payloads are never serialized. A cancellation with `refund_recorded=true` means the accounting record exists, but staff must still transfer the money manually through PayOS.
 - **Errors:** `404 NOT_FOUND`
 
 #### `PATCH /api/admin/orders/{id}/status` — Transition order status
@@ -879,6 +879,20 @@ Doc generated from commit `58b5418` on 2026-06-12.
 - Payment status: `pending|paid|failed|refunded|partially_refunded|waived`. `OrderResource.payment` là nguồn thật của tiền; không suy payment từ order status.
 - `PATCH /api/admin/orders/{id}/status`: `{status, carrier_name?, tracking_number?}`; `carrier_name` bắt buộc khi shipped.
 - `POST /api/admin/orders/{id}/collect-cod`: `{collected_amount}`; atomically delivered+paid khi shipped COD thu đúng đủ.
-- Inventory: `POST /api/admin/variants/{id}/stock-adjustments`; `GET .../stock-movements`; `GET /api/admin/inventory/low-stock?threshold=5`.
-- Dashboard nhận `date_from`, `date_to`, `interval=day|week|month`; dùng object `finance`, `inventory`, `top_sellers` và `operations`. Bảng series là bằng chứng dữ liệu song song với biểu đồ/KPI.
+- Inventory: `POST /api/admin/variants/{id}/stock-adjustments` nhận `{operation,quantity_delta,reference?,reason,idempotency_key}`. `operation` là `stock_in|stock_out|inventory_gain|inventory_loss`; hai nghiệp vụ tăng bắt buộc delta dương, hai nghiệp vụ giảm bắt buộc delta âm. `reference` là mã phiếu/chứng từ tùy chọn. Ledger `GET .../stock-movements` trả cả `reference` và số dư physical/reserved trước–sau; cảnh báo dùng `GET /api/admin/inventory/low-stock?threshold=5`.
+- Inventory workbench đọc `GET /api/admin/inventory/variants?q=&threshold=5&low_stock_only=0|1&page=` để tìm toàn bộ SKU/tên sản phẩm/tên biến thể. `GET /api/admin/variants/{id}/stock-movements` nhận `type,date_from,date_to,reference,actor,page`; endpoint `/export` cùng path và cùng bộ lọc trả CSV UTF-8. Phiếu thành công còn ghi audit `inventory.adjusted` atomically.
+- Dashboard nhận `date_from`, `date_to`, `interval=day|week|month`; dùng object `finance`, `inventory`, `top_sellers`, `flash_sales` và `operations`. Bảng series là bằng chứng dữ liệu song song với biểu đồ/KPI; Flash Sale quota/allocation là snapshot hiện tại còn delivered revenue theo khoảng báo cáo.
 - Collections: `GET /api/collections`, `GET /api/collections/{slug}`; admin CRUD `/api/admin/collections` và options `/api/admin/collections/product-options`. `products` luôn theo vị trí staff đặt và chỉ chứa sản phẩm active ở public detail.
+
+#### `POST /api/orders/{id}/return-request` — Request a whole-order return after delivery
+- **Auth:** verified customer and order owner; staff forbidden.
+- **Body:** `{ "reason": "string, 10..1000" }`.
+- **Rules:** order must be `delivered` within the last 7 days. One request per order; retry is idempotent and does not overwrite the original reason. Initial status is `requested`; creating/approving never changes `orders.status`, inventory or payment automatically.
+- **Response:** `201` on create, `200` for an existing request; `{data:{id,order_id,status,reason,resolution_note,reviewed_at,created_at}}`.
+- **Order read model:** order list/detail also returns `return_policy:{window_days,eligible_until,can_request,ineligible_reason}`. `can_request` is server-authoritative; reasons are `already_requested|not_delivered|missing_delivery_evidence|window_expired|null`. FE must hide the create action when false and explain the reason instead of waiting for a rejected mutation.
+
+#### Return request triage (`manage_orders`)
+- `GET /api/admin/return-requests?status=requested|approved|rejected` lists requests with order/customer context.
+- `PATCH /api/admin/return-requests/{id}` accepts `{status:"approved"|"rejected", resolution_note:"string, 5..1000"}`. Only `requested` may transition; decision stores actor/time and `return_request.review` audit. Approval is authorization to coordinate return only, not proof that goods returned and not an automatic refund/restock.
+- Owner advances an approved request with `PATCH /api/return-requests/{id}/ship` and `{return_carrier,return_tracking_number}`. Admin then calls `PATCH /api/admin/return-requests/{id}/receive` with `{inspection_note,restock}`. Receive accepts only `in_transit`; `restock=true` writes one idempotent movement per variant using `return:{request_id}:restock:{variant_id}`. It does not refund money.
+- With permission `refund`, `POST /api/admin/return-requests/{id}/refund` accepts optional `{reason}` only from `received`, refunds the payment's remaining amount and transitions to `refund_pending`. `POST /api/admin/return-requests/{id}/complete` requires `{reference,note?}` after the external PayOS/COD payout, stores the same trace on payment and return, then transitions to `completed`. Retry cannot refund or complete twice; `orders.status` remains `delivered`.

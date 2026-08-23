@@ -8,6 +8,7 @@ use App\Enums\OrderStatus;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Order extends Model
 {
@@ -57,9 +58,22 @@ class Order extends Model
             ->latestOfMany();
     }
 
+    public function statusAudits(): HasMany
+    {
+        return $this->hasMany(AuditLog::class, 'entity_id')
+            ->where('entity_type', 'order')
+            ->whereIn('action', ['order.status_transition', 'order.cancel', 'order.cod_collected'])
+            ->oldest();
+    }
+
     public function reviews()
     {
         return $this->hasMany(Review::class);
+    }
+
+    public function returnRequest(): HasOne
+    {
+        return $this->hasOne(ReturnRequest::class);
     }
 
     public function scopePendingPayment($query)

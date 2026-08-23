@@ -14,6 +14,7 @@ use App\Http\Controllers\Admin\ProductAiController;
 use App\Http\Controllers\Admin\ProductController as AdminProductController;
 use App\Http\Controllers\Admin\ProductMediaController;
 use App\Http\Controllers\Admin\ProductVariantController as AdminProductVariantController;
+use App\Http\Controllers\Admin\ReturnRequestController as AdminReturnRequestController;
 use App\Http\Controllers\Admin\ReviewModerationController;
 use App\Http\Controllers\Admin\RoleController;
 use App\Http\Controllers\Admin\UploadController;
@@ -36,6 +37,7 @@ use App\Http\Controllers\PaymentSessionController;
 use App\Http\Controllers\PaymentWebhookController;
 use App\Http\Controllers\ProductController;
 use App\Http\Controllers\RecentlyViewedController;
+use App\Http\Controllers\ReturnRequestController;
 use App\Http\Controllers\ReviewController;
 use App\Http\Controllers\RoomDraftController;
 use App\Http\Controllers\RoomSceneController;
@@ -103,6 +105,8 @@ Route::middleware(['auth:sanctum', 'verified'])->group(function () {
     Route::post('orders/{id}/payment-session', [PaymentSessionController::class, 'store'])->middleware('throttle:10,1');
     Route::post('orders/{id}/payment/reconcile', [PaymentSessionController::class, 'reconcile'])->middleware('throttle:20,1');
     Route::post('orders/{id}/cancel', [OrderController::class, 'cancel']);
+    Route::post('orders/{id}/return-request', [ReturnRequestController::class, 'store']);
+    Route::patch('return-requests/{id}/ship', [ReturnRequestController::class, 'ship']);
 
     Route::get('wishlist', [WishlistController::class, 'show']);
     Route::post('wishlist/items', [WishlistController::class, 'addItem']);
@@ -166,7 +170,9 @@ Route::prefix('admin')->middleware(['auth:sanctum'])->group(function () {
         Route::post('products/{id}/variants', [AdminProductVariantController::class, 'store']);
         Route::patch('variants/{id}', [AdminProductVariantController::class, 'update']);
         Route::get('inventory/low-stock', [AdminProductVariantController::class, 'lowStock']);
+        Route::get('inventory/variants', [AdminProductVariantController::class, 'inventory']);
         Route::get('variants/{variant}/stock-movements', [AdminProductVariantController::class, 'movements']);
+        Route::get('variants/{variant}/stock-movements/export', [AdminProductVariantController::class, 'exportMovements']);
         Route::post('variants/{variant}/stock-adjustments', [AdminProductVariantController::class, 'adjustStock']);
         Route::post('variants/{variant}/model/presign', [VariantModelController::class, 'presign']);
         Route::post('variants/{variant}/model/measure', [VariantModelController::class, 'measure']);
@@ -193,10 +199,15 @@ Route::prefix('admin')->middleware(['auth:sanctum'])->group(function () {
         Route::get('orders/{id}', [AdminOrderController::class, 'show']);
         Route::patch('orders/{id}/status', [AdminOrderController::class, 'updateStatus']);
         Route::post('orders/{id}/collect-cod', [AdminOrderController::class, 'collectCod']);
+        Route::get('return-requests', [AdminReturnRequestController::class, 'index']);
+        Route::patch('return-requests/{id}', [AdminReturnRequestController::class, 'review']);
+        Route::patch('return-requests/{id}/receive', [AdminReturnRequestController::class, 'receive']);
     });
     Route::middleware('check.permission:refund')->group(function () {
         Route::post('orders/{id}/refund', [AdminOrderController::class, 'refund']);
         Route::post('orders/{id}/refund/complete', [AdminOrderController::class, 'completeManualRefund']);
+        Route::post('return-requests/{id}/refund', [AdminReturnRequestController::class, 'recordRefund']);
+        Route::post('return-requests/{id}/complete', [AdminReturnRequestController::class, 'complete']);
     });
     Route::middleware('check.permission:moderate_reviews')->group(function () {
         Route::get('reviews', [ReviewModerationController::class, 'index']);

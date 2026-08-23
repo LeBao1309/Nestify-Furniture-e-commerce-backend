@@ -9,6 +9,7 @@ use App\Enums\OrderStatus;
 use App\Enums\PaymentStatus;
 use App\Models\Order;
 use App\Models\OrderItem;
+use App\Models\Payment;
 use App\Models\ProductVariant;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -93,7 +94,7 @@ class ReconcileStalePaymentsCommandTest extends TestCase
             'created_at' => now()->subMinutes(35),
         ]);
         OrderItem::factory()->create(['order_id' => $order->id, 'variant_id' => $variant->id, 'quantity' => 2]);
-        \App\Models\Payment::create([
+        Payment::create([
             'order_id' => $order->id,
             'gateway' => 'payos',
             'status' => PaymentStatus::Pending,
@@ -117,7 +118,7 @@ class ReconcileStalePaymentsCommandTest extends TestCase
         ]);
         $this->actingAs($user)->postJson("/api/orders/{$order->id}/payment/reconcile", ['gateway' => 'payos'])
             ->assertOk()
-            ->assertJsonPath('data.payment_status', 'failed');
+            ->assertJsonPath('meta.payment_status', 'failed');
 
         $this->assertDatabaseHas('payments', [
             'order_id' => $order->id,

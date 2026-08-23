@@ -181,10 +181,20 @@ class CartService
                     'value' => (float) $voucher->value,
                     'discount_amount' => $discount,
                     'final_total' => max(0, $subtotal - $discount),
+                    'remaining_usage' => max(0, $voucher->max_usage_total - $voucher->current_usage),
                     'expires_at' => $voucher->expires_at?->toISOString(),
                 ];
             })
+            ->sort(function (array $left, array $right): int {
+                $discountOrder = $right['discount_amount'] <=> $left['discount_amount'];
+                if ($discountOrder !== 0) {
+                    return $discountOrder;
+                }
+
+                return ($left['expires_at'] ?? '9999-12-31') <=> ($right['expires_at'] ?? '9999-12-31');
+            })
             ->values()
+            ->map(fn (array $voucher, int $index) => $voucher + ['is_best_value' => $index === 0])
             ->all();
     }
 

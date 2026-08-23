@@ -9,12 +9,14 @@ use App\Models\Product;
 use App\Models\ProductVariant;
 use App\Models\StockMovement;
 use App\Services\ProductService;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class ProductVariantController extends Controller
 {
@@ -159,7 +161,9 @@ class ProductVariantController extends Controller
     public function adjustStock(Request $request, ProductVariant $variant): JsonResponse
     {
         $data = $request->validate([
+            'operation' => ['required', 'string', 'in:stock_in,stock_out,inventory_gain,inventory_loss'],
             'quantity_delta' => ['required', 'integer', 'not_in:0'],
+            'reference' => ['nullable', 'string', 'max:100'],
             'reason' => ['required', 'string', 'min:3', 'max:500'],
             'idempotency_key' => ['required', 'string', 'max:100'],
         ]);
@@ -167,22 +171,99 @@ class ProductVariantController extends Controller
         $variant = $this->adjustInventory->execute(
             $variant->id,
             (int) $data['quantity_delta'],
+            $data['operation'],
             $data['reason'],
             $data['idempotency_key'],
+            $data['reference'] ?? null,
         );
 
         return response()->json(['data' => new AdminProductVariantResource($variant)]);
     }
 
-    public function movements(ProductVariant $variant): JsonResponse
+    public function inventory(Request $request): JsonResponse
     {
-        $movements = StockMovement::query()
-            ->where('variant_id', $variant->id)
-            ->with(['actor:id,name', 'order:id,order_number'])
-            ->latest('id')
+        $data = $request->validate([
+            'q' => ['nullable', 'string', 'max:100'],
+            'threshold' => ['nullable', 'integer', 'min:0', 'max:1000'],
+            'low_stock_only' => ['nullable', 'boolean'],
+            'page' => ['nullable', 'integer', 'min:1'],
+        ]);
+        $q = trim($data['q'] ?? '');
+        $threshold = (int) ($data['threshold'] ?? 5);
+
+        $variants = ProductVariant::query()
+            ->with('product:id,name,slug')
+            ->when($q !== '', fn (Builder $query) => $query->where(function (Builder $nested) use ($q): void {
+                $nested->whereLike('sku', "%{$q}%")
+                    ->orWhereLike('name', "%{$q}%")
+                    ->orWhereHas('product', fn (Builder $product) => $product->whereLike('name', "%{$q}%"));
+            }))
+            ->when($request->boolean('low_stock_only'), fn (Builder $query) => $query->whereRaw('(stock_quantity - reserved_quantity) <= ?', [$threshold]))
+            ->orderByRaw('(stock_quantity - reserved_quantity) asc')
             ->paginate(30);
 
+        return AdminProductVariantResource::collection($variants)->additional(['threshold' => $threshold])->response();
+    }
+
+    public function movements(Request $request, ProductVariant $variant): JsonResponse
+    {
+        $movements = $this->movementQuery($request, $variant)->paginate(30);
+
         return response()->json(['data' => $movements]);
+    }
+
+    public function exportMovements(Request $request, ProductVariant $variant): StreamedResponse
+    {
+        $query = $this->movementQuery($request, $variant);
+
+        return response()->streamDownload(function () use ($query): void {
+            $output = fopen('php://output', 'wb');
+            fwrite($output, "\xEF\xBB\xBF");
+            fputcsv($output, ['Thời gian', 'SKU', 'Nghiệp vụ', 'Chứng từ', 'Số lượng', 'Tồn trước', 'Tồn sau', 'Đang giữ trước', 'Đang giữ sau', 'Nhân viên', 'Lý do']);
+            foreach ($query->cursor() as $movement) {
+                fputcsv($output, [
+                    $movement->created_at?->timezone('Asia/Ho_Chi_Minh')->format('d/m/Y H:i:s'),
+                    $this->csvText($movement->variant?->sku),
+                    $this->csvText($movement->type),
+                    $this->csvText($movement->reference),
+                    $movement->quantity_delta,
+                    $movement->stock_before,
+                    $movement->stock_after,
+                    $movement->reserved_before,
+                    $movement->reserved_after,
+                    $this->csvText($movement->actor?->name ?? 'Hệ thống'),
+                    $this->csvText($movement->reason),
+                ]);
+            }
+            fclose($output);
+        }, "so-kho-{$variant->sku}.csv", ['Content-Type' => 'text/csv; charset=UTF-8']);
+    }
+
+    private function movementQuery(Request $request, ProductVariant $variant): Builder
+    {
+        $data = $request->validate([
+            'type' => ['nullable', 'string', 'in:opening_balance,adjustment,stock_in,stock_out,inventory_gain,inventory_loss,reserve,release,commit,restock'],
+            'date_from' => ['nullable', 'date'],
+            'date_to' => ['nullable', 'date', 'after_or_equal:date_from'],
+            'reference' => ['nullable', 'string', 'max:100'],
+            'actor' => ['nullable', 'string', 'max:100'],
+            'page' => ['nullable', 'integer', 'min:1'],
+        ]);
+
+        return StockMovement::query()
+            ->where('variant_id', $variant->id)
+            ->with(['variant:id,sku', 'actor:id,name', 'order:id,order_number'])
+            ->when($data['type'] ?? null, fn (Builder $query, string $type) => $query->where('type', $type))
+            ->when($data['date_from'] ?? null, fn (Builder $query, string $date) => $query->whereDate('created_at', '>=', $date))
+            ->when($data['date_to'] ?? null, fn (Builder $query, string $date) => $query->whereDate('created_at', '<=', $date))
+            ->when($data['reference'] ?? null, fn (Builder $query, string $reference) => $query->whereLike('reference', "%{$reference}%"))
+            ->when($data['actor'] ?? null, fn (Builder $query, string $actor) => $query->whereHas('actor', fn (Builder $user) => $user->whereLike('name', "%{$actor}%")))
+            ->latest('id');
+    }
+
+    private function csvText(?string $value): ?string
+    {
+        return $value !== null && preg_match('/^[=+\-@]/', $value) ? "'{$value}" : $value;
     }
 
     public function lowStock(Request $request): JsonResponse

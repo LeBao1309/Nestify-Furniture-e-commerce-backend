@@ -156,6 +156,35 @@ class AdminOrderTest extends TestCase
             ->assertJsonPath('data.shipping_address.address_line1', '123 Nguyen Hue');
     }
 
+    public function test_order_detail_exposes_a_safe_traceable_status_timeline(): void
+    {
+        $order = Order::factory()->create(['user_id' => $this->customer->id]);
+        AuditLog::create([
+            'user_id' => $this->admin->id,
+            'action' => 'order.status_transition',
+            'entity_type' => 'order',
+            'entity_id' => $order->id,
+            'old_values' => ['status' => 'processing', 'internal_note' => 'must stay private'],
+            'new_values' => [
+                'status' => 'shipped',
+                'carrier_name' => 'GHN',
+                'tracking_number' => 'GHN-001',
+                'internal_note' => 'must stay private',
+            ],
+        ]);
+
+        $response = $this->actingAs($this->admin)->getJson("/api/admin/orders/{$order->id}");
+
+        $response->assertOk()
+            ->assertJsonPath('data.timeline.0.action', 'order.status_transition')
+            ->assertJsonPath('data.timeline.0.from_status', 'processing')
+            ->assertJsonPath('data.timeline.0.status', 'shipped')
+            ->assertJsonPath('data.timeline.0.carrier_name', 'GHN')
+            ->assertJsonPath('data.timeline.0.tracking_number', 'GHN-001')
+            ->assertJsonPath('data.timeline.0.actor.id', $this->admin->id)
+            ->assertJsonMissing(['internal_note' => 'must stay private']);
+    }
+
     public function test_cancelled_order_detail_exposes_recorded_refund_and_customer_reason(): void
     {
         $order = Order::factory()->cancelled()->create([

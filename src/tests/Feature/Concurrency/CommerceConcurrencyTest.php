@@ -4,9 +4,13 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Concurrency;
 
+use App\DTOs\OrderCreateDTO;
 use App\Enums\OrderStatus;
+use App\Exceptions\FlashSaleUnavailableException;
 use App\Exceptions\InsufficientStockException;
+use App\Models\Address;
 use App\Models\Cart;
+use App\Models\CartItem;
 use App\Models\Order;
 use App\Models\ProductVariant;
 use App\Models\User;
@@ -52,7 +56,7 @@ class CommerceConcurrencyTest extends TestCase
             'unit_price_snapshot' => $variant->price,
         ]);
 
-        $statuses = $this->runInParallel(2, function () use ($user, $variant): int {
+        $statuses = $this->runInParallel(2, function (int $_worker) use ($user, $variant): int {
             try {
                 app(CartService::class)->addItem(
                     User::query()->findOrFail($user->id),
@@ -84,7 +88,7 @@ class CommerceConcurrencyTest extends TestCase
             'status' => OrderStatus::PendingPayment,
         ]);
 
-        $statuses = $this->runInParallel(2, function () use ($user, $order): int {
+        $statuses = $this->runInParallel(2, function (int $_worker) use ($user, $order): int {
             app(OrderService::class)->cancel(
                 $order->id,
                 User::query()->findOrFail($user->id),
@@ -108,8 +112,75 @@ class CommerceConcurrencyTest extends TestCase
         );
     }
 
+    public function test_parallel_checkouts_for_last_flash_sale_slot_leave_one_clean_winner(): void
+    {
+        $variant = ProductVariant::factory()->create([
+            'price' => 1000000,
+            'sale_price' => 700000,
+            'sale_starts_at' => now()->subMinute(),
+            'sale_ends_at' => now()->addHour(),
+            'flash_sale_enabled' => true,
+            'flash_sale_stock' => 1,
+            'flash_sale_reserved_quantity' => 0,
+            'flash_sale_limit_per_order' => 1,
+            'stock_quantity' => 5,
+            'reserved_quantity' => 0,
+        ]);
+        $attempts = collect(range(1, 2))->map(function (int $worker) use ($variant): array {
+            $user = User::factory()->verified()->create();
+            $address = Address::factory()->create(['user_id' => $user->id]);
+            $cart = Cart::create(['user_id' => $user->id]);
+            CartItem::create([
+                'cart_id' => $cart->id,
+                'variant_id' => $variant->id,
+                'quantity' => 1,
+                'unit_price_snapshot' => $variant->sale_price,
+            ]);
+
+            return ['user_id' => $user->id, 'address_id' => $address->id, 'key' => "flash-worker-{$worker}"];
+        })->values()->all();
+
+        $statuses = $this->runInParallel(2, function (int $worker) use ($attempts): int {
+            $attempt = $attempts[$worker];
+
+            try {
+                app(OrderService::class)->create(
+                    new OrderCreateDTO(
+                        addressId: $attempt['address_id'],
+                        voucherCode: null,
+                        source: 'cart',
+                        paymentMethod: 'cod',
+                        idempotencyKey: $attempt['key'],
+                    ),
+                    User::query()->findOrFail($attempt['user_id']),
+                );
+
+                return 0;
+            } catch (FlashSaleUnavailableException) {
+                return 2;
+            }
+        });
+
+        sort($statuses);
+        $this->assertSame([0, 2], $statuses);
+        $this->assertDatabaseCount('orders', 1);
+        $this->assertDatabaseCount('payments', 1);
+        $this->assertDatabaseCount('flash_sale_allocations', 1);
+        $this->assertDatabaseCount('cart_items', 1);
+        $this->assertDatabaseHas('flash_sale_allocations', [
+            'variant_id' => $variant->id,
+            'quantity' => 1,
+            'status' => 'allocated',
+        ]);
+        $this->assertDatabaseHas('product_variants', [
+            'id' => $variant->id,
+            'flash_sale_reserved_quantity' => 1,
+            'reserved_quantity' => 1,
+        ]);
+    }
+
     /**
-     * @param  callable(): int  $operation
+     * @param  callable(int): int  $operation
      * @return list<int>
      */
     private function runInParallel(int $workers, callable $operation): array
@@ -132,8 +203,9 @@ class CommerceConcurrencyTest extends TestCase
                 DB::purge();
 
                 try {
-                    exit($operation());
-                } catch (Throwable) {
+                    exit($operation($worker));
+                } catch (Throwable $exception) {
+                    fwrite(STDERR, sprintf("Concurrency worker %d failed: %s: %s\n", $worker, $exception::class, $exception->getMessage()));
                     exit(3);
                 }
             }

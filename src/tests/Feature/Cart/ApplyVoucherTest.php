@@ -93,6 +93,30 @@ class ApplyVoucherTest extends TestCase
             ->assertJsonPath('data.0.final_total', 450000.0);
     }
 
+    public function test_available_vouchers_are_ranked_by_real_savings_for_the_current_cart(): void
+    {
+        $user = User::factory()->verified()->create();
+        Voucher::factory()->create([
+            'code' => 'SAVE-LESS', 'value' => 20000, 'min_order_value' => 0,
+            'max_usage_total' => 10, 'current_usage' => 3,
+        ]);
+        Voucher::factory()->create([
+            'code' => 'SAVE-MORE', 'value' => 75000, 'min_order_value' => 0,
+            'max_usage_total' => 20, 'current_usage' => 5,
+        ]);
+        $this->createCartWithItem($user, 500000);
+
+        $this->actingAs($user)
+            ->getJson('/api/cart/available-vouchers')
+            ->assertOk()
+            ->assertJsonPath('data.0.code', 'SAVE-MORE')
+            ->assertJsonPath('data.0.discount_amount', 75000.0)
+            ->assertJsonPath('data.0.final_total', 425000.0)
+            ->assertJsonPath('data.0.remaining_usage', 15)
+            ->assertJsonPath('data.0.is_best_value', true)
+            ->assertJsonPath('data.1.is_best_value', false);
+    }
+
     // ─── Business Rules ──────────────────────────────────────────────────────
 
     public function test_apply_voucher_fails_with_invalid_code(): void

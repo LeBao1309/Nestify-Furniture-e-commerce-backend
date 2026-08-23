@@ -30,6 +30,8 @@ class OrderController extends Controller
             ->when($request->query('payment_method'), fn ($q, $method) => $q->where('payment_method', $method))
             ->when($request->query('payment_status'), fn ($q, $status) => $q
                 ->whereHas('latestPayment', fn ($payment) => $payment->where('status', $status)))
+            ->when($request->query('return_status'), fn ($q, $status) => $q
+                ->whereHas('returnRequest', fn ($returnRequest) => $returnRequest->where('status', $status)))
             ->latest()
             ->paginate(20);
 
@@ -48,7 +50,7 @@ class OrderController extends Controller
 
     public function show(int $id): JsonResponse
     {
-        $order = Order::with(['user:id,name,email', 'items', 'shippingAddress', 'latestPayment', 'cancellationAudit'])
+        $order = Order::with(['user:id,name,email', 'items', 'shippingAddress', 'latestPayment', 'cancellationAudit', 'statusAudits.user:id,name', 'returnRequest'])
             ->findOrFail($id);
 
         return response()->json(['data' => new OrderResource($order)]);

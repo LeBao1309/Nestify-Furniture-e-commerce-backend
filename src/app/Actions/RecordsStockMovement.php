@@ -23,6 +23,7 @@ trait RecordsStockMovement
         ?string $key,
         ?int $orderId,
         ?string $reason,
+        ?string $reference = null,
     ): void {
         StockMovement::create([
             'variant_id' => $before->id,
@@ -35,6 +36,7 @@ trait RecordsStockMovement
             'reserved_before' => $before->reserved_quantity,
             'reserved_after' => $after->reserved_quantity,
             'reason' => $reason,
+            'reference' => $reference,
             'idempotency_key' => $key ?? "runtime:{$type}:".bin2hex(random_bytes(16)),
         ]);
     }
