@@ -170,11 +170,11 @@ return $query->cursorPaginate($dto->limit);
 
 **Security:** Public endpoint — không auth, không rate limit đặc biệt.
 
-### 2.2 Best sellers (L2) — `GET /products/best-sellers`
+### 2.2 Featured và best sellers (L2)
 
-**Trigger:** `HomePage` load. **FE:** `useBestSellers(limit=8)` → `catalogApi.getBestSellers({limit})`.
+**Featured trigger:** `HomePage` load. **FE:** `useFeaturedProducts(limit=8)` → `GET /products/featured?limit=`. Đây là danh sách biên tập: admin đặt `is_featured` và `featured_position`; chỉ product active được công khai, field nội bộ không serialize cho customer.
 
-**API:** `GET /products/best-sellers?limit=` (public, limit clamp 1–24).
+**Best-seller API:** `GET /products/best-sellers?limit=` (public, limit clamp 1–24). Đây là ranking khách quan và không dùng làm alias cho featured.
 
 **Service — ProductService::bestSellers (code: `ProductService.php:100-134`):**
 ```sql
@@ -182,7 +182,7 @@ SELECT product_variants.product_id, SUM(order_items.quantity) as sold
 FROM order_items
 JOIN orders ON orders.id = order_items.order_id
 JOIN product_variants ON product_variants.id = order_items.variant_id
-WHERE orders.status IN (paid, processing, shipped, delivered)
+WHERE orders.status = delivered
 GROUP BY product_variants.product_id
 ORDER BY sold DESC
 LIMIT ?
@@ -762,6 +762,8 @@ Reorder kiểm tất cả ID thuộc đúng product rồi cập nhật sort orde
 
 `products.variant_options` định nghĩa tập option/giá trị hợp lệ. Server canonical hoá attributes theo option order thành `variantSignature`, yêu cầu không thiếu/thừa option và mọi value phải nằm trong danh sách; tên variant được derive từ các label theo cùng order. Create/bulk/update đều chạy lại invariant và unique combination, nên frontend Cartesian generator chỉ là UX preview—không thể bypass server bằng direct API. Bulk chạy transaction: một row sai/duplicate làm rollback cả batch. JSON object key order không phải identity; signature canonical mới là identity.
 
+Option hiển thị có ba loại: `text`, màu trơn `color` bắt buộc hex, và vân vật liệu `surface` bắt buộc ảnh swatch cùng `material_kind`. Vân gỗ/đá/vải/da không được giả lập bằng một màu phẳng; storefront hiển thị ảnh kèm label.
+
 ### 10f. Address CRUD & địa chỉ mặc định
 
 **Actor:** Customer (auth:sanctum + verified). **Entry:** `GET/POST /addresses`, `PATCH/DELETE /addresses/{id}`, `PATCH /addresses/{id}/default`.
@@ -1286,3 +1288,7 @@ Chia **không đều có chủ đích**: phần khó/chí mạng (transaction, w
 - Dashboard dùng `paid_at/refunded_at`, không suy tiền từ order status. Chỉ số chuẩn gồm order value, cash collected, refunds, net revenue, COD receivable và units sold theo `delivered_at`.
 
 Test hồi quy chính: `CommerceCoreOrderFlowTest`, `InventoryManagementTest`, `ReconcileStalePaymentsCommandTest`, `PayosWebhookTest`, `AdminDashboardTest`.
+
+## Manual collections — 2026-08-22
+
+Nhân viên có `manage_products` quản trị collection, thứ tự collection và thứ tự membership. Public chỉ đọc collection active và tự loại sản phẩm inactive; collection có `show_on_home` mới xuất hiện ở Home.

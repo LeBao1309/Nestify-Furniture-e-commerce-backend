@@ -141,6 +141,8 @@ Classic RBAC many-to-many. Một user nhiều role, một role nhiều permissio
 
 - `attributes` JSONB — faceted filter data: style, brand, wood_type, origin, warranty_years.
 - `search_vector` tsvector **GENERATED ALWAYS AS** — tự động update khi name/description thay đổi.
+- `is_featured` + nullable `featured_position` là metadata biên tập do staff quản lý; không thay thế ranking
+  best-seller theo order delivered và không serialize trong public `ProductResource`.
 - GIN index trên cả `attributes` và `search_vector`.
 
 ```sql
@@ -372,3 +374,9 @@ LIMIT 10;
 
 Retention một năm và outbox cleanup 30 ngày là quyết định thiết kế nhưng chưa có implementation trong repo.
 Còn open: FTS Vietnamese dict — xem [`decisions-pending.md`](decisions-pending.md).
+
+## Manual collections — 2026-08-22
+
+`collections` lưu slug duy nhất, mô tả, trạng thái công khai/trang chủ và thứ tự merchandising. `collection_product` có primary key `(collection_id, product_id)` và unique `(collection_id, position)` để một sản phẩm/thứ tự không lặp trong cùng collection.
+
+`products.variant_options` giữ swatch tương thích ngược trong JSONB: `color` lưu hex; `surface` lưu `image_url` và loại vật liệu. Label vẫn là identity được `product_variants.attributes`/`options_key` tham chiếu.

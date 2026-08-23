@@ -10,8 +10,8 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 class Product extends Model
 {
     use HasFactory;
-    protected $fillable = ['category_id','name','slug','description','meta_title','meta_description','focus_keyword','attributes','variant_options','status'];
-    protected $casts    = ['attributes' => 'array', 'variant_options' => 'array', 'status' => ProductStatus::class, 'min_price' => 'decimal:2'];
+    protected $fillable = ['category_id','name','slug','description','meta_title','meta_description','focus_keyword','attributes','variant_options','status','is_featured','featured_position'];
+    protected $casts    = ['attributes' => 'array', 'variant_options' => 'array', 'status' => ProductStatus::class, 'min_price' => 'decimal:2', 'is_featured' => 'boolean', 'featured_position' => 'integer'];
 
     /**
      * Recompute the denormalised lowest active-variant price and persist it
@@ -30,6 +30,7 @@ class Product extends Model
     public function reviews()       { return $this->hasMany(Review::class); }
     public function seoDraft()      { return $this->hasOne(ProductSeoDraft::class); }
     public function outboxEvents()  { return $this->morphMany(OutboxEvent::class, 'entity'); }
+    public function collections()   { return $this->belongsToMany(CuratedCollection::class, 'collection_product', 'product_id', 'collection_id')->withPivot('position')->withTimestamps(); }
 
     public function scopeActive($query)    { return $query->where('status', ProductStatus::Active); }
     public function scopeSearch($query, string $term) {

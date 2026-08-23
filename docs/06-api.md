@@ -196,6 +196,7 @@ not depend on the browser's `Idempotency-Key`.
 | `GET` | `/api/categories/{slug}` | Category detail |
 | `GET` | `/api/products` | List + faceted filter |
 | `GET` | `/api/products/best-sellers` | Top products by units sold (order data) |
+| `GET` | `/api/products/featured` | Active products explicitly curated by staff |
 | `GET` | `/api/products/{slug}` | Product detail with variants |
 | `GET` | `/api/products/{slug}/reviews` | Approved reviews |
 | `GET` | `/api/room-scenes/share/{token}` | Public scene view |
@@ -310,3 +311,8 @@ All four can deny. Controllers MUST call `$this->authorize(...)` for non-admin r
 ## Open questions
 
 Đã close: response envelope, error codes canonical list, versioning. Còn open: full OpenAPI/Scribe export (deferred post-MVP) — xem [`decisions-pending.md`](decisions-pending.md).
+
+## Manual collections — 2026-08-22
+
+- Public: `GET /api/collections`, `GET /api/collections/{slug}`.
+- Admin (`manage_products`): CRUD `/api/admin/collections`; `GET /api/admin/collections/product-options`.

@@ -45,6 +45,16 @@ class ProductController extends Controller
         ]);
     }
 
+    /** GET /api/products/featured — staff-curated active products. */
+    public function featured(Request $request): JsonResponse
+    {
+        $limit = min(max((int) $request->input('limit', 8), 1), 24);
+
+        return response()->json([
+            'data' => ProductResource::collection($this->service->featured($limit)),
+        ]);
+    }
+
     /**
      * GET /api/products/{slug} — public product detail.
      */

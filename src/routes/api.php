@@ -4,6 +4,7 @@ use App\Http\Controllers\AddressController;
 use App\Http\Controllers\Admin\AuditLogController;
 use App\Http\Controllers\Admin\BulkSeoController;
 use App\Http\Controllers\Admin\CategoryController as AdminCategoryController;
+use App\Http\Controllers\Admin\CollectionController as AdminCollectionController;
 use App\Http\Controllers\Admin\DashboardController;
 use App\Http\Controllers\Admin\HealthController;
 use App\Http\Controllers\Admin\MediaLibraryController;
@@ -27,6 +28,7 @@ use App\Http\Controllers\Auth\ProfileController;
 use App\Http\Controllers\Auth\RegisterController;
 use App\Http\Controllers\CartController;
 use App\Http\Controllers\CategoryController;
+use App\Http\Controllers\CollectionController;
 use App\Http\Controllers\ChatbotController;
 use App\Http\Controllers\OrderController;
 use App\Http\Controllers\PaymentSessionController;
@@ -59,8 +61,11 @@ Route::middleware('auth:sanctum')->group(function () {
 
 Route::get('categories', [CategoryController::class, 'index']);
 Route::get('categories/{slug}', [CategoryController::class, 'show']);
+Route::get('collections', [CollectionController::class, 'index']);
+Route::get('collections/{slug}', [CollectionController::class, 'show']);
 Route::get('products', [ProductController::class, 'index']);
 Route::get('products/best-sellers', [ProductController::class, 'bestSellers']);
+Route::get('products/featured', [ProductController::class, 'featured']);
 Route::get('products/{slug}', [ProductController::class, 'show']);
 Route::get('products/{slug}/reviews', [ReviewController::class, 'index']);
 
@@ -135,6 +140,8 @@ Route::prefix('admin')->middleware(['auth:sanctum'])->group(function () {
         Route::apiResource('categories', AdminCategoryController::class)->except(['show']);
     });
     Route::middleware('check.permission:manage_products')->group(function () {
+        Route::get('collections/product-options', [AdminCollectionController::class, 'productOptions']);
+        Route::apiResource('collections', AdminCollectionController::class);
         // AI draft generator — declared before the apiResource so the literal
         // "ai/description" segment is never mistaken for a {product} binding.
         Route::post('products/ai/description', [ProductAiController::class, 'generate'])->middleware('throttle:ai');

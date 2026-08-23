@@ -112,8 +112,7 @@ class ProductService
     }
 
     /**
-     * Products ranked by realised sales volume — total units sold across orders
-     * that represent money received (paid/processing/shipped/delivered). Returns
+     * Products ranked by fulfilled sales volume — total units in delivered orders. Returns
      * active products only, most-sold first. Items whose variant has been deleted
      * (order_items.variant_id is null) cannot be attributed to a product and are
      * excluded by the inner join.
@@ -122,17 +121,10 @@ class ProductService
      */
     public function bestSellers(int $limit = 8): Collection
     {
-        $soldStatuses = [
-            OrderStatus::Paid->value,
-            OrderStatus::Processing->value,
-            OrderStatus::Shipped->value,
-            OrderStatus::Delivered->value,
-        ];
-
         $ranking = DB::table('order_items')
             ->join('orders', 'orders.id', '=', 'order_items.order_id')
             ->join('product_variants', 'product_variants.id', '=', 'order_items.variant_id')
-            ->whereIn('orders.status', $soldStatuses)
+            ->where('orders.status', OrderStatus::Delivered->value)
             ->groupBy('product_variants.product_id')
             ->select('product_variants.product_id', DB::raw('SUM(order_items.quantity) as sold'))
             ->orderByDesc('sold')
@@ -154,6 +146,29 @@ class ProductService
             ->get()
             ->sortBy(fn (Product $p) => array_search($p->id, $orderedIds, true))
             ->values();
+    }
+
+    /**
+     * Active products explicitly curated by staff. Position is deterministic;
+     * creation time and id break ties without pretending sales evidence exists.
+     *
+     * @return \Illuminate\Database\Eloquent\Collection<int, Product>
+     */
+    public function featured(int $limit = 8): Collection
+    {
+        return Product::active()
+            ->where('is_featured', true)
+            ->with([
+                'category',
+                'variants' => fn ($q) => $q->active(),
+                'media' => fn ($q) => $q->orderBy('sort_order')->limit(1),
+            ])
+            ->orderByRaw('CASE WHEN featured_position IS NULL THEN 1 ELSE 0 END')
+            ->orderBy('featured_position')
+            ->orderByDesc('created_at')
+            ->orderBy('id')
+            ->limit($limit)
+            ->get();
     }
 
     /**

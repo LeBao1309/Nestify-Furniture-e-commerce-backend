@@ -90,6 +90,45 @@ class AdminCatalogTest extends TestCase
             ->assertJsonPath('data.name', 'Updated Sofa Name');
     }
 
+    public function test_admin_curates_a_featured_product_with_an_explicit_position(): void
+    {
+        $admin = $this->createAdminUser();
+        $product = $this->createProduct($this->createCategory());
+
+        $this->actingAs($admin)->patchJson("/api/admin/products/{$product->id}", [
+            'is_featured' => true,
+            'featured_position' => 3,
+        ])->assertOk()
+            ->assertJsonPath('data.is_featured', true)
+            ->assertJsonPath('data.featured_position', 3);
+
+        $this->assertDatabaseHas('products', [
+            'id' => $product->id,
+            'is_featured' => true,
+            'featured_position' => 3,
+        ]);
+    }
+
+    public function test_admin_defines_image_swatches_for_material_surfaces(): void
+    {
+        $admin = $this->createAdminUser();
+        $product = $this->createProduct($this->createCategory());
+        $options = [[
+            'name' => 'Bề mặt', 'type' => 'surface',
+            'values' => [
+                ['label' => 'Sồi tự nhiên', 'material_kind' => 'wood', 'image_url' => 'https://images.example.com/oak.jpg'],
+                ['label' => 'Đá Carrara', 'material_kind' => 'stone', 'image_url' => 'https://images.example.com/carrara.jpg'],
+            ],
+        ]];
+
+        $this->actingAs($admin)->patchJson("/api/admin/products/{$product->id}", ['variant_options' => $options])
+            ->assertOk()->assertJsonPath('data.variant_options.0.values.1.material_kind', 'stone');
+
+        $this->actingAs($admin)->patchJson("/api/admin/products/{$product->id}", [
+            'variant_options' => [['name' => 'Bề mặt', 'type' => 'surface', 'values' => [['label' => 'Thiếu ảnh', 'material_kind' => 'wood']]]],
+        ])->assertUnprocessable();
+    }
+
     public function test_admin_deletes_product_returns_204(): void
     {
         $admin = $this->createAdminUser();

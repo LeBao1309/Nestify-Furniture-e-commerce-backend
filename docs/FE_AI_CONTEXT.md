@@ -127,13 +127,18 @@ Error responses use `{ "error": { "code", "message", "details"? } }`. See
 #### `GET /api/products/best-sellers` — Top products by units sold
 - **Auth:** none
 - **Request:** query param `limit` (default 8, max 24)
-- **Response:** `200` `{ "data": [ProductResource] }` — same shape as `GET /api/products` list items, **no pagination**. Ranked by total units sold across orders in a realised state (`paid`/`processing`/`shipped`/`delivered`); `pending_payment` and `cancelled` are ignored. **Active products only** (archived best-sellers excluded), most-sold first. Empty array when there are no realised sales yet. Used by the storefront home "Sản phẩm bán chạy" section.
+- **Response:** `200` `{ "data": [ProductResource] }` — same shape as `GET /api/products` list items, **no pagination**. Ranked by total units in orders whose fulfillment state is exactly `delivered`; paid-but-not-delivered, processing, shipped and cancelled orders are ignored. **Active products only**, most-sold first. Empty array when there are no delivered sales yet.
+
+#### `GET /api/products/featured` — Staff-curated products
+- **Auth:** none
+- **Request:** query param `limit` (default 8, max 24)
+- **Response:** `200` `{ "data": [ProductResource] }`, no pagination. Only active products with `is_featured=true`; ordered by non-null `featured_position` ascending, then newest/id as deterministic tie-breakers. Internal merchandising fields are not serialized publicly. Admin product resources include `is_featured` and nullable `featured_position` for management.
 
 #### `GET /api/products/{slug}` — Product detail with variants
 - **Auth:** none
 - **Request:** none
 - **Response:** `200` `{ "data": ProductResource }` (incl. `meta_title`, `meta_description`, `focus_keyword`, `variant_options`) with `variants: [ProductVariantResource]` and `media: [ProductMediaResource]` populated. `ProductVariantResource`: `id, sku, name, attributes, price, available_stock, model_3d_url, model_scale_confirmed, width_cm, height_cm, depth_cm, model_size: {x,y,z}|null, model_variant_fidelity_confirmed, is_active`; the three centimetre dimensions are semantic/user-facing, while `model_size` is the confirmed local GLB-axis size in metres for rendering/collision. Both are trustworthy only when `model_scale_confirmed=true`. `ProductMediaResource`: `id, product_id, variant_id, is_thumbnail, media_asset_id, url, type ("image"|"video"), sort_order` — `variant_id=null` means shared gallery media; `is_thumbnail=true` independently marks the single product/card thumbnail and does not change media scope. `url`/`type` are sourced from the underlying reusable `MediaAsset` (see Media Library below); `cloudinary_id` is never exposed
-  - `variant_options` (Shopify-style option definitions, default `[]`): `[{ name: string, type: "text"|"color", values: [{ label: string, hex?: string }] }]` — `hex` required when `type=color` (`/^#([0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})$/`). Each `variant.attributes` maps `{ optionName: label }` (e.g. `{"Màu sắc":"Đỏ","Kích thước":"S"}`); the variant `name` is auto-derived from those labels joined `" / "` in option order. Legacy products keep `variant_options: []` and free-form variant names (storefront falls back to a flat variant button list).
+  - `variant_options` (Shopify-style option definitions, default `[]`) hỗ trợ `text`, `color`, `surface`. `color` dùng `{label,hex}` và bắt buộc hex. `surface` dùng `{label,image_url,material_kind}`; ảnh HTTP(S) bắt buộc và kind thuộc `wood|stone|fabric|leather|metal|other`. Each `variant.attributes` maps `{ optionName: label }`; tên variant vẫn derive từ label nên dữ liệu cũ tương thích.
 - **Errors:** `404 NOT_FOUND`
 
 #### `GET /api/products/{slug}/reviews` — Approved reviews for a product (cursor pagination)
@@ -484,7 +489,7 @@ Requires `auth:sanctum` + permission `manage_products`.
 - **Response:** `200` `{ "data": [ProductResource], "meta": { "pagination": { "total", "page", "last_page", "per_page" } } }` (includes `category` and `variants`)
 
 #### `POST /api/admin/products` — Create a product
-- **Request:** `category_id: integer, required, exists:categories,id` · `name: string, required, max:255` · `slug: string, required, max:255, alpha_dash, unique` · `description: string (HTML), optional` · `meta_title: string, optional, max:70` · `meta_description: string, optional, max:300` · `focus_keyword: string, optional, max:100` · `attributes: array, optional` · `variant_options: array, optional` (shape above; each `name` max:100 unique, `type in:text,color`, `values` array min:1, `values.*.label` required max:100 unique, `values.*.hex` regex hex & required when `type=color`) · `status: string, optional, in:active,archived`
+- **Request:** `category_id: integer, required, exists:categories,id` · `name: string, required, max:255` · `slug: string, required, max:255, alpha_dash, unique` · `description: string (HTML), optional` · `meta_title: string, optional, max:70` · `meta_description: string, optional, max:300` · `focus_keyword: string, optional, max:100` · `attributes: array, optional` · `variant_options: array, optional` (shape above; `type in:text,color,surface`; color bắt buộc hex; surface bắt buộc URL ảnh và material kind) · `status: string, optional, in:active,archived`
   - Admin FE chuẩn hóa các module thông số/chính sách vào `attributes` bằng các key: `dimensions`, `material`, `style`, `origin`, `delivery`, `returns`, `care`, `assembly`, `warranty`. Giá trị rỗng không được gửi; PATCH phải giữ nguyên các key mở rộng không do form quản lý. Đây là thuộc tính cấp sản phẩm, khác với tổ hợp lựa chọn bán hàng trong `variant_options`/`product_variants.attributes`.
 - **Response:** `201` `{ "data": ProductResource }`
 - **Errors:** `422 VALIDATION_FAILED`
@@ -874,3 +879,4 @@ Doc generated from commit `58b5418` on 2026-06-12.
 - `POST /api/admin/orders/{id}/collect-cod`: `{collected_amount}`; atomically delivered+paid khi shipped COD thu đúng đủ.
 - Inventory: `POST /api/admin/variants/{id}/stock-adjustments`; `GET .../stock-movements`; `GET /api/admin/inventory/low-stock?threshold=5`.
 - Dashboard nhận `date_from`, `date_to`, `interval=day|week|month`; dùng object `finance` và `operations`.
+- Collections: `GET /api/collections`, `GET /api/collections/{slug}`; admin CRUD `/api/admin/collections` và options `/api/admin/collections/product-options`. `products` luôn theo vị trí staff đặt và chỉ chứa sản phẩm active ở public detail.
