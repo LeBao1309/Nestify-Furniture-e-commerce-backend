@@ -1,21 +1,23 @@
 <?php
 namespace App\Actions;
 use App\Exceptions\InsufficientStockException;
+use App\Models\ProductVariant;
 use Illuminate\Support\Facades\DB;
 
 class ReserveInventory
 {
-    public function execute(int $variantId, int $quantity): void
-    {
-        $affected = DB::update(
-            'UPDATE product_variants SET reserved_quantity = reserved_quantity + ? WHERE id = ? AND stock_quantity - reserved_quantity >= ?',
-            [$quantity, $variantId, $quantity]
-        );
+    use RecordsStockMovement;
 
-        if ($affected === 0) {
-            $row = DB::selectOne('SELECT stock_quantity, reserved_quantity FROM product_variants WHERE id = ?', [$variantId]);
-            $available = $row ? ($row->stock_quantity - $row->reserved_quantity) : 0;
-            throw new InsufficientStockException($variantId, $quantity, $available);
-        }
+    public function execute(int $variantId, int $quantity, ?string $key = null, ?int $orderId = null, ?string $reason = null): void
+    {
+        DB::transaction(function () use ($variantId, $quantity, $key, $orderId, $reason) {
+            if ($this->alreadyApplied($variantId, $key)) return;
+            $variant = ProductVariant::query()->lockForUpdate()->find($variantId);
+            $available = $variant ? $variant->stock_quantity - $variant->reserved_quantity : 0;
+            if (! $variant || $available < $quantity) throw new InsufficientStockException($variantId, $quantity, $available);
+            $before = $variant->replicate(); $before->id = $variant->id;
+            $variant->increment('reserved_quantity', $quantity); $variant->refresh();
+            $this->recordMovement($before, $variant, 'reserve', $quantity, $key, $orderId, $reason);
+        });
     }
 }

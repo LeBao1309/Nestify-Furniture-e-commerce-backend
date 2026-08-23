@@ -9,6 +9,7 @@ use App\Enums\OrderStatus;
 use App\Enums\PaymentStatus;
 use App\Models\Order;
 use App\Models\OrderItem;
+use App\Models\Payment;
 use App\Models\ProductVariant;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -58,7 +59,7 @@ class ReconcileStalePaymentsCommandTest extends TestCase
         $this->assertSame(OrderStatus::Paid, $order->fresh()->status);
         $this->assertDatabaseHas('payments', [
             'order_id' => $order->id,
-            'status' => PaymentStatus::Success->value,
+            'status' => PaymentStatus::Paid->value,
         ]);
         $this->assertSame(7, $variant->fresh()->stock_quantity);
         $this->assertSame(0, $variant->fresh()->reserved_quantity);
@@ -78,6 +79,53 @@ class ReconcileStalePaymentsCommandTest extends TestCase
 
         $this->assertSame(OrderStatus::Paid, $order->fresh()->status);
         $this->assertSame(7, $variant->fresh()->stock_quantity);
+        $this->assertSame(0, $variant->fresh()->reserved_quantity);
+    }
+
+    public function test_expiry_winner_prevents_a_late_paid_callback_from_committing_released_stock(): void
+    {
+        $user = User::factory()->verified()->create();
+        $variant = ProductVariant::factory()->create(['stock_quantity' => 10, 'reserved_quantity' => 2]);
+        $order = Order::factory()->create([
+            'user_id' => $user->id,
+            'status' => OrderStatus::PendingConfirmation,
+            'payment_method' => 'payos',
+            'total' => '500000.00',
+            'created_at' => now()->subMinutes(35),
+        ]);
+        OrderItem::factory()->create(['order_id' => $order->id, 'variant_id' => $variant->id, 'quantity' => 2]);
+        Payment::create([
+            'order_id' => $order->id,
+            'gateway' => 'payos',
+            'status' => PaymentStatus::Pending,
+            'amount' => '500000.00',
+        ]);
+
+        app(ReleaseExpiredReservations::class)->execute();
+        $this->assertSame(OrderStatus::Cancelled, $order->fresh()->status);
+        $this->assertSame(0, $variant->fresh()->reserved_quantity);
+
+        Http::fake([
+            self::STATUS_ENDPOINT => Http::response([
+                'code' => '00',
+                'data' => [
+                    'orderCode' => $order->id,
+                    'amount' => 500000,
+                    'amountPaid' => 500000,
+                    'status' => 'PAID',
+                ],
+            ]),
+        ]);
+        $this->actingAs($user)->postJson("/api/orders/{$order->id}/payment/reconcile", ['gateway' => 'payos'])
+            ->assertOk()
+            ->assertJsonPath('meta.payment_status', 'failed');
+
+        $this->assertDatabaseHas('payments', [
+            'order_id' => $order->id,
+            'status' => PaymentStatus::Failed->value,
+            'terminal_reason' => 'reservation_expired',
+        ]);
+        $this->assertSame(10, $variant->fresh()->stock_quantity);
         $this->assertSame(0, $variant->fresh()->reserved_quantity);
     }
 }

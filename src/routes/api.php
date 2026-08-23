@@ -4,6 +4,7 @@ use App\Http\Controllers\AddressController;
 use App\Http\Controllers\Admin\AuditLogController;
 use App\Http\Controllers\Admin\BulkSeoController;
 use App\Http\Controllers\Admin\CategoryController as AdminCategoryController;
+use App\Http\Controllers\Admin\CollectionController as AdminCollectionController;
 use App\Http\Controllers\Admin\DashboardController;
 use App\Http\Controllers\Admin\HealthController;
 use App\Http\Controllers\Admin\MediaLibraryController;
@@ -13,6 +14,7 @@ use App\Http\Controllers\Admin\ProductAiController;
 use App\Http\Controllers\Admin\ProductController as AdminProductController;
 use App\Http\Controllers\Admin\ProductMediaController;
 use App\Http\Controllers\Admin\ProductVariantController as AdminProductVariantController;
+use App\Http\Controllers\Admin\ReturnRequestController as AdminReturnRequestController;
 use App\Http\Controllers\Admin\ReviewModerationController;
 use App\Http\Controllers\Admin\RoleController;
 use App\Http\Controllers\Admin\UploadController;
@@ -28,15 +30,18 @@ use App\Http\Controllers\Auth\RegisterController;
 use App\Http\Controllers\CartController;
 use App\Http\Controllers\CategoryController;
 use App\Http\Controllers\ChatbotController;
+use App\Http\Controllers\CollectionController;
+use App\Http\Controllers\JourneyContextController;
 use App\Http\Controllers\OrderController;
 use App\Http\Controllers\PaymentSessionController;
 use App\Http\Controllers\PaymentWebhookController;
 use App\Http\Controllers\ProductController;
 use App\Http\Controllers\RecentlyViewedController;
-use App\Http\Controllers\JourneyContextController;
+use App\Http\Controllers\ReturnRequestController;
 use App\Http\Controllers\ReviewController;
-use App\Http\Controllers\RoomSceneController;
 use App\Http\Controllers\RoomDraftController;
+use App\Http\Controllers\RoomSceneController;
+use App\Http\Controllers\VoucherWalletController;
 use App\Http\Controllers\WishlistController;
 use Illuminate\Support\Facades\Route;
 
@@ -59,8 +64,12 @@ Route::middleware('auth:sanctum')->group(function () {
 
 Route::get('categories', [CategoryController::class, 'index']);
 Route::get('categories/{slug}', [CategoryController::class, 'show']);
+Route::get('collections', [CollectionController::class, 'index']);
+Route::get('collections/{slug}', [CollectionController::class, 'show']);
+Route::get('voucher-campaigns', [VoucherWalletController::class, 'campaigns']);
 Route::get('products', [ProductController::class, 'index']);
 Route::get('products/best-sellers', [ProductController::class, 'bestSellers']);
+Route::get('products/featured', [ProductController::class, 'featured']);
 Route::get('products/{slug}', [ProductController::class, 'show']);
 Route::get('products/{slug}/reviews', [ReviewController::class, 'index']);
 
@@ -73,6 +82,8 @@ Route::post('webhooks/payment/payos', [PaymentWebhookController::class, 'payos']
 
 // ─── Authed Customer ───────────────────────────────────────────────────────
 Route::middleware(['auth:sanctum', 'verified'])->group(function () {
+    Route::get('me/vouchers', [VoucherWalletController::class, 'wallet']);
+    Route::post('voucher-campaigns/{voucher}/claim', [VoucherWalletController::class, 'claim']);
     Route::get('auth/me', [LoginController::class, 'me']);
     Route::patch('auth/profile', [ProfileController::class, 'update']);
     Route::post('auth/logout', [LogoutController::class, 'destroy']);
@@ -94,6 +105,8 @@ Route::middleware(['auth:sanctum', 'verified'])->group(function () {
     Route::post('orders/{id}/payment-session', [PaymentSessionController::class, 'store'])->middleware('throttle:10,1');
     Route::post('orders/{id}/payment/reconcile', [PaymentSessionController::class, 'reconcile'])->middleware('throttle:20,1');
     Route::post('orders/{id}/cancel', [OrderController::class, 'cancel']);
+    Route::post('orders/{id}/return-request', [ReturnRequestController::class, 'store']);
+    Route::patch('return-requests/{id}/ship', [ReturnRequestController::class, 'ship']);
 
     Route::get('wishlist', [WishlistController::class, 'show']);
     Route::post('wishlist/items', [WishlistController::class, 'addItem']);
@@ -135,6 +148,8 @@ Route::prefix('admin')->middleware(['auth:sanctum'])->group(function () {
         Route::apiResource('categories', AdminCategoryController::class)->except(['show']);
     });
     Route::middleware('check.permission:manage_products')->group(function () {
+        Route::get('collections/product-options', [AdminCollectionController::class, 'productOptions']);
+        Route::apiResource('collections', AdminCollectionController::class);
         // AI draft generator — declared before the apiResource so the literal
         // "ai/description" segment is never mistaken for a {product} binding.
         Route::post('products/ai/description', [ProductAiController::class, 'generate'])->middleware('throttle:ai');
@@ -154,6 +169,11 @@ Route::prefix('admin')->middleware(['auth:sanctum'])->group(function () {
         Route::post('products/{id}/variants/bulk', [AdminProductVariantController::class, 'bulkStore']);
         Route::post('products/{id}/variants', [AdminProductVariantController::class, 'store']);
         Route::patch('variants/{id}', [AdminProductVariantController::class, 'update']);
+        Route::get('inventory/low-stock', [AdminProductVariantController::class, 'lowStock']);
+        Route::get('inventory/variants', [AdminProductVariantController::class, 'inventory']);
+        Route::get('variants/{variant}/stock-movements', [AdminProductVariantController::class, 'movements']);
+        Route::get('variants/{variant}/stock-movements/export', [AdminProductVariantController::class, 'exportMovements']);
+        Route::post('variants/{variant}/stock-adjustments', [AdminProductVariantController::class, 'adjustStock']);
         Route::post('variants/{variant}/model/presign', [VariantModelController::class, 'presign']);
         Route::post('variants/{variant}/model/measure', [VariantModelController::class, 'measure']);
         Route::post('variants/{variant}/model/confirm', [VariantModelController::class, 'confirm']);
@@ -178,10 +198,16 @@ Route::prefix('admin')->middleware(['auth:sanctum'])->group(function () {
         Route::get('orders', [AdminOrderController::class, 'index']);
         Route::get('orders/{id}', [AdminOrderController::class, 'show']);
         Route::patch('orders/{id}/status', [AdminOrderController::class, 'updateStatus']);
+        Route::post('orders/{id}/collect-cod', [AdminOrderController::class, 'collectCod']);
+        Route::get('return-requests', [AdminReturnRequestController::class, 'index']);
+        Route::patch('return-requests/{id}', [AdminReturnRequestController::class, 'review']);
+        Route::patch('return-requests/{id}/receive', [AdminReturnRequestController::class, 'receive']);
     });
     Route::middleware('check.permission:refund')->group(function () {
         Route::post('orders/{id}/refund', [AdminOrderController::class, 'refund']);
         Route::post('orders/{id}/refund/complete', [AdminOrderController::class, 'completeManualRefund']);
+        Route::post('return-requests/{id}/refund', [AdminReturnRequestController::class, 'recordRefund']);
+        Route::post('return-requests/{id}/complete', [AdminReturnRequestController::class, 'complete']);
     });
     Route::middleware('check.permission:moderate_reviews')->group(function () {
         Route::get('reviews', [ReviewModerationController::class, 'index']);

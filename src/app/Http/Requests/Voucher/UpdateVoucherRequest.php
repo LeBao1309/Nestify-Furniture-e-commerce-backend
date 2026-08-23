@@ -38,20 +38,23 @@ class UpdateVoucherRequest extends FormRequest
         }
 
         return [
-            'code'               => ['sometimes', 'string', 'max:50', "unique:vouchers,code,{$id}"],
-            'type'               => ['sometimes', 'string', 'in:fixed,percentage'],
-            'value'              => ['sometimes', 'numeric', 'min:0', Rule::when(
+            'code' => ['sometimes', 'string', 'max:50', "unique:vouchers,code,{$id}"],
+            'type' => ['sometimes', 'string', 'in:fixed,percentage'],
+            'value' => ['sometimes', 'numeric', 'min:0', Rule::when(
                 $type === 'percentage',
                 ['max:100'],
                 ['max:9999999999.99'],
             )],
-            'max_discount'       => ['nullable', 'numeric', 'min:0', 'max:9999999999.99'],
-            'min_order_value'    => ['nullable', 'numeric', 'min:0'],
-            'max_usage_total'    => ['sometimes', 'integer', 'min:1'],
+            'max_discount' => ['nullable', 'numeric', 'min:0', 'max:9999999999.99'],
+            'min_order_value' => ['nullable', 'numeric', 'min:0'],
+            'max_usage_total' => ['sometimes', 'integer', 'min:1'],
             'max_usage_per_user' => ['sometimes', 'integer', 'min:1'],
-            'starts_at'          => ['nullable', 'date'],
-            'expires_at'         => ['nullable', 'date'],
-            'status'             => ['sometimes', 'string', 'in:active,inactive'],
+            'starts_at' => ['nullable', 'date'],
+            'expires_at' => ['nullable', 'date'],
+            'status' => ['sometimes', 'string', 'in:active,inactive'],
+            'is_public' => ['sometimes', 'boolean'],
+            'claim_required' => ['sometimes', 'boolean'],
+            'stack_with_sale' => ['sometimes', 'boolean'],
         ];
     }
 
@@ -59,8 +62,8 @@ class UpdateVoucherRequest extends FormRequest
     {
         return [
             'code.unique' => 'Mã voucher đã tồn tại.',
-            'type.in'     => 'Loại voucher phải là fixed hoặc percentage.',
-            'value.max'   => 'Giá trị voucher vượt quá giới hạn cho phép; loại phần trăm không được vượt quá 100%.',
+            'type.in' => 'Loại voucher phải là fixed hoặc percentage.',
+            'value.max' => 'Giá trị voucher vượt quá giới hạn cho phép; loại phần trăm không được vượt quá 100%.',
         ];
     }
 }

@@ -121,19 +121,24 @@ Error responses use `{ "error": { "code", "message", "details"? } }`. See
 
 #### `GET /api/products` — List products with faceted filter + cursor pagination
 - **Auth:** none
-- **Request:** query params — `filter[category]` (slug; includes products assigned directly to that category and to descendants at any depth), `filter[brand]`, `filter[wood_type]`, `filter[price_min]`, `filter[price_max]`, `filter[search]` (full-text, safe for any string), `sort` (single key: `-created_at` default, `created_at`, `name`/`-name`, `slug`, `base_price`/`-base_price` = lowest active-variant price), `cursor`, `limit` (default 20, max 100)
+- **Request:** query params — `filter[category]` (slug; includes products assigned directly to that category and to descendants at any depth), `filter[brand]`, `filter[wood_type]`, `filter[price_min]`, `filter[price_max]`, `filter[search]` (full-text, safe for any string), `sort` (single key: `-created_at` default, `created_at`, `name`/`-name`, `slug`, `base_price`/`-base_price` = lowest active-variant **effective price**), `cursor`, `limit` (default 20, max 100). Price filtering/sorting uses active scheduled sale price; future/expired sale configuration is ignored.
 - **Response:** `200` `{ "data": [ProductResource], "meta": { "pagination": { "next_cursor", "has_more", "limit" } } }` — `ProductResource`: `id, name, slug, description, meta_title, meta_description, focus_keyword, base_price, attributes, status ("active"|"archived"), thumbnail, category: CategoryResource, created_at`. `description` is rich **HTML** (semantic tags from the admin editor) — sanitize with DOMPurify before rendering. `meta_title`/`meta_description`/`focus_keyword` are nullable SEO fields used by the storefront `<title>`/meta/JSON-LD.
 
 #### `GET /api/products/best-sellers` — Top products by units sold
 - **Auth:** none
 - **Request:** query param `limit` (default 8, max 24)
-- **Response:** `200` `{ "data": [ProductResource] }` — same shape as `GET /api/products` list items, **no pagination**. Ranked by total units sold across orders in a realised state (`paid`/`processing`/`shipped`/`delivered`); `pending_payment` and `cancelled` are ignored. **Active products only** (archived best-sellers excluded), most-sold first. Empty array when there are no realised sales yet. Used by the storefront home "Sản phẩm bán chạy" section.
+- **Response:** `200` `{ "data": [ProductResource] }` — same shape as `GET /api/products` list items, **no pagination**. Ranked by total units in orders whose fulfillment state is exactly `delivered`; paid-but-not-delivered, processing, shipped and cancelled orders are ignored. **Active products only**, most-sold first. Empty array when there are no delivered sales yet.
+
+#### `GET /api/products/featured` — Staff-curated products
+- **Auth:** none
+- **Request:** query param `limit` (default 8, max 24)
+- **Response:** `200` `{ "data": [ProductResource] }`, no pagination. Only active products with `is_featured=true`; ordered by non-null `featured_position` ascending, then newest/id as deterministic tie-breakers. Internal merchandising fields are not serialized publicly. Admin product resources include `is_featured` and nullable `featured_position` for management.
 
 #### `GET /api/products/{slug}` — Product detail with variants
 - **Auth:** none
 - **Request:** none
-- **Response:** `200` `{ "data": ProductResource }` (incl. `meta_title`, `meta_description`, `focus_keyword`, `variant_options`) with `variants: [ProductVariantResource]` and `media: [ProductMediaResource]` populated. `ProductVariantResource`: `id, sku, name, attributes, price, available_stock, model_3d_url, model_scale_confirmed, width_cm, height_cm, depth_cm, model_size: {x,y,z}|null, model_variant_fidelity_confirmed, is_active`; the three centimetre dimensions are semantic/user-facing, while `model_size` is the confirmed local GLB-axis size in metres for rendering/collision. Both are trustworthy only when `model_scale_confirmed=true`. `ProductMediaResource`: `id, product_id, variant_id, is_thumbnail, media_asset_id, url, type ("image"|"video"), sort_order` — `variant_id=null` means shared gallery media; `is_thumbnail=true` independently marks the single product/card thumbnail and does not change media scope. `url`/`type` are sourced from the underlying reusable `MediaAsset` (see Media Library below); `cloudinary_id` is never exposed
-  - `variant_options` (Shopify-style option definitions, default `[]`): `[{ name: string, type: "text"|"color", values: [{ label: string, hex?: string }] }]` — `hex` required when `type=color` (`/^#([0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})$/`). Each `variant.attributes` maps `{ optionName: label }` (e.g. `{"Màu sắc":"Đỏ","Kích thước":"S"}`); the variant `name` is auto-derived from those labels joined `" / "` in option order. Legacy products keep `variant_options: []` and free-form variant names (storefront falls back to a flat variant button list).
+- **Response:** `200` `{ "data": ProductResource }` (incl. `meta_title`, `meta_description`, `focus_keyword`, `variant_options`) with `variants: [ProductVariantResource]` and `media: [ProductMediaResource]` populated. `ProductVariantResource`: `id, sku, name, attributes, price` (effective server price), `regular_price`, `sale_price` (only while active), `is_on_sale`, `sale_starts_at`, `sale_ends_at`, `is_flash_sale`, `flash_sale_remaining`, `flash_sale_limit_per_order`, `available_stock, model_3d_url, model_scale_confirmed, width_cm, height_cm, depth_cm, model_size: {x,y,z}|null, model_variant_fidelity_confirmed, is_active`; Flash Sale remaining chỉ là snapshot hiển thị, checkout có thể trả `409 FLASH_SALE_UNAVAILABLE` nếu quota/window đổi trước lúc khóa. Các kích thước centimetre là semantic/user-facing, còn `model_size` là kích thước theo trục GLB đã xác nhận. `ProductMediaResource`: `id, product_id, variant_id, is_thumbnail, media_asset_id, url, type ("image"|"video"), sort_order`; `cloudinary_id` không bao giờ được expose.
+  - `variant_options` (Shopify-style option definitions, default `[]`) hỗ trợ `text`, `color`, `surface`. `color` dùng `{label,hex}` và bắt buộc hex. `surface` dùng `{label,image_url,material_kind}`; ảnh HTTP(S) bắt buộc và kind thuộc `wood|stone|fabric|leather|metal|other`. Each `variant.attributes` maps `{ optionName: label }`; tên variant vẫn derive từ label nên dữ liệu cũ tương thích.
 - **Errors:** `404 NOT_FOUND`
 
 #### `GET /api/products/{slug}/reviews` — Approved reviews for a product (cursor pagination)
@@ -176,8 +181,8 @@ Error responses use `{ "error": { "code", "message", "details"? } }`. See
 
 #### `GET /api/cart/available-vouchers` — List vouchers applicable to the current cart
 - **Auth:** Sanctum + verified
-- **Response:** `200` `{ "data": [{ "code", "type", "value", "discount_amount", "final_total", "expires_at" }] }`
-- **Behavior:** filters by active window, cart subtotal, global usage and the authenticated user's usage limit. Order creation still revalidates and consumes atomically.
+- **Response:** `200` `{ "data": [{ "code", "type", "value", "discount_amount", "final_total", "remaining_usage", "expires_at", "is_best_value" }] }`
+- **Behavior:** filters by active window, cart subtotal, global/user usage, wallet claim when required, and `stack_with_sale`; ranks by the actual discount for this cart (descending), then nearest expiry, and marks only the first item `is_best_value=true`. This is decision support, not a guarantee: order creation still reprices, revalidates and consumes atomically.
 
 ---
 
@@ -260,10 +265,10 @@ Error responses use `{ "error": { "code", "message", "details"? } }`. See
 
 ### Vouchers
 
-Vouchers are listed for the current cart via `GET /api/cart/available-vouchers`,
+Public claim campaigns are listed via `GET /api/voucher-campaigns`. A verified customer claims idempotently with `POST /api/voucher-campaigns/{voucher}/claim` and reads their wallet via `GET /api/me/vouchers`; staff cannot claim purchase vouchers. Only active public `claim_required` campaigns inside their time window are claimable. Vouchers are listed for the current cart via `GET /api/cart/available-vouchers`,
 previewed via `POST /api/cart/apply-voucher`, and consumed at `POST /api/orders`
 via `voucher_code`. Full voucher data and CRUD remain admin-only.
-`VoucherResource`: `id, code, type ("percentage"|"fixed"), value, max_discount, min_order_value, max_usage_total, current_usage, max_usage_per_user, starts_at, expires_at, status, created_at`
+`VoucherResource`: `id, code, type ("percentage"|"fixed"), value, max_discount, min_order_value, max_usage_total, current_usage, max_usage_per_user, starts_at, expires_at, status, is_public, claim_required, stack_with_sale, created_at`
 
 ---
 
@@ -484,7 +489,7 @@ Requires `auth:sanctum` + permission `manage_products`.
 - **Response:** `200` `{ "data": [ProductResource], "meta": { "pagination": { "total", "page", "last_page", "per_page" } } }` (includes `category` and `variants`)
 
 #### `POST /api/admin/products` — Create a product
-- **Request:** `category_id: integer, required, exists:categories,id` · `name: string, required, max:255` · `slug: string, required, max:255, alpha_dash, unique` · `description: string (HTML), optional` · `meta_title: string, optional, max:70` · `meta_description: string, optional, max:300` · `focus_keyword: string, optional, max:100` · `attributes: array, optional` · `variant_options: array, optional` (shape above; each `name` max:100 unique, `type in:text,color`, `values` array min:1, `values.*.label` required max:100 unique, `values.*.hex` regex hex & required when `type=color`) · `status: string, optional, in:active,archived`
+- **Request:** `category_id: integer, required, exists:categories,id` · `name: string, required, max:255` · `slug: string, required, max:255, alpha_dash, unique` · `description: string (HTML), optional` · `meta_title: string, optional, max:70` · `meta_description: string, optional, max:300` · `focus_keyword: string, optional, max:100` · `attributes: array, optional` · `variant_options: array, optional` (shape above; `type in:text,color,surface`; color bắt buộc hex; surface bắt buộc URL ảnh và material kind) · `status: string, optional, in:active,archived`
   - Admin FE chuẩn hóa các module thông số/chính sách vào `attributes` bằng các key: `dimensions`, `material`, `style`, `origin`, `delivery`, `returns`, `care`, `assembly`, `warranty`. Giá trị rỗng không được gửi; PATCH phải giữ nguyên các key mở rộng không do form quản lý. Đây là thuộc tính cấp sản phẩm, khác với tổ hợp lựa chọn bán hàng trong `variant_options`/`product_variants.attributes`.
 - **Response:** `201` `{ "data": ProductResource }`
 - **Errors:** `422 VALIDATION_FAILED`
@@ -598,7 +603,8 @@ Requires `auth:sanctum` + permission `manage_orders` (refund requires `refund`).
 
 #### `GET /api/admin/dashboard` — Dashboard aggregates and refund reminders
 - **Auth:** permission `view_dashboard`
-- **Response:** existing order/revenue/catalog/customer/review aggregates plus `manual_refunds: {count, total_amount, orders}`. `orders` contains at most five recent `{id, order_number, amount, reason, cancelled_at}` customer-cancelled PayOS refunds for dashboard alerts and direct detail links.
+- **Request:** optional `date_from`, `date_to` in local calendar dates and `interval=day|week|month`; report boundary is always `Asia/Ho_Chi_Minh`.
+- **Response:** order/catalog/customer/review aggregates plus `finance`, `inventory`, `top_sellers`, `flash_sales`, `operations` and `manual_refunds`. `finance` defines order value, cash collected by `paid_at`, refunds by `refunded_at`, net revenue, COD receivable, delivered `units_sold`, period order counts and series. `inventory` returns current on-hand/reserved/available/out/low stock plus physical stock and reservation movement totals/series for the selected period. `top_sellers` contains at most ten `{id,name,slug,units_sold,delivered_value}` ranked only from orders delivered in the period. `flash_sales` separates current campaign capacity (`active_variants,total_quota,allocated_units,released_units,remaining_units`) from period-scoped delivered units/revenue and returns at most ten variant rows with product drill-down IDs. `manual_refunds.orders` contains at most five direct detail links.
 - **`POST /api/admin/orders/{id}/refund/complete`** (`refund`) — closes a manual payout after money was actually transferred. Request `{reference: string, required, max:255, note?: string, max:500}`. Stores actor/time/reference/note, writes audit `payment.manual_refund_completed`, is idempotent, and removes the payment from dashboard reminders. Order detail exposes the trace as `payment.manual_refund`.
 - **Important:** these rows are recorded refund obligations. They remain reminders because the current system does not receive confirmation that staff completed the actual PayOS transfer.
 
@@ -607,7 +613,7 @@ Requires `auth:sanctum` + permission `manage_orders` (refund requires `refund`).
 
 #### `GET /api/admin/orders/{id}` — Show one order
 - **Auth:** permission `manage_orders`
-- **Response:** `200` `{ "data": Admin OrderResource }` — includes `payment_method`, `user: {id, name, email}`, `items`, `shipping_address`, latest `payment: {id, gateway, status, amount, refunded_amount}|null`, and customer `cancellation: {reason, refund_recorded, cancelled_at}|null`. A cancellation with `refund_recorded=true` means the accounting record exists, but staff must still transfer the money manually through PayOS.
+- **Response:** `200` `{ "data": Admin OrderResource }` — includes `payment_method`, `user: {id, name, email}`, `items`, `shipping_address`, latest `payment: {id, gateway, status, amount, refunded_amount}|null`, customer `cancellation: {reason, refund_recorded, cancelled_at}|null`, and `timeline[]`. Each timeline item is an allow-listed projection of an order audit (`action, from_status, status, payment_status, carrier_name, tracking_number, reason, actor:{id,name}|null, occurred_at`); raw audit payloads are never serialized. A cancellation with `refund_recorded=true` means the accounting record exists, but staff must still transfer the money manually through PayOS.
 - **Errors:** `404 NOT_FOUND`
 
 #### `PATCH /api/admin/orders/{id}/status` — Transition order status
@@ -648,7 +654,7 @@ Requires `auth:sanctum` + permission `manage_vouchers`.
 - **Response:** `200` `{ "data": [VoucherResource], "meta": { "pagination": { "total", "page", "last_page", "per_page" } } }`
 
 #### `POST /api/admin/vouchers` — Create a voucher
-- **Request:** `code: string, required, max:50, unique` · `type: string, required, in:fixed,percentage` · `value: numeric, required, min:0` (`percentage` max `100`; `fixed` max `9,999,999,999.99`) · `max_discount: numeric, optional, min:0, max:9,999,999,999.99` · `min_order_value: numeric, optional, min:0` · `max_usage_total: integer, required, min:1` · `max_usage_per_user: integer, required, min:1` · `starts_at: date, optional` · `expires_at: date, optional, after_or_equal:starts_at` · `status: string, optional, in:active,inactive`
+- **Request:** `code: string, required, max:50, unique` · `type: string, required, in:fixed,percentage` · `value: numeric, required, min:0` (`percentage` max `100`; `fixed` max `9,999,999,999.99`) · `max_discount: numeric, optional, min:0, max:9,999,999,999.99` · `min_order_value: numeric, optional, min:0` · `max_usage_total: integer, required, min:1` · `max_usage_per_user: integer, required, min:1` · `starts_at: date, optional` · `expires_at: date, optional, after_or_equal:starts_at` · `status: string, optional, in:active,inactive` · `is_public`, `claim_required`, `stack_with_sale`: boolean, optional, default false.
 - **Response:** `201` `{ "data": VoucherResource }`
 - **Errors:** `422 VALIDATION_FAILED`
 
@@ -865,3 +871,28 @@ Vietnamese. `details` = optional context for the frontend. Canonical codes:
 ---
 
 Doc generated from commit `58b5418` on 2026-06-12.
+
+## Commerce-core contract update — 2026-08-21
+
+- Order status: `pending_confirmation|processing|shipped|delivered|delivery_failed|returned_to_store|cancelled` (legacy reader có thể còn gặp `pending_payment|paid` trong rollout).
+- Return/cancel effects: `delivery_failed -> returned_to_store` chỉ được xác nhận khi hàng đã về thực tế và sẽ restock đúng một lần. `returned_to_store -> cancelled` không restock lại, nhả voucher một lần; COD pending thành payment `failed/order_cancelled`, còn PayOS paid thành `refunded` và xuất hiện trong `manual_refunds` cho tới khi staff xác nhận đã chuyển tiền.
+- Payment status: `pending|paid|failed|refunded|partially_refunded|waived`. `OrderResource.payment` là nguồn thật của tiền; không suy payment từ order status.
+- `PATCH /api/admin/orders/{id}/status`: `{status, carrier_name?, tracking_number?}`; `carrier_name` bắt buộc khi shipped.
+- `POST /api/admin/orders/{id}/collect-cod`: `{collected_amount}`; atomically delivered+paid khi shipped COD thu đúng đủ.
+- Inventory: `POST /api/admin/variants/{id}/stock-adjustments` nhận `{operation,quantity_delta,reference?,reason,idempotency_key}`. `operation` là `stock_in|stock_out|inventory_gain|inventory_loss`; hai nghiệp vụ tăng bắt buộc delta dương, hai nghiệp vụ giảm bắt buộc delta âm. `reference` là mã phiếu/chứng từ tùy chọn. Ledger `GET .../stock-movements` trả cả `reference` và số dư physical/reserved trước–sau; cảnh báo dùng `GET /api/admin/inventory/low-stock?threshold=5`.
+- Inventory workbench đọc `GET /api/admin/inventory/variants?q=&threshold=5&low_stock_only=0|1&page=` để tìm toàn bộ SKU/tên sản phẩm/tên biến thể. `GET /api/admin/variants/{id}/stock-movements` nhận `type,date_from,date_to,reference,actor,page`; endpoint `/export` cùng path và cùng bộ lọc trả CSV UTF-8. Phiếu thành công còn ghi audit `inventory.adjusted` atomically.
+- Dashboard nhận `date_from`, `date_to`, `interval=day|week|month`; dùng object `finance`, `inventory`, `top_sellers`, `flash_sales` và `operations`. Bảng series là bằng chứng dữ liệu song song với biểu đồ/KPI; Flash Sale quota/allocation là snapshot hiện tại còn delivered revenue theo khoảng báo cáo.
+- Collections: `GET /api/collections`, `GET /api/collections/{slug}`; admin CRUD `/api/admin/collections` và options `/api/admin/collections/product-options`. `products` luôn theo vị trí staff đặt và chỉ chứa sản phẩm active ở public detail.
+
+#### `POST /api/orders/{id}/return-request` — Request a whole-order return after delivery
+- **Auth:** verified customer and order owner; staff forbidden.
+- **Body:** `{ "reason": "string, 10..1000" }`.
+- **Rules:** order must be `delivered` within the last 7 days. One request per order; retry is idempotent and does not overwrite the original reason. Initial status is `requested`; creating/approving never changes `orders.status`, inventory or payment automatically.
+- **Response:** `201` on create, `200` for an existing request; `{data:{id,order_id,status,reason,resolution_note,reviewed_at,created_at}}`.
+- **Order read model:** order list/detail also returns `return_policy:{window_days,eligible_until,can_request,ineligible_reason}`. `can_request` is server-authoritative; reasons are `already_requested|not_delivered|missing_delivery_evidence|window_expired|null`. FE must hide the create action when false and explain the reason instead of waiting for a rejected mutation.
+
+#### Return request triage (`manage_orders`)
+- `GET /api/admin/return-requests?status=requested|approved|rejected` lists requests with order/customer context.
+- `PATCH /api/admin/return-requests/{id}` accepts `{status:"approved"|"rejected", resolution_note:"string, 5..1000"}`. Only `requested` may transition; decision stores actor/time and `return_request.review` audit. Approval is authorization to coordinate return only, not proof that goods returned and not an automatic refund/restock.
+- Owner advances an approved request with `PATCH /api/return-requests/{id}/ship` and `{return_carrier,return_tracking_number}`. Admin then calls `PATCH /api/admin/return-requests/{id}/receive` with `{inspection_note,restock}`. Receive accepts only `in_transit`; `restock=true` writes one idempotent movement per variant using `return:{request_id}:restock:{variant_id}`. It does not refund money.
+- With permission `refund`, `POST /api/admin/return-requests/{id}/refund` accepts optional `{reason}` only from `received`, refunds the payment's remaining amount and transitions to `refund_pending`. `POST /api/admin/return-requests/{id}/complete` requires `{reference,note?}` after the external PayOS/COD payout, stores the same trace on payment and return, then transitions to `completed`. Retry cannot refund or complete twice; `orders.status` remains `delivered`.

@@ -7,6 +7,7 @@ namespace Tests\Feature\Order;
 use App\Models\Address;
 use App\Models\Cart;
 use App\Models\CartItem;
+use App\Models\Payment;
 use App\Models\ProductVariant;
 use App\Models\User;
 use App\Models\Voucher;
@@ -83,12 +84,12 @@ class CreateOrderTest extends TestCase
             ->assertJsonStructure([
                 'data' => ['id', 'status', 'subtotal', 'discount_amount', 'total', 'items', 'shipping_address', 'created_at'],
             ])
-            ->assertJsonPath('data.status', 'pending_payment')
+            ->assertJsonPath('data.status', 'pending_confirmation')
             ->assertJsonPath('data.total', 1000000);
 
         $this->assertDatabaseHas('orders', [
             'user_id' => $user->id,
-            'status' => 'pending_payment',
+            'status' => 'pending_confirmation',
             'total' => '1000000.00',
         ]);
 
@@ -96,7 +97,7 @@ class CreateOrderTest extends TestCase
         $this->assertDatabaseMissing('cart_items', ['cart_id' => $cart->id]);
     }
 
-    public function test_fully_discounted_payos_order_skips_gateway_and_commits_inventory(): void
+    public function test_fully_discounted_order_is_waived_and_waits_for_confirmation(): void
     {
         $user = User::factory()->verified()->create();
         $address = Address::factory()->create(['user_id' => $user->id]);
@@ -126,18 +127,25 @@ class CreateOrderTest extends TestCase
                 'voucher_code' => $voucher->code,
             ])
             ->assertCreated()
-            ->assertJsonPath('data.status', 'processing')
+            ->assertJsonPath('data.status', 'pending_confirmation')
             ->assertJsonPath('data.total', 0);
 
         $this->assertDatabaseHas('orders', [
             'id' => $response->json('data.id'),
-            'status' => 'processing',
+            'status' => 'pending_confirmation',
             'total' => '0.00',
         ]);
         $this->assertDatabaseHas('product_variants', [
             'id' => $variant->id,
-            'stock_quantity' => 9,
-            'reserved_quantity' => 0,
+            'stock_quantity' => 10,
+            'reserved_quantity' => 1,
+        ]);
+        $this->assertDatabaseHas('payments', [
+            'order_id' => $response->json('data.id'),
+            'gateway' => 'waived',
+            'status' => 'waived',
+            'amount' => '0.00',
+            'paid_amount' => '0.00',
         ]);
     }
 
@@ -426,7 +434,7 @@ class CreateOrderTest extends TestCase
         $user = User::factory()->verified()->create();
         $address = Address::factory()->create(['user_id' => $user->id]);
 
-        $this->actingAs($user)
+        $response = $this->actingAs($user)
             ->postJson('/api/orders', [
                 'address_id' => $address->id,
                 'source' => 'cart',
@@ -471,10 +479,10 @@ class CreateOrderTest extends TestCase
             ->postJson('/api/orders', ['address_id' => $address->id, 'source' => 'cart'])
             ->assertCreated()
             ->assertJsonPath('data.payment_method', 'payos')
-            ->assertJsonPath('data.status', 'pending_payment');
+            ->assertJsonPath('data.status', 'pending_confirmation');
     }
 
-    public function test_cod_order_is_confirmed_and_commits_inventory(): void
+    public function test_cod_order_waits_for_confirmation_and_reserves_inventory(): void
     {
         $user = User::factory()->verified()->create();
         $address = Address::factory()->create(['user_id' => $user->id]);
@@ -492,7 +500,7 @@ class CreateOrderTest extends TestCase
             'unit_price_snapshot' => $variant->price,
         ]);
 
-        $this->actingAs($user)
+        $response = $this->actingAs($user)
             ->postJson('/api/orders', [
                 'address_id' => $address->id,
                 'source' => 'cart',
@@ -500,14 +508,21 @@ class CreateOrderTest extends TestCase
             ])
             ->assertCreated()
             ->assertJsonPath('data.payment_method', 'cod')
-            ->assertJsonPath('data.status', 'processing');
+            ->assertJsonPath('data.status', 'pending_confirmation');
 
-        // COD commits inventory at placement: stock drops, reservation released.
+        // COD reserves at placement; confirmation is the commit boundary.
         $this->assertDatabaseHas('product_variants', [
             'id' => $variant->id,
-            'stock_quantity' => 8,
-            'reserved_quantity' => 0,
+            'stock_quantity' => 10,
+            'reserved_quantity' => 2,
         ]);
+
+        $payment = Payment::query()->where('order_id', $response->json('data.id'))->sole();
+        $this->assertSame('cod', $payment->gateway);
+        $this->assertSame('pending', $payment->status->value);
+        $this->assertSame('400000.00', $payment->amount);
+        $this->assertSame('0.00', $payment->paid_amount);
+        $this->assertNull($payment->gateway_transaction_id);
     }
 
     // ─── Response Shape ──────────────────────────────────────────────────────

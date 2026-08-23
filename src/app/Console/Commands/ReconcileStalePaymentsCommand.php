@@ -27,7 +27,14 @@ class ReconcileStalePaymentsCommand extends Command
         $now = now();
 
         $orders = Order::query()
-            ->where('status', OrderStatus::PendingPayment->value)
+            ->where(function ($query) {
+                $query->where('status', OrderStatus::PendingPayment->value)
+                    ->orWhere(function ($query) {
+                        $query->where('status', OrderStatus::PendingConfirmation->value)
+                            ->where('payment_method', 'payos')
+                            ->whereHas('latestPayment', fn ($payment) => $payment->where('status', 'pending'));
+                    });
+            })
             ->where('created_at', '<=', $now->copy()->subMinutes(self::STALE_AFTER_MINUTES))
             ->where('created_at', '>', $now->copy()->subMinutes(self::EXPIRES_AFTER_MINUTES))
             ->oldest('created_at')

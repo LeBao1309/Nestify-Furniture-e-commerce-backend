@@ -188,7 +188,9 @@ docker compose run --rm \
 ```
 
 The group forks two real PHP workers and verifies both cart quantity serialization and idempotent customer order
-cancellation. It is skipped rather than emulated when the active driver is not PostgreSQL or `pcntl` is unavailable.
+cancellation. Nó còn tranh chấp suất Flash Sale cuối cùng: đúng một checkout thắng, bên thua rollback sạch order,
+payment, inventory reservation và allocation. It is skipped rather than emulated when the active driver is not
+PostgreSQL or `pcntl` is unavailable.
 
 ---
 

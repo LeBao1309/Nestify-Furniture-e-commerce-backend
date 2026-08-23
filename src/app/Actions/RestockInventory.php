@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Actions;
 
+use App\Models\ProductVariant;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -16,11 +17,16 @@ use Illuminate\Support\Facades\DB;
  */
 class RestockInventory
 {
-    public function execute(int $variantId, int $quantity): void
+    use RecordsStockMovement;
+
+    public function execute(int $variantId, int $quantity, ?string $key = null, ?int $orderId = null, ?string $reason = null): void
     {
-        DB::update(
-            'UPDATE product_variants SET stock_quantity = stock_quantity + ? WHERE id = ?',
-            [$quantity, $variantId]
-        );
+        DB::transaction(function () use ($variantId, $quantity, $key, $orderId, $reason) {
+            if ($this->alreadyApplied($variantId, $key)) return;
+            $variant = ProductVariant::query()->lockForUpdate()->findOrFail($variantId);
+            $before = $variant->replicate(); $before->id = $variant->id;
+            $variant->increment('stock_quantity', $quantity); $variant->refresh();
+            $this->recordMovement($before, $variant, 'restock', $quantity, $key, $orderId, $reason);
+        });
     }
 }

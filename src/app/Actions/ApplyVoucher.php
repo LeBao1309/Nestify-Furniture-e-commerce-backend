@@ -20,7 +20,7 @@ class ApplyVoucher
      * inside the order-creation transaction. Previously this method incremented usage,
      * which meant every cart preview burned a voucher use.
      */
-    public function execute(string $code, float $subtotal, int $userId): array
+    public function execute(string $code, float $subtotal, int $userId, bool $containsSaleItems = false): array
     {
         $subtotalStr = number_format($subtotal, 2, '.', '');
 
@@ -43,15 +43,27 @@ class ApplyVoucher
         }
 
         if ($voucher->current_usage >= $voucher->max_usage_total) {
-            throw new VoucherExhaustedException();
+            throw new VoucherExhaustedException;
+        }
+
+        if ($voucher->starts_at && $voucher->starts_at->isFuture()) {
+            throw new VoucherNotApplicableException('Mã giảm giá chưa đến thời gian sử dụng.');
+        }
+
+        if ($voucher->claim_required && ! $voucher->claims()->where('user_id', $userId)->exists()) {
+            throw new VoucherNotApplicableException('Hãy lưu voucher vào ví trước khi sử dụng.');
+        }
+
+        if ($containsSaleItems && ! $voucher->stack_with_sale) {
+            throw new VoucherNotApplicableException('Voucher này không áp dụng cùng sản phẩm đang giảm giá.');
         }
 
         $discount = $this->calculateDiscount($voucher, $subtotalStr);
 
         return [
-            'voucher_id'      => $voucher->id,
+            'voucher_id' => $voucher->id,
             'discount_amount' => (float) $discount,
-            'final_total'     => max(0, $subtotal - (float) $discount),
+            'final_total' => max(0, $subtotal - (float) $discount),
         ];
     }
 
@@ -64,11 +76,13 @@ class ApplyVoucher
                     ? (string) $voucher->max_discount
                     : $discount;
             }
+
             return $discount;
         }
 
         // Fixed — never discount more than the subtotal
         $value = (string) $voucher->value;
+
         return bccomp($value, $subtotal, 2) > 0 ? $subtotal : $value;
     }
 }

@@ -141,6 +141,8 @@ Classic RBAC many-to-many. Một user nhiều role, một role nhiều permissio
 
 - `attributes` JSONB — faceted filter data: style, brand, wood_type, origin, warranty_years.
 - `search_vector` tsvector **GENERATED ALWAYS AS** — tự động update khi name/description thay đổi.
+- `is_featured` + nullable `featured_position` là metadata biên tập do staff quản lý; không thay thế ranking
+  best-seller theo order delivered và không serialize trong public `ProductResource`.
 - GIN index trên cả `attributes` và `search_vector`.
 
 ```sql
@@ -156,6 +158,8 @@ SELECT * FROM products WHERE attributes @> '{"brand": "IKEA", "wood_type": "Sồ
 - `sku` UNIQUE.
 - `attributes` JSONB — variant-defining: color, material, size, finish.
 - `stock_quantity` + `reserved_quantity` — CHECK constraint `reserved_quantity <= stock_quantity`.
+- `sale_price`, `sale_starts_at`, `sale_ends_at` — lịch giá ưu đãi nullable. Giá hiệu lực do server tính tại thời điểm đọc; sale chỉ active khi có `sale_price`, đã qua start (nếu có) và chưa qua end (nếu có). `sale_price` phải thấp hơn `price` ở API quản trị.
+- Flash Sale dùng thêm `flash_sale_enabled`, `flash_sale_stock`, `flash_sale_reserved_quantity`, `flash_sale_limit_per_order`. Bảng `flash_sale_allocations` có unique `(order_id, variant_id)` lưu quota đã cấp/released; bộ đếm variant chỉ thay đổi dưới row lock và được hoàn đúng một lần khi đơn hủy.
 - `model_3d_url` + `model_3d_key` — public URL và internal R2 object key của GLB đã bake, nullable.
 - Metadata xác nhận tỷ lệ thật: source bounds, axis map, reference dimension/axis/value, scale factor,
   width/height/depth cm và `model_scaled_at`. Tất cả nullable để variant legacy vẫn dùng được.
@@ -183,7 +187,7 @@ SELECT * FROM products WHERE attributes @> '{"brand": "IKEA", "wood_type": "Sồ
 
 - `carts.user_id` UNIQUE — 1 user 1 cart active.
 - `cart_items` UNIQUE `(cart_id, variant_id)` — cùng variant trong cart chỉ có 1 dòng, quantity cộng dồn.
-- `cart_items.unit_price_snapshot DECIMAL(12,2)` — giá variant tại thời điểm thêm vào giỏ. Dùng để hiển thị badge "Giá tăng" / "Giá giảm" so với giá hiện tại **và** là giá `OrderService::create` dùng tính subtotal/order-item snapshot; checkout hiện không đọc lại giá variant live. Stock vẫn được kiểm tra/reserve lại atomically lúc tạo order, nên price snapshot không đồng nghĩa giữ hàng.
+- `cart_items.unit_price_snapshot DECIMAL(12,2)` — giá hiệu lực do server ghi lúc thêm/tăng số lượng và tự reprice khi đọc giỏ/checkout. Vì vậy sale hết hạn không còn lưu lại trong đơn; `OrderService::create` dùng snapshot vừa được server làm mới để tính subtotal/order-item snapshot. Stock vẫn được kiểm tra/reserve lại atomically lúc tạo order, nên price snapshot không đồng nghĩa giữ hàng.
 
 Sau checkout: xóa `cart_items`, giữ `carts` record.
 
@@ -264,6 +268,7 @@ tự khôi phục, vì vậy cần backup trước khi chạy trên production. 
 - `value` — `DECIMAL(12,2)` để voucher fixed hỗ trợ số tiền nhiều triệu; khi `type=percentage`, API giới hạn tối đa `100`.
 - `max_discount` — ceiling cho percentage type, NULL cho fixed.
 - `current_usage` — counter, atomic UPDATE:
+- `is_public` mở chiến dịch thu thập; `claim_required` buộc customer phải lưu mã vào ví trước khi dùng; `stack_with_sale` quyết định voucher có được kết hợp với sản phẩm đang sale. Cả ba mặc định `false` để dữ liệu cũ giữ hành vi an toàn.
 
 ```sql
 UPDATE vouchers SET current_usage = current_usage + 1
@@ -275,6 +280,11 @@ WHERE id = ? AND current_usage < max_usage_total
 
 - Track per-user usage. Query `COUNT(*) WHERE voucher_id=? AND user_id=?` so với `max_usage_per_user`.
 - UNIQUE(`voucher_id`, `order_id`) — 1 voucher 1 lần cho 1 order.
+
+### `user_vouchers`
+
+- Ví voucher đã thu thập: `user_id`, `voucher_id`, `claimed_at`.
+- UNIQUE(`user_id`, `voucher_id`) làm thao tác claim idempotent; claim không đồng nghĩa consume lượt sử dụng.
 
 ---
 
@@ -372,3 +382,9 @@ LIMIT 10;
 
 Retention một năm và outbox cleanup 30 ngày là quyết định thiết kế nhưng chưa có implementation trong repo.
 Còn open: FTS Vietnamese dict — xem [`decisions-pending.md`](decisions-pending.md).
+
+## Manual collections — 2026-08-22
+
+`collections` lưu slug duy nhất, mô tả, trạng thái công khai/trang chủ và thứ tự merchandising. `collection_product` có primary key `(collection_id, product_id)` và unique `(collection_id, position)` để một sản phẩm/thứ tự không lặp trong cùng collection.
+
+`products.variant_options` giữ swatch tương thích ngược trong JSONB: `color` lưu hex; `surface` lưu `image_url` và loại vật liệu. Label vẫn là identity được `product_variants.attributes`/`options_key` tham chiếu.

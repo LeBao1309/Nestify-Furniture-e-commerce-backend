@@ -239,9 +239,10 @@ class ProductTest extends TestCase
         $vd = $this->makeVariant($archived, 4_000_000);
         $user = User::factory()->create();
 
-        $this->sell($user, $va, 2, OrderStatus::Paid);          // A: 2 + 3 = 5 units realised
+        $this->sell($user, $va, 2, OrderStatus::Paid);          // Legacy paid is not fulfilled and is excluded
         $this->sell($user, $va, 3, OrderStatus::Delivered);
-        $this->sell($user, $vb, 10, OrderStatus::Paid);         // B: 10 units → top seller
+        $this->sell($user, $vb, 10, OrderStatus::Delivered);    // B: 10 units → top seller
+        $this->sell($user, $vc, 99, OrderStatus::Shipped);      // In transit is not sold yet
         $this->sell($user, $vc, 4, OrderStatus::Cancelled);     // C: cancelled → not counted
         $this->sell($user, $vc, 1, OrderStatus::PendingPayment); // C: unpaid → not counted
         $this->sell($user, $vd, 20, OrderStatus::Delivered);    // archived → excluded
@@ -253,6 +254,23 @@ class ProductTest extends TestCase
             [$b->slug, $a->slug],
             array_column($response->json('data'), 'slug'),
         );
+    }
+
+    public function test_featured_products_are_staff_curated_ordered_and_active_only(): void
+    {
+        $cat = $this->createCategory(['slug' => 'featured-'.uniqid()]);
+        $second = $this->createProduct($cat, ['name' => 'Second', 'slug' => 'featured-second-'.uniqid(), 'is_featured' => true, 'featured_position' => 2]);
+        $first = $this->createProduct($cat, ['name' => 'First', 'slug' => 'featured-first-'.uniqid(), 'is_featured' => true, 'featured_position' => 1]);
+        $this->createProduct($cat, ['slug' => 'not-featured-'.uniqid(), 'is_featured' => false]);
+        $this->createProduct($cat, ['slug' => 'featured-archived-'.uniqid(), 'is_featured' => true, 'featured_position' => 0, 'status' => ProductStatus::Archived]);
+        $this->makeVariant($first, 1_000_000);
+        $this->makeVariant($second, 2_000_000);
+
+        $response = $this->getJson('/api/products/featured?limit=1');
+
+        $response->assertOk()->assertJsonCount(1, 'data');
+        $this->assertSame($first->slug, $response->json('data.0.slug'));
+        $this->assertArrayNotHasKey('is_featured', $response->json('data.0'));
     }
 
     public function test_best_sellers_returns_empty_when_no_realised_sales(): void

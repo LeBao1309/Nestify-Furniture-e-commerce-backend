@@ -14,7 +14,15 @@ class ProductVariantResource extends JsonResource
             'sku' => $this->sku,
             'name' => $this->name,
             'attributes' => $this->attributes,
-            'price' => (float) $this->price,
+            'price' => (float) $this->current_price,
+            'regular_price' => (float) $this->price,
+            'sale_price' => $this->is_on_sale ? (float) $this->sale_price : null,
+            'is_on_sale' => $this->is_on_sale,
+            'sale_starts_at' => $this->sale_starts_at?->toIso8601String(),
+            'sale_ends_at' => $this->sale_ends_at?->toIso8601String(),
+            'is_flash_sale' => $this->is_flash_sale,
+            'flash_sale_remaining' => $this->flash_sale_enabled ? $this->flash_sale_remaining : null,
+            'flash_sale_limit_per_order' => $this->flash_sale_enabled ? $this->flash_sale_limit_per_order : null,
             'available_stock' => $this->available_stock, // accessor: stock_quantity - reserved_quantity
             'model_3d_url' => $this->model_3d_url,
             // Public booleans communicate decision confidence without exposing

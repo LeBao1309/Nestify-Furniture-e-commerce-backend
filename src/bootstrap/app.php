@@ -2,8 +2,10 @@
 
 use App\Exceptions\AiServiceUnavailableException;
 use App\Exceptions\AiTokenBudgetExceededException;
+use App\Exceptions\CodAmountMismatchException;
 use App\Exceptions\DuplicateIdempotencyKeyException;
 use App\Exceptions\DuplicateReviewException;
+use App\Exceptions\FlashSaleUnavailableException;
 use App\Exceptions\ForbiddenException;
 use App\Exceptions\GatewayUnavailableException;
 use App\Exceptions\InactiveVariantException;
@@ -54,6 +56,12 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withExceptions(function (Exceptions $exceptions) {
         $exceptions->render(function (InsufficientStockException $e): JsonResponse {
             return response()->json(['error' => ['code' => 'INSUFFICIENT_STOCK', 'message' => $e->getMessage(), 'details' => $e->details()]], 409);
+        });
+        $exceptions->render(function (FlashSaleUnavailableException $e): JsonResponse {
+            return response()->json(['error' => ['code' => 'FLASH_SALE_UNAVAILABLE', 'message' => $e->getMessage(), 'details' => ['variant_id' => $e->variantId]]], 409);
+        });
+        $exceptions->render(function (CodAmountMismatchException $e): JsonResponse {
+            return response()->json(['error' => ['code' => 'COD_AMOUNT_MISMATCH', 'message' => $e->getMessage()]], 422);
         });
         $exceptions->render(function (InactiveVariantException $e): JsonResponse {
             return response()->json(['error' => ['code' => 'INACTIVE_VARIANT', 'message' => $e->getMessage()]], 409);

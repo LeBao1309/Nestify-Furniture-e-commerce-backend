@@ -41,8 +41,26 @@ class PaymentService
             // the active URL before responding so a retry returns it instead of
             // attempting to create a second link for the same orderCode.
             $lockedOrder = Order::query()->whereKey($order->id)->lockForUpdate()->firstOrFail();
+            $payment = Payment::query()
+                ->where('order_id', $lockedOrder->id)
+                ->latest('id')
+                ->lockForUpdate()
+                ->first();
 
-            if ($lockedOrder->status !== OrderStatus::PendingPayment) {
+            if (! $payment && in_array($lockedOrder->status, [OrderStatus::PendingPayment, OrderStatus::PendingConfirmation], true)) {
+                $payment = Payment::create([
+                    'order_id' => $lockedOrder->id,
+                    'gateway' => $dto->gateway,
+                    'gateway_transaction_id' => null,
+                    'status' => PaymentStatus::Pending,
+                    'amount' => $lockedOrder->total,
+                    'paid_amount' => 0,
+                ]);
+            }
+
+            if (! in_array($lockedOrder->status, [OrderStatus::PendingPayment, OrderStatus::PendingConfirmation], true)
+                || $payment?->gateway !== $dto->gateway
+                || $payment->status === PaymentStatus::Paid) {
                 throw new OrderAlreadyPaidException;
             }
 
@@ -67,6 +85,15 @@ class PaymentService
             $returnUrl = $this->returnUrlFor($lockedOrder);
             $session = $gateway->createSession($lockedOrder, $returnUrl);
             $expiresAt = now()->addMinutes(30);
+
+            if ($payment?->status === PaymentStatus::Failed) {
+                $payment->update([
+                    'status' => PaymentStatus::Pending,
+                    'terminal_reason' => null,
+                    'gateway_transaction_id' => null,
+                    'raw_response' => null,
+                ]);
+            }
 
             $lockedOrder->update([
                 'payment_url' => $session['payment_url'],
@@ -125,11 +152,15 @@ class PaymentService
      */
     public function reconcile(Order $order, string $gatewaySlug = 'payos'): array
     {
-        if ($order->status !== OrderStatus::PendingPayment) {
+        $payment = $order->latestPayment()->first();
+        if ($payment?->status === PaymentStatus::Paid) {
             return [
                 'order' => $order,
-                'payment_status' => $order->status === OrderStatus::Cancelled ? 'failed' : 'success',
+                'payment_status' => 'success',
             ];
+        }
+        if ($order->status === OrderStatus::Cancelled) {
+            return ['order' => $order, 'payment_status' => 'failed'];
         }
 
         $gateway = $this->registry->get($gatewaySlug);
@@ -190,22 +221,31 @@ class PaymentService
     private function recordTransaction(string $gatewaySlug, array $data, array $rawResponse): ?Order
     {
         return DB::transaction(function () use ($data, $gatewaySlug, $rawResponse) {
-            // createOrFirst() (used internally by firstOrCreate()) catches a
-            // database unique-constraint race and re-reads through the write
-            // connection. This makes concurrent webhook/reconcile inserts
-            // converge without exposing the losing request to a 500 response.
-            $payment = Payment::firstOrCreate(
-                ['gateway_transaction_id' => $data['transaction_id']],
-                [
-                    'order_id' => $data['order_id'],
-                    'gateway' => $gatewaySlug,
-                    'status' => $data['status'],
-                    'amount' => $data['amount'],
-                    'raw_response' => $rawResponse,
-                ],
-            );
+            // Every money transition takes locks in the same order. This is the
+            // cross-source boundary shared by webhook and reconcile.
+            $order = Order::query()->whereKey($data['order_id'])->lockForUpdate()->firstOrFail();
+            $payment = Payment::query()
+                ->where('order_id', $order->id)
+                ->latest('id')
+                ->lockForUpdate()
+                ->first();
 
-            if (! $payment->wasRecentlyCreated) {
+            if (bccomp((string) $data['amount'], (string) $order->total, 2) !== 0) {
+                Log::warning('[Payment] amount mismatch rejected', [
+                    'gateway' => $gatewaySlug,
+                    'order_id' => $order->id,
+                    'transaction_id' => $data['transaction_id'],
+                ]);
+                throw new PaymentSignatureInvalidException;
+            }
+
+            $duplicate = Payment::query()
+                ->where('gateway_transaction_id', $data['transaction_id'])
+                ->when($payment, fn ($query) => $query->where('id', '!=', $payment->id))
+                ->exists();
+
+            if ($duplicate || ($payment?->gateway_transaction_id === $data['transaction_id']
+                && $payment->status === PaymentStatus::Paid)) {
                 Log::info('[Payment] duplicate transaction ignored', [
                     'gateway' => $gatewaySlug,
                     'transaction_id' => $data['transaction_id'],
@@ -214,20 +254,63 @@ class PaymentService
                 return null;
             }
 
+            if (! $payment) {
+                // Compatibility for legacy orders created before checkout began
+                // creating a pending payment row.
+                $payment = Payment::create([
+                    'order_id' => $order->id,
+                    'gateway' => $gatewaySlug,
+                    'gateway_transaction_id' => null,
+                    'status' => PaymentStatus::Pending,
+                    'amount' => $order->total,
+                    'paid_amount' => 0,
+                ]);
+            }
+
+            if ($payment->gateway !== $gatewaySlug || $payment->status === PaymentStatus::Waived) {
+                throw new PaymentSignatureInvalidException;
+            }
+
             if ($data['status'] === 'success') {
-                $updated = Order::where('id', $data['order_id'])
-                    ->where('status', OrderStatus::PendingPayment->value)
-                    ->update(['status' => OrderStatus::Paid->value]);
+                if ($order->status === OrderStatus::Cancelled
+                    && $payment->status === PaymentStatus::Failed
+                    && $payment->terminal_reason === 'reservation_expired') {
+                    Log::critical('[Payment] late paid callback lost expiry race; manual reconciliation required', [
+                        'gateway' => $gatewaySlug,
+                        'order_id' => $order->id,
+                        'transaction_id' => $data['transaction_id'],
+                    ]);
+
+                    return null;
+                }
+
+                if ($payment->status === PaymentStatus::Paid) {
+                    return null;
+                }
+
+                $payment->update([
+                    'gateway_transaction_id' => $data['transaction_id'],
+                    'status' => PaymentStatus::Paid,
+                    'terminal_reason' => null,
+                    'paid_amount' => $payment->amount,
+                    'paid_at' => now(),
+                    'raw_response' => $rawResponse,
+                ]);
+
+                $updated = $order->status === OrderStatus::PendingPayment;
+                if ($updated) { // legacy orders only; new orders retain fulfillment state.
+                    $order->update(['status' => OrderStatus::Paid]);
+                }
 
                 // Only commit inventory on the transition we actually performed, so a
                 // late/duplicate success callback for an already-paid order can't
                 // double-decrement stock.
-                if ($updated > 0) {
-                    $order = Order::with('items')->find($data['order_id']);
+                if ($updated || $order->status === OrderStatus::PendingConfirmation) {
+                    $order->load('items');
 
                     foreach ($order->items as $item) {
                         if ($item->variant_id) {
-                            $this->commitInventory->execute($item->variant_id, $item->quantity);
+                            $this->commitInventory->execute($item->variant_id, $item->quantity, "order:{$order->id}:sale:{$item->variant_id}", $order->id, 'payment_paid');
                         }
                     }
 
@@ -237,10 +320,17 @@ class PaymentService
                 return null;
             }
 
+            if ($payment->status !== PaymentStatus::Paid) {
+                $payment->update([
+                    'gateway_transaction_id' => $data['transaction_id'],
+                    'status' => PaymentStatus::Failed,
+                    'terminal_reason' => 'gateway_failed',
+                    'raw_response' => $rawResponse,
+                ]);
+            }
+
             // Failed transaction: notify only while the order is still awaiting payment.
-            return Order::where('id', $data['order_id'])
-                ->where('status', OrderStatus::PendingPayment->value)
-                ->first();
+            return in_array($order->status, [OrderStatus::PendingPayment, OrderStatus::PendingConfirmation], true) ? $order : null;
         });
     }
 
@@ -268,7 +358,7 @@ class PaymentService
     public function refund(Order $order, float $amount, ?string $reason): Payment
     {
         $payment = Payment::where('order_id', $order->id)
-            ->whereIn('status', [PaymentStatus::Success, PaymentStatus::PartiallyRefunded])
+            ->whereIn('status', [PaymentStatus::Paid, PaymentStatus::PartiallyRefunded])
             ->latest()
             ->first();
 
@@ -306,6 +396,7 @@ class PaymentService
             $payment->update([
                 'refunded_amount' => $newRefundedAmount,
                 'status' => $newStatus,
+                'refunded_at' => now(),
             ]);
 
             // Full refund of a still-paid order ⇒ cancel it once, returning stock + voucher.
@@ -314,7 +405,7 @@ class PaymentService
 
                 foreach ($order->items as $item) {
                     if ($item->variant_id) {
-                        $this->restockInventory->execute($item->variant_id, $item->quantity);
+                        $this->restockInventory->execute($item->variant_id, $item->quantity, "order:{$order->id}:restock:{$item->variant_id}", $order->id, 'full_refund');
                     }
                 }
 
@@ -344,7 +435,6 @@ class PaymentService
         return DB::transaction(function () use ($order, $reference, $note) {
             $payment = Payment::query()
                 ->where('order_id', $order->id)
-                ->where('gateway', 'payos')
                 ->where('status', PaymentStatus::Refunded)
                 ->lockForUpdate()
                 ->latest()
@@ -396,16 +486,43 @@ class PaymentService
     public function recordCancellationRefund(Order $order, ?string $reason = null): ?Payment
     {
         $payment = Payment::where('order_id', $order->id)
-            ->whereIn('status', [PaymentStatus::Success, PaymentStatus::PartiallyRefunded])
+            ->lockForUpdate()
             ->latest()
             ->first();
 
         if (! $payment) {
-            return null; // COD / never paid online — no money to refund.
+            return null;
+        }
+
+        if ($payment->gateway === 'cod' && $payment->status === PaymentStatus::Pending) {
+            $payment->update([
+                'status' => PaymentStatus::Failed,
+                'terminal_reason' => 'order_cancelled',
+            ]);
+
+            AuditLog::create([
+                'user_id' => auth()->id(),
+                'action' => 'payment.cancelled',
+                'entity_type' => 'payment',
+                'entity_id' => $payment->id,
+                'old_values' => ['status' => PaymentStatus::Pending->value],
+                'new_values' => [
+                    'status' => PaymentStatus::Failed->value,
+                    'terminal_reason' => 'order_cancelled',
+                ],
+                'ip_address' => request()->ip(),
+            ]);
+
+            return null;
         }
 
         if ($payment->status === PaymentStatus::Refunded) {
             return $payment; // idempotent — already recorded.
+        }
+
+        if ($payment->gateway !== 'payos'
+            || ! in_array($payment->status, [PaymentStatus::Paid, PaymentStatus::PartiallyRefunded], true)) {
+            return null;
         }
 
         $oldRefundedAmount = (float) $payment->refunded_amount;
@@ -414,6 +531,7 @@ class PaymentService
         $payment->update([
             'refunded_amount' => (float) $payment->amount,
             'status' => PaymentStatus::Refunded,
+            'refunded_at' => now(),
         ]);
 
         AuditLog::create([
