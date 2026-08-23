@@ -20,6 +20,7 @@ class UpdateOrderStatusRequest extends FormRequest
             'status' => ['required', 'string', Rule::in(['processing', 'shipped', 'delivered', 'delivery_failed', 'returned_to_store', 'cancelled'])],
             'carrier_name' => ['nullable', 'required_if:status,shipped', 'string', 'max:100'],
             'tracking_number' => ['nullable', 'string', 'max:100'],
+            'reason' => ['nullable', 'string', 'max:500'],
         ];
     }
 }

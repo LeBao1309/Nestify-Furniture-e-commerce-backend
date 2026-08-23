@@ -37,6 +37,9 @@ class ProductVariantController extends Controller
             'sale_price' => ['nullable', 'numeric', 'min:0', 'lt:price'],
             'sale_starts_at' => ['nullable', 'date'],
             'sale_ends_at' => ['nullable', 'date', 'after:sale_starts_at'],
+            'flash_sale_enabled' => ['sometimes', 'boolean'],
+            'flash_sale_stock' => ['nullable', 'integer', 'min:1'],
+            'flash_sale_limit_per_order' => ['nullable', 'integer', 'min:1'],
             'model_3d_url' => ['nullable', 'string', 'url', 'max:500'],
         ]);
 
@@ -45,6 +48,12 @@ class ProductVariantController extends Controller
         if ($product && empty($product->variant_options) && empty($data['name'])) {
             throw ValidationException::withMessages([
                 'name' => 'Vui lòng nhập tên phiên bản.',
+            ]);
+        }
+        if (($data['flash_sale_enabled'] ?? false)
+            && (($data['sale_price'] ?? null) === null || empty($data['sale_starts_at']) || empty($data['sale_ends_at']) || ($data['flash_sale_stock'] ?? null) === null)) {
+            throw ValidationException::withMessages([
+                'flash_sale_enabled' => 'Flash Sale cần giá sale, thời gian bắt đầu/kết thúc và số lượng phân bổ.',
             ]);
         }
 
@@ -105,6 +114,9 @@ class ProductVariantController extends Controller
             'sale_price' => ['nullable', 'numeric', 'min:0'],
             'sale_starts_at' => ['nullable', 'date'],
             'sale_ends_at' => ['nullable', 'date'],
+            'flash_sale_enabled' => ['sometimes', 'boolean'],
+            'flash_sale_stock' => ['nullable', 'integer', 'min:1'],
+            'flash_sale_limit_per_order' => ['nullable', 'integer', 'min:1'],
             'model_3d_url' => ['nullable', 'string', 'url', 'max:500'],
             'is_active' => ['sometimes', 'boolean'],
         ]);
@@ -119,6 +131,16 @@ class ProductVariantController extends Controller
         $end = array_key_exists('sale_ends_at', $data) ? $data['sale_ends_at'] : $existing->sale_ends_at;
         if ($start && $end && Carbon::parse($end)->lessThanOrEqualTo(Carbon::parse($start))) {
             throw ValidationException::withMessages(['sale_ends_at' => 'Thời điểm kết thúc phải sau thời điểm bắt đầu.']);
+        }
+        $flashEnabled = (bool) ($data['flash_sale_enabled'] ?? $existing->flash_sale_enabled);
+        $flashStock = $data['flash_sale_stock'] ?? $existing->flash_sale_stock;
+        if ($flashEnabled && ($salePrice === null || ! $start || ! $end || $flashStock === null)) {
+            throw ValidationException::withMessages([
+                'flash_sale_enabled' => 'Flash Sale cần giá sale, thời gian bắt đầu/kết thúc và số lượng phân bổ.',
+            ]);
+        }
+        if ($flashStock !== null && (int) $flashStock < (int) $existing->flash_sale_reserved_quantity) {
+            throw ValidationException::withMessages(['flash_sale_stock' => 'Không thể giảm thấp hơn số lượng Flash Sale đã phân bổ.']);
         }
 
         try {

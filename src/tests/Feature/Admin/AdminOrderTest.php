@@ -11,6 +11,7 @@ use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\OrderShippingAddress;
 use App\Models\Payment;
+use App\Models\ProductVariant;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -20,13 +21,14 @@ class AdminOrderTest extends TestCase
     use RefreshDatabase;
 
     private User $admin;
+
     private User $customer;
 
     protected function setUp(): void
     {
         parent::setUp();
 
-        $this->admin    = $this->makeSuperAdmin();
+        $this->admin = $this->makeSuperAdmin();
         $this->customer = User::factory()->create();
     }
 
@@ -95,22 +97,50 @@ class AdminOrderTest extends TestCase
             ->assertJsonPath('data.0.status', 'paid');
     }
 
+    public function test_admin_can_filter_cod_receivable_from_dashboard_queue(): void
+    {
+        $cod = Order::factory()->create(['payment_method' => 'cod']);
+        Payment::create([
+            'order_id' => $cod->id,
+            'gateway' => 'cod',
+            'gateway_transaction_id' => 'cod-dashboard-filter',
+            'status' => PaymentStatus::Pending,
+            'amount' => $cod->total,
+        ]);
+        $payos = Order::factory()->create(['payment_method' => 'payos']);
+        Payment::create([
+            'order_id' => $payos->id,
+            'gateway' => 'payos',
+            'gateway_transaction_id' => 'payos-dashboard-filter',
+            'status' => PaymentStatus::Pending,
+            'amount' => $payos->total,
+        ]);
+
+        $this->actingAs($this->admin)
+            ->getJson('/api/admin/orders?payment_method=cod&payment_status=pending')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $cod->id)
+            ->assertJsonPath('data.0.payment.gateway', 'cod')
+            ->assertJsonPath('data.0.payment.status', 'pending');
+    }
+
     public function test_admin_can_show_order_detail(): void
     {
         $order = Order::factory()->paid()->create([
-            'user_id'        => $this->customer->id,
+            'user_id' => $this->customer->id,
             'payment_method' => 'payos',
         ]);
         OrderItem::factory()->create(['order_id' => $order->id]);
         OrderShippingAddress::create([
-            'order_id'       => $order->id,
+            'order_id' => $order->id,
             'recipient_name' => 'Bao Le',
-            'phone'          => '0901234567',
-            'address_line1'  => '123 Nguyen Hue',
-            'address_line2'  => null,
-            'city'           => 'Quan 1',
-            'province'       => 'TP. Ho Chi Minh',
-            'postal_code'    => '700000',
+            'phone' => '0901234567',
+            'address_line1' => '123 Nguyen Hue',
+            'address_line2' => null,
+            'city' => 'Quan 1',
+            'province' => 'TP. Ho Chi Minh',
+            'postal_code' => '700000',
         ]);
 
         $this->actingAs($this->admin)
@@ -129,26 +159,26 @@ class AdminOrderTest extends TestCase
     public function test_cancelled_order_detail_exposes_recorded_refund_and_customer_reason(): void
     {
         $order = Order::factory()->cancelled()->create([
-            'user_id'        => $this->customer->id,
+            'user_id' => $this->customer->id,
             'payment_method' => 'payos',
-            'total'          => '10000.00',
+            'total' => '10000.00',
         ]);
         $payment = Payment::create([
-            'order_id'               => $order->id,
-            'gateway'                => 'payos',
+            'order_id' => $order->id,
+            'gateway' => 'payos',
             'gateway_transaction_id' => 'tx-customer-cancel',
-            'status'                 => PaymentStatus::Refunded,
-            'amount'                 => '10000.00',
-            'refunded_amount'        => '10000.00',
-            'raw_response'           => [],
+            'status' => PaymentStatus::Refunded,
+            'amount' => '10000.00',
+            'refunded_amount' => '10000.00',
+            'raw_response' => [],
         ]);
         AuditLog::create([
-            'user_id'     => $this->customer->id,
-            'action'      => 'order.cancel',
+            'user_id' => $this->customer->id,
+            'action' => 'order.cancel',
             'entity_type' => 'order',
-            'entity_id'   => $order->id,
-            'old_values'  => ['status' => 'paid'],
-            'new_values'  => ['status' => 'cancelled', 'reason' => 'Không còn nhu cầu', 'refund_recorded' => true],
+            'entity_id' => $order->id,
+            'old_values' => ['status' => 'paid'],
+            'new_values' => ['status' => 'cancelled', 'reason' => 'Không còn nhu cầu', 'refund_recorded' => true],
         ]);
 
         $this->actingAs($this->admin)
@@ -179,15 +209,15 @@ class AdminOrderTest extends TestCase
     public function test_admin_partial_refund_records_payment_only(): void
     {
         // Real path: no gateway mock. A PARTIAL refund records money, order stays paid, no restock.
-        $order   = Order::factory()->paid()->create(['total' => '500000.00']);
+        $order = Order::factory()->paid()->create(['total' => '500000.00']);
         $payment = Payment::create([
-            'order_id'               => $order->id,
-            'gateway'                => 'payos',
+            'order_id' => $order->id,
+            'gateway' => 'payos',
             'gateway_transaction_id' => 'tx-1',
-            'status'                 => PaymentStatus::Paid,
-            'amount'                 => '500000.00',
-            'refunded_amount'        => '0.00',
-            'raw_response'           => [],
+            'status' => PaymentStatus::Paid,
+            'amount' => '500000.00',
+            'refunded_amount' => '0.00',
+            'raw_response' => [],
         ]);
 
         $this->actingAs($this->admin)
@@ -199,9 +229,9 @@ class AdminOrderTest extends TestCase
             ->assertJsonPath('data.refunded_amount', 200000);
 
         $this->assertDatabaseHas('payments', [
-            'id'              => $payment->id,
+            'id' => $payment->id,
             'refunded_amount' => 200000,
-            'status'          => 'partially_refunded',
+            'status' => 'partially_refunded',
         ]);
         // Partial refund must NOT cancel/restock the order.
         $this->assertDatabaseHas('orders', ['id' => $order->id, 'status' => OrderStatus::Paid->value]);
@@ -211,21 +241,21 @@ class AdminOrderTest extends TestCase
     public function test_admin_full_refund_cancels_order_and_restocks(): void
     {
         // Real path: a FULL refund cancels the order, restocking inventory + releasing voucher (single restock point).
-        $variant = \App\Models\ProductVariant::factory()->create(['stock_quantity' => 8]);
-        $order   = Order::factory()->paid()->create(['total' => '500000.00']);
-        \App\Models\OrderItem::factory()->create([
-            'order_id'   => $order->id,
+        $variant = ProductVariant::factory()->create(['stock_quantity' => 8]);
+        $order = Order::factory()->paid()->create(['total' => '500000.00']);
+        OrderItem::factory()->create([
+            'order_id' => $order->id,
             'variant_id' => $variant->id,
-            'quantity'   => 2,
+            'quantity' => 2,
         ]);
         $payment = Payment::create([
-            'order_id'               => $order->id,
-            'gateway'                => 'payos',
+            'order_id' => $order->id,
+            'gateway' => 'payos',
             'gateway_transaction_id' => 'tx-2',
-            'status'                 => PaymentStatus::Paid,
-            'amount'                 => '500000.00',
-            'refunded_amount'        => '0.00',
-            'raw_response'           => [],
+            'status' => PaymentStatus::Paid,
+            'amount' => '500000.00',
+            'refunded_amount' => '0.00',
+            'raw_response' => [],
         ]);
 
         $this->actingAs($this->admin)
@@ -235,7 +265,7 @@ class AdminOrderTest extends TestCase
             ->assertJsonPath('data.refunded_amount', 500000);
 
         $this->assertDatabaseHas('payments', [
-            'id'     => $payment->id,
+            'id' => $payment->id,
             'status' => 'refunded',
         ]);
         // Order cancelled and stock returned (8 + 2 = 10).
@@ -357,15 +387,15 @@ class AdminOrderTest extends TestCase
 
     public function test_refund_fails_when_amount_exceeds_payment(): void
     {
-        $order   = Order::factory()->paid()->create();
+        $order = Order::factory()->paid()->create();
         Payment::create([
-            'order_id'               => $order->id,
-            'gateway'                => 'payos',
+            'order_id' => $order->id,
+            'gateway' => 'payos',
             'gateway_transaction_id' => 'tx-2',
-            'status'                 => PaymentStatus::Paid,
-            'amount'                 => '100000.00',
-            'refunded_amount'        => '0.00',
-            'raw_response'           => [],
+            'status' => PaymentStatus::Paid,
+            'amount' => '100000.00',
+            'refunded_amount' => '0.00',
+            'raw_response' => [],
         ]);
 
         $this->actingAs($this->admin)

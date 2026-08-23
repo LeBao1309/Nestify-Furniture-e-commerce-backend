@@ -283,6 +283,7 @@ Category::root()->with(['asset', 'children.asset'])->get();
 **Actor:** Customer. **Entry:** `POST /cart/items`, `PATCH/DELETE /cart/items/{id}`, `GET /cart/available-vouchers`, `POST /cart/apply-voucher`.
 
 - Thêm/tăng variant trong cart → lưu **`unit_price_snapshot`** bằng giá hiệu lực server (`sale_price` trong window, ngược lại `price`). `GET /cart` và checkout reprice lại, nên sale hết hạn không bị giữ lại.
+- Với Flash Sale, cart chỉ cảnh báo theo quota hiện tại; checkout mới là correctness boundary. Transaction khóa variant, kiểm lại window/giá/quota/giới hạn mỗi đơn, tạo unique `flash_sale_allocations(order_id,variant_id)` rồi mới reserve kho. Hủy đơn đánh allocation `released` và giảm quota đã phân bổ đúng một lần.
 - **Voucher** (`ApplyVoucher` action): 2 loại percentage (có max cap) / fixed; có ngưỡng min order; giới hạn tổng lượt dùng toàn hệ thống + lượt/user; mã `claim_required` phải có trong `user_vouchers`; `stack_with_sale=false` chặn kết hợp với dòng đang sale.
 
 > **Phản biện:** Vì sao snapshot giá ở cart? Để minh bạch với khách khi giá biến động, nhưng không "khóa" giá (tránh lạm dụng). Chống race khi nhiều người dùng cùng voucher → atomic UPDATE lúc consume (xem §5).
@@ -830,7 +831,7 @@ Ownership: `$user->addresses()->findOrFail($addressId)`. Invariant: partial uniq
 `GET /admin/users` → `UserController::index` → `UserService::list(search?, type?, role?, perPage=20)`. Filter: `type=staff` (has non-customer role), `type=customer` (only customer role), `role=<name>` (narrow to role). Pagination offset 20/trang. Response: `UserResource` kèm roles.
 
 ### 11.5 Admin Dashboard
-`GET /admin/dashboard` (perm `view_dashboard`) → `DashboardController::index`. Aggregation queries: COUNT orders by status, SUM revenue (paid/processing/shipped/delivered), COUNT products/categories, COUNT customers, COUNT pending reviews. Dashboard tổng hợp payment PayOS `refunded` từ audit khách tự hủy nhưng chưa có `manual_refund_completed_at`. Sau khi chuyển tiền thật, admin gọi `POST /admin/orders/{id}/refund/complete` với mã tham chiếu; hệ thống lưu actor/time/reference/note, ghi audit và đóng reminder lũy đẳng.
+`GET /admin/dashboard` (perm `view_dashboard`) → `DashboardController::index`, nhận khoảng ngày và interval `day|week|month` tại boundary `Asia/Ho_Chi_Minh`. Tiền đã thu dùng `payments.paid_at`, hoàn tiền dùng `refunded_at`; COD pending chỉ vào khoản phải thu. `units_sold` và top seller chỉ cộng order `delivered` theo `delivered_at`. Inventory trả ảnh chụp on-hand/reserved/available hiện tại và aggregate movement vật lý (`stock_after-stock_before`) cùng reservation delta trong kỳ — không cộng mù `quantity_delta` vì reserve/release có nghĩa khác sale/restock. Dashboard tổng hợp payment PayOS `refunded` chưa hoàn tay; hoàn tất qua endpoint có mã tham chiếu và audit lũy đẳng. Mỗi operations queue link tới danh sách đơn có status/payment filter tương ứng.
 
 ### 11.6 Health Check (AD2)
 **Actor:** Admin (perm `view_health`). **Trigger:** Monitoring system polling.
@@ -1283,6 +1284,8 @@ Chia **không đều có chủ đích**: phần khó/chí mạng (transaction, w
 ## Cập nhật commerce core — 2026-08-21
 
 - `orders.status` chỉ biểu diễn fulfillment: `pending_confirmation -> processing -> shipped -> delivered`; giao thất bại đi qua `delivery_failed -> returned_to_store -> cancelled`. Không cho hủy trực tiếp sau `shipped`.
+- Xác nhận `returned_to_store` là điểm hàng thực tế quay về nên hệ thống restock và ghi stock movement ngay tại đây. Lần chuyển tiếp sang `cancelled` dùng cùng idempotency key nên không thể cộng kho lần hai; voucher chỉ được nhả một lần khi đơn kết thúc.
+- Khi hủy, COD còn `pending` chuyển `failed` với `terminal_reason=order_cancelled` và không tạo refund. PayOS đã thu tiền chuyển `refunded`, ghi đủ `refunded_amount/refunded_at`, audit `order.cancel` có `refund_recorded=true` và vào hàng đợi chuyển trả thủ công.
 - Mọi đơn đều có payment record độc lập: COD/PayOS bắt đầu `pending`, đơn 0 đồng là `waived`. COD chỉ chuyển `paid` cùng transaction xác nhận `delivered` khi số tiền thu khớp tuyệt đối.
 - PayOS webhook, reconcile và expiry đều khóa theo thứ tự order rồi payment. Webhook phải qua HMAC; scheduler reconcile stale chạy trước release quá hạn 30 phút.
 - Bốn action tồn kho cùng ghi `stock_movements` trong transaction, chống lặp bằng unique `(variant_id,idempotency_key)`. Điều chỉnh thủ công bắt buộc actor và reason.

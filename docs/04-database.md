@@ -159,6 +159,7 @@ SELECT * FROM products WHERE attributes @> '{"brand": "IKEA", "wood_type": "Sồ
 - `attributes` JSONB — variant-defining: color, material, size, finish.
 - `stock_quantity` + `reserved_quantity` — CHECK constraint `reserved_quantity <= stock_quantity`.
 - `sale_price`, `sale_starts_at`, `sale_ends_at` — lịch giá ưu đãi nullable. Giá hiệu lực do server tính tại thời điểm đọc; sale chỉ active khi có `sale_price`, đã qua start (nếu có) và chưa qua end (nếu có). `sale_price` phải thấp hơn `price` ở API quản trị.
+- Flash Sale dùng thêm `flash_sale_enabled`, `flash_sale_stock`, `flash_sale_reserved_quantity`, `flash_sale_limit_per_order`. Bảng `flash_sale_allocations` có unique `(order_id, variant_id)` lưu quota đã cấp/released; bộ đếm variant chỉ thay đổi dưới row lock và được hoàn đúng một lần khi đơn hủy.
 - `model_3d_url` + `model_3d_key` — public URL và internal R2 object key của GLB đã bake, nullable.
 - Metadata xác nhận tỷ lệ thật: source bounds, axis map, reference dimension/axis/value, scale factor,
   width/height/depth cm và `model_scaled_at`. Tất cả nullable để variant legacy vẫn dùng được.

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services;
 
 use App\Actions\ApplyVoucher;
+use App\Exceptions\FlashSaleUnavailableException;
 use App\Exceptions\InsufficientStockException;
 use App\Models\Cart;
 use App\Models\CartItem;
@@ -62,6 +63,11 @@ class CartService
             if ($variant->available_stock < $totalQuantity) {
                 throw new InsufficientStockException($variantId, $totalQuantity, $variant->available_stock);
             }
+            if ($variant->is_flash_sale
+                && ($totalQuantity > $variant->flash_sale_remaining
+                    || ($variant->flash_sale_limit_per_order !== null && $totalQuantity > $variant->flash_sale_limit_per_order))) {
+                throw new FlashSaleUnavailableException($variantId);
+            }
 
             if ($existingItem) {
                 $existingItem->update(array_filter([
@@ -101,6 +107,11 @@ class CartService
 
             if ($variant->available_stock < $quantity) {
                 throw new InsufficientStockException($item->variant_id, $quantity, $variant->available_stock);
+            }
+            if ($variant->is_flash_sale
+                && ($quantity > $variant->flash_sale_remaining
+                    || ($variant->flash_sale_limit_per_order !== null && $quantity > $variant->flash_sale_limit_per_order))) {
+                throw new FlashSaleUnavailableException($variant->id);
             }
 
             $item->update([

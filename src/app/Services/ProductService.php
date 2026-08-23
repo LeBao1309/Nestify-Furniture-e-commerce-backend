@@ -31,6 +31,7 @@ class ProductService
         $effectivePriceSql = 'CAST(CASE WHEN sale_price IS NOT NULL'
             .' AND (sale_starts_at IS NULL OR sale_starts_at <= ?)'
             .' AND (sale_ends_at IS NULL OR sale_ends_at > ?)'
+            .' AND (flash_sale_enabled = false OR flash_sale_reserved_quantity < flash_sale_stock)'
             .' THEN sale_price ELSE price END AS DECIMAL(18, 2))';
 
         $query = Product::active()

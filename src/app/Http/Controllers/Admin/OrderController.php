@@ -5,9 +5,9 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
-use App\Http\Requests\Admin\RefundRequest;
 use App\Http\Requests\Admin\CollectCodRequest;
 use App\Http\Requests\Admin\CompleteManualRefundRequest;
+use App\Http\Requests\Admin\RefundRequest;
 use App\Http\Requests\Admin\UpdateOrderStatusRequest;
 use App\Http\Resources\Admin\OrderResource;
 use App\Models\Order;
@@ -27,6 +27,9 @@ class OrderController extends Controller
     {
         $orders = Order::with(['user:id,name,email', 'items', 'latestPayment'])
             ->when($request->query('status'), fn ($q, $status) => $q->where('status', $status))
+            ->when($request->query('payment_method'), fn ($q, $method) => $q->where('payment_method', $method))
+            ->when($request->query('payment_status'), fn ($q, $status) => $q
+                ->whereHas('latestPayment', fn ($payment) => $payment->where('status', $status)))
             ->latest()
             ->paginate(20);
 
@@ -34,10 +37,10 @@ class OrderController extends Controller
             'data' => OrderResource::collection($orders->items()),
             'meta' => [
                 'pagination' => [
-                    'total'     => $orders->total(),
-                    'page'      => $orders->currentPage(),
+                    'total' => $orders->total(),
+                    'page' => $orders->currentPage(),
                     'last_page' => $orders->lastPage(),
-                    'per_page'  => $orders->perPage(),
+                    'per_page' => $orders->perPage(),
                 ],
             ],
         ]);
@@ -75,9 +78,9 @@ class OrderController extends Controller
         );
 
         return response()->json(['data' => [
-            'order_id'        => $order->id,
-            'payment_id'      => $payment->id,
-            'status'          => $payment->status->value,
+            'order_id' => $order->id,
+            'payment_id' => $payment->id,
+            'status' => $payment->status->value,
             'refunded_amount' => (float) $payment->refunded_amount,
         ]]);
     }

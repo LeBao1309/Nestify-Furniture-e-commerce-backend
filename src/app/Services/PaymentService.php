@@ -487,16 +487,43 @@ class PaymentService
     public function recordCancellationRefund(Order $order, ?string $reason = null): ?Payment
     {
         $payment = Payment::where('order_id', $order->id)
-            ->whereIn('status', [PaymentStatus::Paid, PaymentStatus::PartiallyRefunded])
+            ->lockForUpdate()
             ->latest()
             ->first();
 
         if (! $payment) {
-            return null; // COD / never paid online — no money to refund.
+            return null;
+        }
+
+        if ($payment->gateway === 'cod' && $payment->status === PaymentStatus::Pending) {
+            $payment->update([
+                'status' => PaymentStatus::Failed,
+                'terminal_reason' => 'order_cancelled',
+            ]);
+
+            AuditLog::create([
+                'user_id' => auth()->id(),
+                'action' => 'payment.cancelled',
+                'entity_type' => 'payment',
+                'entity_id' => $payment->id,
+                'old_values' => ['status' => PaymentStatus::Pending->value],
+                'new_values' => [
+                    'status' => PaymentStatus::Failed->value,
+                    'terminal_reason' => 'order_cancelled',
+                ],
+                'ip_address' => request()->ip(),
+            ]);
+
+            return null;
         }
 
         if ($payment->status === PaymentStatus::Refunded) {
             return $payment; // idempotent — already recorded.
+        }
+
+        if ($payment->gateway !== 'payos'
+            || ! in_array($payment->status, [PaymentStatus::Paid, PaymentStatus::PartiallyRefunded], true)) {
+            return null;
         }
 
         $oldRefundedAmount = (float) $payment->refunded_amount;

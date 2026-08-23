@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Actions\AllocateFlashSale;
 use App\Actions\ApplyVoucher;
 use App\Actions\CommitInventory;
 use App\Actions\ConsumeVoucher;
+use App\Actions\ReleaseFlashSale;
 use App\Actions\ReleaseInventory;
 use App\Actions\ReleaseVoucher;
 use App\Actions\ReserveInventory;
@@ -36,11 +38,13 @@ class OrderService
     public function __construct(
         private readonly CartService $cartService,
         private readonly ReserveInventory $reserveInventory,
+        private readonly AllocateFlashSale $allocateFlashSale,
         private readonly ApplyVoucher $applyVoucher,
         private readonly ConsumeVoucher $consumeVoucher,
         private readonly ReleaseVoucher $releaseVoucher,
         private readonly SnapshotOrderData $snapshotOrder,
         private readonly ReleaseInventory $releaseInventory,
+        private readonly ReleaseFlashSale $releaseFlashSale,
         private readonly RestockInventory $restockInventory,
         private readonly CommitInventory $commitInventory,
         private readonly PaymentService $paymentService,
@@ -150,6 +154,12 @@ class OrderService
             ]);
 
             foreach ($cart->items as $item) {
+                $this->allocateFlashSale->execute(
+                    $order->id,
+                    $item->variant_id,
+                    $item->quantity,
+                    (string) $item->unit_price_snapshot,
+                );
                 $this->reserveInventory->execute(
                     $item->variant_id,
                     $item->quantity,
@@ -260,6 +270,8 @@ class OrderService
                 continue;
             }
 
+            $this->releaseFlashSale->execute($order->id, $item->variant_id);
+
             if ($committed) {
                 $this->restockInventory->execute($item->variant_id, $item->quantity, "order:{$order->id}:restock:{$item->variant_id}", $order->id, 'order_cancelled');
             } else {
@@ -356,11 +368,26 @@ class OrderService
                 throw new InvalidOrderTransitionException($currentStatus, $newStatus);
             }
 
+            // Physical stock becomes available again as soon as staff confirms the
+            // failed shipment is back at the store. The movement key is shared with
+            // cancellation so the later terminal transition cannot restock twice.
+            if ($newStatus === OrderStatus::ReturnedToStore->value) {
+                $order->loadMissing('items');
+                foreach ($order->items as $item) {
+                    if ($item->variant_id) {
+                        $this->restockInventory->execute($item->variant_id, $item->quantity, "order:{$order->id}:restock:{$item->variant_id}", $order->id, 'returned_to_store');
+                    }
+                }
+            }
+
             // Cancelling must unwind inventory + voucher, just like owner cancel()
             // and the expiry sweep — otherwise reserved/sold stock leaks and voucher
             // capacity stays burned.
             if ($newStatus === OrderStatus::Cancelled->value) {
                 $this->reverseOrderHolds($order);
+                $refund = $this->paymentService->recordCancellationRefund($order, $metadata['reason'] ?? null);
+            } else {
+                $refund = null;
             }
 
             $timestamps = match ($newStatus) {
@@ -378,13 +405,16 @@ class OrderService
 
             AuditLog::create([
                 'user_id' => auth()->id(),
-                'action' => 'order.status_transition',
+                'action' => $newStatus === OrderStatus::Cancelled->value ? 'order.cancel' : 'order.status_transition',
                 'entity_type' => 'order',
                 'entity_id' => $order->id,
                 'old_values' => ['status' => $currentStatus],
                 'new_values' => ['status' => $newStatus] + ($newStatus === OrderStatus::Shipped->value ? [
                     'carrier_name' => $metadata['carrier_name'] ?? null,
                     'tracking_number' => $metadata['tracking_number'] ?? null,
+                ] : []) + ($newStatus === OrderStatus::Cancelled->value ? [
+                    'reason' => $metadata['reason'] ?? null,
+                    'refund_recorded' => $refund !== null,
                 ] : []),
                 'ip_address' => request()->ip(),
             ]);

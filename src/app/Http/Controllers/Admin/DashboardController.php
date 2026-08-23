@@ -10,28 +10,41 @@ use App\Enums\ProductStatus;
 use App\Enums\ReviewStatus;
 use App\Http\Controllers\Controller;
 use App\Models\Order;
+use App\Models\OrderItem;
 use App\Models\Payment;
 use App\Models\Product;
+use App\Models\ProductVariant;
 use App\Models\Review;
+use App\Models\StockMovement;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 final class DashboardController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
-        $interval = $request->string('interval', 'day')->toString();
-        abort_unless(in_array($interval, ['day', 'week', 'month'], true), 422, 'Khoảng gom nhóm không hợp lệ.');
+        $filters = $request->validate([
+            'date_from' => ['nullable', 'date_format:Y-m-d'],
+            'date_to' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:date_from'],
+            'interval' => ['nullable', 'in:day,week,month'],
+        ]);
+        $interval = $filters['interval'] ?? 'day';
         $timezone = 'Asia/Ho_Chi_Minh';
-        $to = $request->filled('date_to')
-            ? Carbon::parse($request->string('date_to')->toString(), $timezone)->endOfDay()
+        $to = isset($filters['date_to'])
+            ? Carbon::parse($filters['date_to'], $timezone)->endOfDay()
             : now($timezone)->endOfDay();
-        $from = $request->filled('date_from')
-            ? Carbon::parse($request->string('date_from')->toString(), $timezone)->startOfDay()
+        $from = isset($filters['date_from'])
+            ? Carbon::parse($filters['date_from'], $timezone)->startOfDay()
             : $to->copy()->startOfMonth();
-        abort_if($from->gt($to), 422, 'Khoảng thời gian báo cáo không hợp lệ.');
+        if ($from->diffInDays($to) > 366) {
+            throw ValidationException::withMessages([
+                'date_from' => 'Khoảng báo cáo tối đa là 366 ngày.',
+            ]);
+        }
 
         $ordersByStatus = Order::query()
             ->selectRaw('status, count(*) as total')
@@ -66,11 +79,16 @@ final class DashboardController extends Controller
             ->whereBetween('created_at', [$from->copy()->utc(), $to->copy()->utc()])
             ->where('status', '!=', OrderStatus::Cancelled)
             ->sum('total');
-        $unitsSold = (int) \App\Models\OrderItem::query()
+        $unitsSold = (int) OrderItem::query()
             ->whereHas('order', fn ($query) => $query
                 ->where('status', OrderStatus::Delivered)
                 ->whereBetween('delivered_at', [$from->copy()->utc(), $to->copy()->utc()]))
             ->sum('quantity');
+        $periodOrderCounts = Order::query()
+            ->whereBetween('created_at', [$from->copy()->utc(), $to->copy()->utc()])
+            ->selectRaw('status, count(*) as total')
+            ->groupBy('status')
+            ->pluck('total', 'status');
         $bucketKey = static function (Carbon $date) use ($interval, $timezone): string {
             $local = $date->copy()->timezone($timezone);
 
@@ -81,12 +99,12 @@ final class DashboardController extends Controller
             };
         };
         $series = [];
-        foreach ((clone $paidPayments)->get(['paid_amount', 'paid_at']) as $payment) {
+        foreach ((clone $paidPayments)->cursor() as $payment) {
             $key = $bucketKey($payment->paid_at);
             $series[$key] ??= ['period' => $key, 'cash_collected' => 0.0, 'refunds' => 0.0, 'net_revenue' => 0.0];
             $series[$key]['cash_collected'] += (float) $payment->paid_amount;
         }
-        foreach ((clone $refundedPayments)->get(['refunded_amount', 'refunded_at']) as $payment) {
+        foreach ((clone $refundedPayments)->cursor() as $payment) {
             $key = $bucketKey($payment->refunded_at);
             $series[$key] ??= ['period' => $key, 'cash_collected' => 0.0, 'refunds' => 0.0, 'net_revenue' => 0.0];
             $series[$key]['refunds'] += (float) $payment->refunded_amount;
@@ -98,19 +116,75 @@ final class DashboardController extends Controller
             return $row;
         }, $series));
 
+        $inventoryTotals = ProductVariant::query()
+            ->selectRaw('COALESCE(SUM(stock_quantity), 0) as on_hand')
+            ->selectRaw('COALESCE(SUM(reserved_quantity), 0) as reserved')
+            ->selectRaw('COALESCE(SUM(stock_quantity - reserved_quantity), 0) as available')
+            ->first();
+        $movementSeries = [];
+        $movementTotals = ['stock_in' => 0, 'stock_out' => 0, 'reserved_in' => 0, 'reserved_out' => 0];
+        $movements = StockMovement::query()
+            ->whereBetween('created_at', [$from->copy()->utc(), $to->copy()->utc()])
+            ->cursor();
+        foreach ($movements as $movement) {
+            $key = $bucketKey($movement->created_at);
+            $movementSeries[$key] ??= [
+                'period' => $key,
+                'stock_in' => 0,
+                'stock_out' => 0,
+                'reserved_in' => 0,
+                'reserved_out' => 0,
+            ];
+            $stockDelta = $movement->stock_after - $movement->stock_before;
+            $reservedDelta = $movement->reserved_after - $movement->reserved_before;
+            $stockKey = $stockDelta >= 0 ? 'stock_in' : 'stock_out';
+            $reservedKey = $reservedDelta >= 0 ? 'reserved_in' : 'reserved_out';
+            $movementSeries[$key][$stockKey] += abs($stockDelta);
+            $movementSeries[$key][$reservedKey] += abs($reservedDelta);
+            $movementTotals[$stockKey] += abs($stockDelta);
+            $movementTotals[$reservedKey] += abs($reservedDelta);
+        }
+        ksort($movementSeries);
+
+        $topSellers = DB::table('order_items')
+            ->join('orders', 'orders.id', '=', 'order_items.order_id')
+            ->join('product_variants', 'product_variants.id', '=', 'order_items.variant_id')
+            ->join('products', 'products.id', '=', 'product_variants.product_id')
+            ->where('orders.status', OrderStatus::Delivered->value)
+            ->whereBetween('orders.delivered_at', [$from->copy()->utc(), $to->copy()->utc()])
+            ->groupBy('products.id', 'products.name', 'products.slug')
+            ->select(
+                'products.id',
+                'products.name',
+                'products.slug',
+                DB::raw('SUM(order_items.quantity) as units_sold'),
+                DB::raw('SUM(order_items.quantity * order_items.unit_price) as delivered_value'),
+            )
+            ->orderByDesc('units_sold')
+            ->orderBy('products.id')
+            ->limit(10)
+            ->get()
+            ->map(fn ($row) => [
+                'id' => (int) $row->id,
+                'name' => $row->name,
+                'slug' => $row->slug,
+                'units_sold' => (int) $row->units_sold,
+                'delivered_value' => (float) $row->delivered_value,
+            ]);
+
         return response()->json([
             'data' => [
                 'orders' => [
-                    'total'           => (int) $ordersByStatus->sum(),
+                    'total' => (int) $ordersByStatus->sum(),
                     'pending_confirmation' => (int) ($ordersByStatus[OrderStatus::PendingConfirmation->value] ?? 0),
                     'pending_payment' => (int) ($ordersByStatus[OrderStatus::PendingPayment->value] ?? 0),
-                    'paid'            => (int) ($ordersByStatus[OrderStatus::Paid->value] ?? 0),
-                    'processing'      => (int) ($ordersByStatus[OrderStatus::Processing->value] ?? 0),
-                    'shipped'         => (int) ($ordersByStatus[OrderStatus::Shipped->value] ?? 0),
-                    'delivered'       => (int) ($ordersByStatus[OrderStatus::Delivered->value] ?? 0),
+                    'paid' => (int) ($ordersByStatus[OrderStatus::Paid->value] ?? 0),
+                    'processing' => (int) ($ordersByStatus[OrderStatus::Processing->value] ?? 0),
+                    'shipped' => (int) ($ordersByStatus[OrderStatus::Shipped->value] ?? 0),
+                    'delivered' => (int) ($ordersByStatus[OrderStatus::Delivered->value] ?? 0),
                     'delivery_failed' => (int) ($ordersByStatus[OrderStatus::DeliveryFailed->value] ?? 0),
                     'returned_to_store' => (int) ($ordersByStatus[OrderStatus::ReturnedToStore->value] ?? 0),
-                    'cancelled'       => (int) ($ordersByStatus[OrderStatus::Cancelled->value] ?? 0),
+                    'cancelled' => (int) ($ordersByStatus[OrderStatus::Cancelled->value] ?? 0),
                 ],
                 'revenue' => $cashCollected - $refunds,
                 'finance' => [
@@ -124,30 +198,43 @@ final class DashboardController extends Controller
                     'net_revenue' => $cashCollected - $refunds,
                     'cod_receivable' => $codReceivable,
                     'units_sold' => $unitsSold,
+                    'orders_placed' => (int) $periodOrderCounts->sum(),
+                    'orders_delivered' => Order::query()->where('status', OrderStatus::Delivered)
+                        ->whereBetween('delivered_at', [$from->copy()->utc(), $to->copy()->utc()])->count(),
                     'series' => $series,
                 ],
+                'inventory' => [
+                    'on_hand' => (int) $inventoryTotals->on_hand,
+                    'reserved' => (int) $inventoryTotals->reserved,
+                    'available' => (int) $inventoryTotals->available,
+                    'out_of_stock' => ProductVariant::query()->whereRaw('(stock_quantity - reserved_quantity) <= 0')->count(),
+                    'low_stock' => ProductVariant::query()->whereRaw('(stock_quantity - reserved_quantity) BETWEEN 1 AND 5')->count(),
+                    ...$movementTotals,
+                    'series' => array_values($movementSeries),
+                ],
+                'top_sellers' => $topSellers,
                 'operations' => [
                     'pending_confirmation' => (int) ($ordersByStatus[OrderStatus::PendingConfirmation->value] ?? 0),
                     'processing' => (int) ($ordersByStatus[OrderStatus::Processing->value] ?? 0),
                     'shipped' => (int) ($ordersByStatus[OrderStatus::Shipped->value] ?? 0),
                     'delivery_failed' => (int) ($ordersByStatus[OrderStatus::DeliveryFailed->value] ?? 0),
                     'cod_receivable_count' => Payment::query()->where('gateway', 'cod')->where('status', PaymentStatus::Pending)->count(),
-                    'low_stock' => \App\Models\ProductVariant::query()->whereRaw('(stock_quantity - reserved_quantity) <= 5')->count(),
+                    'low_stock' => ProductVariant::query()->whereRaw('(stock_quantity - reserved_quantity) <= 5')->count(),
                 ],
                 'catalog' => [
-                    'products'        => (int) Product::count(),
+                    'products' => (int) Product::count(),
                     'active_products' => (int) Product::where('status', ProductStatus::Active)->count(),
                 ],
-                'customers'       => (int) User::count(),
+                'customers' => (int) User::count(),
                 'pending_reviews' => (int) Review::where('status', ReviewStatus::Pending)->count(),
-                'manual_refunds'  => [
-                    'count'        => (clone $manualRefundQuery)->count(),
+                'manual_refunds' => [
+                    'count' => (clone $manualRefundQuery)->count(),
                     'total_amount' => (float) (clone $manualRefundQuery)->sum('refunded_amount'),
-                    'orders'       => $recentManualRefunds->map(fn (Payment $payment) => [
-                        'id'           => $payment->order->id,
+                    'orders' => $recentManualRefunds->map(fn (Payment $payment) => [
+                        'id' => $payment->order->id,
                         'order_number' => $payment->order->order_number,
-                        'amount'       => (float) $payment->refunded_amount,
-                        'reason'       => $payment->order->cancellationAudit?->new_values['reason'] ?? null,
+                        'amount' => (float) $payment->refunded_amount,
+                        'reason' => $payment->order->cancellationAudit?->new_values['reason'] ?? null,
                         'cancelled_at' => $payment->order->cancellationAudit?->created_at?->toIso8601String(),
                     ])->values(),
                 ],
