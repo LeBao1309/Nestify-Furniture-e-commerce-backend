@@ -17,6 +17,7 @@ use App\Models\Refund;
 use App\Models\Review;
 use App\Models\StockMovement;
 use App\Models\User;
+use App\Models\Voucher;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Tests\TestCase;
@@ -203,11 +204,14 @@ class AdminDashboardTest extends TestCase
             ->assertJsonPath('data.finance.refunds', 50000)
             ->assertJsonPath('data.finance.net_collected_cash', 70000)
             ->assertJsonPath('data.finance.net_revenue', 70000)
-            ->assertJsonPath('data.finance.cod_receivable', 300000);
+            ->assertJsonPath('data.finance.cod_receivable', 300000)
+            ->assertJsonPath('data.business_insights.payment_mix.payos.amount', 120000)
+            ->assertJsonPath('data.business_insights.payment_mix.payos.payments_count', 1);
     }
 
     public function test_dashboard_reports_inventory_movements_and_delivered_top_sellers_for_period(): void
     {
+        $slowProduct = Product::factory()->create(['name' => 'Tủ chưa bán']);
         $product = Product::factory()->create(['name' => 'Ghế bán chạy']);
         $variant = ProductVariant::factory()->for($product)->create([
             'stock_quantity' => 8,
@@ -244,7 +248,40 @@ class AdminDashboardTest extends TestCase
             ->assertJsonPath('data.top_sellers.0.name', 'Ghế bán chạy')
             ->assertJsonPath('data.top_sellers.0.units_sold', 3)
             ->assertJsonPath('data.top_sellers.0.delivered_value', 600000)
+            ->assertJsonPath('data.business_insights.bottom_sellers.0.id', $slowProduct->id)
+            ->assertJsonPath('data.business_insights.bottom_sellers.0.units_sold', 0)
+            ->assertJsonPath('data.business_insights.inventory_leaders.0.id', $product->id)
+            ->assertJsonPath('data.business_insights.steady_sellers.0.id', $product->id)
             ->assertJsonPath('data.finance.units_sold', 3);
+    }
+
+    public function test_dashboard_ranks_vouchers_and_customers_for_campaign_decisions(): void
+    {
+        $admin = $this->makeSuperAdmin();
+        $customer = User::factory()->create(['name' => 'Khách mua nhiều']);
+        $popular = Voucher::factory()->create(['code' => 'POPULAR']);
+        $unused = Voucher::factory()->create(['code' => 'UNUSED']);
+
+        foreach ([300000, 200000] as $index => $total) {
+            Order::factory()->delivered()->for($customer)->create([
+                'voucher_id' => $popular->id,
+                'voucher_code' => $popular->code,
+                'discount_amount' => 50000,
+                'total' => $total,
+                'delivered_at' => now(),
+                'created_at' => now(),
+            ]);
+        }
+
+        $this->actingAs($admin)->getJson('/api/admin/dashboard')
+            ->assertOk()
+            ->assertJsonPath('data.business_insights.vouchers_most_used.0.code', 'POPULAR')
+            ->assertJsonPath('data.business_insights.vouchers_most_used.0.orders_count', 2)
+            ->assertJsonPath('data.business_insights.vouchers_least_used.0.code', 'UNUSED')
+            ->assertJsonPath('data.business_insights.vouchers_least_used.0.orders_count', 0)
+            ->assertJsonPath('data.business_insights.top_customers.0.name', 'Khách mua nhiều')
+            ->assertJsonPath('data.business_insights.top_customers.0.delivered_value', 500000)
+            ->assertJsonPath('data.business_insights.top_customers.0.voucher_orders', 2);
     }
 
     public function test_refund_reporting_keeps_each_transfer_in_its_own_period(): void

@@ -19,7 +19,11 @@ class ChatbotController extends Controller
     {
         $dto = ChatMessageDTO::fromRequest($request);
 
-        $result = $this->service->chat($dto->message, $request->user(), $dto->history);
+        // The route is public, but a valid bearer token may still identify a customer.
+        // Never trust a client-provided user id; Sanctum is the only optional identity source.
+        $user = $request->user('sanctum');
+        $guestKey = 'guest:'.hash('sha256', (string) $request->ip());
+        $result = $this->service->chat($dto->message, $user, $dto->history, $guestKey);
 
         return response()->json(['data' => $result]);
     }
