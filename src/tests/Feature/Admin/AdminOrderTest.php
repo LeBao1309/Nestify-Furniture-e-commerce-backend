@@ -97,6 +97,69 @@ class AdminOrderTest extends TestCase
             ]);
     }
 
+    public function test_admin_order_list_is_limited_to_twelve_rows_per_page(): void
+    {
+        Order::factory()->count(13)->create();
+
+        $this->actingAs($this->admin)
+            ->getJson('/api/admin/orders')
+            ->assertOk()
+            ->assertJsonCount(12, 'data')
+            ->assertJsonPath('meta.pagination.per_page', 12)
+            ->assertJsonPath('meta.pagination.last_page', 2);
+    }
+
+    public function test_admin_order_resource_exposes_the_order_time_voucher_code_snapshot(): void
+    {
+        $order = Order::factory()->create([
+            'voucher_code' => 'NESTIFY100',
+            'discount_amount' => '100000.00',
+        ]);
+
+        $this->actingAs($this->admin)
+            ->getJson('/api/admin/orders')
+            ->assertOk()
+            ->assertJsonPath('data.0.id', $order->id)
+            ->assertJsonPath('data.0.voucher_code', 'NESTIFY100')
+            ->assertJsonPath('data.0.discount_amount', 100000);
+    }
+
+    public function test_admin_can_use_the_closed_operational_group_and_see_failure_reason(): void
+    {
+        $failed = Order::factory()->create(['status' => OrderStatus::DeliveryFailed]);
+        Order::factory()->create(['status' => OrderStatus::ReturnedToStore]);
+        Order::factory()->cancelled()->create();
+        Order::factory()->create(['status' => OrderStatus::Processing]);
+        AuditLog::create([
+            'user_id' => $this->admin->id,
+            'action' => 'order.status_transition',
+            'entity_type' => 'order',
+            'entity_id' => $failed->id,
+            'old_values' => ['status' => 'shipped'],
+            'new_values' => ['status' => 'delivery_failed', 'reason' => 'Khách từ chối nhận hàng'],
+        ]);
+
+        $this->actingAs($this->admin)
+            ->getJson('/api/admin/orders?status_group=closed')
+            ->assertOk()
+            ->assertJsonCount(3, 'data')
+            ->assertJsonFragment([
+                'id' => $failed->id,
+                'delivery_failure_reason' => 'Khách từ chối nhận hàng',
+            ]);
+    }
+
+    public function test_delivery_failure_requires_an_operational_reason(): void
+    {
+        $order = Order::factory()->create(['status' => OrderStatus::Shipped]);
+
+        $this->actingAs($this->admin)
+            ->patchJson("/api/admin/orders/{$order->id}/status", ['status' => 'delivery_failed'])
+            ->assertUnprocessable()
+            ->assertJsonPath('error.code', 'VALIDATION_FAILED')
+            ->assertJsonStructure(['error' => ['details' => ['fields' => ['reason']]]]);
+    }
+
     public function test_admin_can_filter_orders_by_status(): void
     {
         Order::factory()->paid()->create();
@@ -135,6 +198,32 @@ class AdminOrderTest extends TestCase
             ->assertJsonPath('data.0.id', $cod->id)
             ->assertJsonPath('data.0.payment.gateway', 'cod')
             ->assertJsonPath('data.0.payment.status', 'pending');
+    }
+
+    public function test_payos_pending_queue_excludes_cancelled_legacy_orders_but_keeps_them_discoverable(): void
+    {
+        $active = Order::factory()->create(['status' => OrderStatus::PendingConfirmation, 'payment_method' => 'payos']);
+        $legacy = Order::factory()->cancelled()->create(['payment_method' => 'payos']);
+        foreach ([$active, $legacy] as $order) {
+            Payment::create([
+                'order_id' => $order->id,
+                'gateway' => 'payos',
+                'status' => PaymentStatus::Pending,
+                'amount' => $order->total,
+            ]);
+        }
+
+        $this->actingAs($this->admin)
+            ->getJson('/api/admin/orders?payment_method=payos&payment_status=pending&payment_queue=payos_pending_actionable')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $active->id);
+
+        $this->actingAs($this->admin)
+            ->getJson('/api/admin/orders?payment_method=payos&payment_status=pending&payment_queue=legacy_cancelled_pending')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $legacy->id);
     }
 
     public function test_admin_can_show_order_detail(): void

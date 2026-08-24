@@ -22,6 +22,84 @@ class ReconcileStalePaymentsCommandTest extends TestCase
 
     private const STATUS_ENDPOINT = 'https://api-merchant.payos.vn/v2/payment-requests/*';
 
+    public function test_legacy_cancelled_pending_payment_is_closed_only_after_payos_reports_failure(): void
+    {
+        $order = Order::factory()->create([
+            'status' => OrderStatus::Cancelled,
+            'payment_method' => 'payos',
+            'total' => '500000.00',
+            'created_at' => now()->subDays(2),
+        ]);
+        $payment = Payment::create([
+            'order_id' => $order->id,
+            'gateway' => 'payos',
+            'status' => PaymentStatus::Pending,
+            'amount' => $order->total,
+        ]);
+        Http::fake([
+            self::STATUS_ENDPOINT => Http::response([
+                'code' => '00',
+                'data' => [
+                    'orderCode' => $order->id,
+                    'amount' => (int) $order->total,
+                    'amountPaid' => 0,
+                    'status' => 'CANCELLED',
+                    'paymentLinkId' => 'plink-legacy-cancelled',
+                    'transactions' => [],
+                ],
+            ]),
+        ]);
+
+        $this->artisan('payments:reconcile-stale')->assertSuccessful();
+
+        $this->assertSame(OrderStatus::Cancelled, $order->fresh()->status);
+        $this->assertSame(PaymentStatus::Failed, $payment->fresh()->status);
+        $this->assertSame('gateway_failed', $payment->fresh()->terminal_reason);
+        $this->assertNotNull($payment->fresh()->reconciled_at);
+        $this->assertDatabaseCount('payment_events', 0);
+    }
+
+    public function test_legacy_cancelled_pending_payment_becomes_a_repairable_exception_when_payos_reports_paid(): void
+    {
+        $order = Order::factory()->create([
+            'status' => OrderStatus::Cancelled,
+            'payment_method' => 'payos',
+            'total' => '500000.00',
+            'created_at' => now()->subDays(2),
+        ]);
+        Payment::create([
+            'order_id' => $order->id,
+            'gateway' => 'payos',
+            'status' => PaymentStatus::Pending,
+            'amount' => $order->total,
+        ]);
+        Http::fake([
+            self::STATUS_ENDPOINT => Http::response([
+                'code' => '00',
+                'data' => [
+                    'orderCode' => $order->id,
+                    'amount' => (int) $order->total,
+                    'amountPaid' => (int) $order->total,
+                    'status' => 'PAID',
+                    'paymentLinkId' => 'plink-legacy-paid',
+                    'transactions' => [['reference' => 'FT-LEGACY-PAID', 'amount' => (int) $order->total, 'code' => '00']],
+                ],
+            ]),
+        ]);
+
+        $this->artisan('payments:reconcile-stale')->assertSuccessful();
+        $this->artisan('payments:reconcile-stale')->assertSuccessful();
+
+        $this->assertSame(OrderStatus::Cancelled, $order->fresh()->status);
+        $this->assertDatabaseCount('payment_events', 1);
+        $this->assertDatabaseCount('payment_exceptions', 1);
+        $this->assertDatabaseHas('payment_exceptions', [
+            'order_id' => $order->id,
+            'type' => 'PAID_AFTER_CANCELLATION',
+            'status' => 'open',
+        ]);
+    }
+
     public function test_stale_paid_order_is_reconciled_once_and_cannot_be_cancelled_by_expiry_sweep(): void
     {
         $user = User::factory()->verified()->create();

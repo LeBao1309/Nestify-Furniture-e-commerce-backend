@@ -98,7 +98,7 @@ class AdminCancelReversalTest extends TestCase
         $admin = $this->makeSuperAdmin();
 
         $this->actingAs($admin)
-            ->patchJson("/api/admin/orders/{$order->id}/status", ['status' => 'delivery_failed'])
+            ->patchJson("/api/admin/orders/{$order->id}/status", ['status' => 'delivery_failed', 'reason' => 'Khách từ chối nhận hàng'])
             ->assertOk();
         $this->assertSame(7, $variant->fresh()->stock_quantity);
 

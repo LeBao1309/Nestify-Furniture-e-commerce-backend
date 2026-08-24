@@ -66,10 +66,13 @@ class PaymentService
                     'expires_at' => $lockedOrder->payment_session_expires_at->toIso8601String(),
                 ]];
             }
+
             return ['order' => $lockedOrder->fresh(), 'payment_id' => $payment->id];
         }, 3);
 
-        if (isset($prepared['cached'])) return $prepared['cached'];
+        if (isset($prepared['cached'])) {
+            return $prepared['cached'];
+        }
 
         $preparedOrder = $prepared['order'];
         $gateway = $this->registry->get($dto->gateway);
@@ -82,7 +85,9 @@ class PaymentService
             $session = $gateway->createSession($preparedOrder, $this->returnUrlFor($preparedOrder));
         } catch (GatewayUnavailableException $e) {
             $session = $gateway->recoverSession($preparedOrder);
-            if ($session === null) throw $e;
+            if ($session === null) {
+                throw $e;
+            }
         }
 
         return DB::transaction(function () use ($preparedOrder, $prepared, $dto, $session) {
@@ -104,6 +109,7 @@ class PaymentService
             ]);
             $expiresAt = now()->addMinutes(30);
             $lockedOrder->update(['payment_url' => $session['payment_url'], 'payment_session_expires_at' => $expiresAt]);
+
             return ['payment_url' => $session['payment_url'], 'gateway' => $dto->gateway, 'expires_at' => $expiresAt->toIso8601String()];
         }, 3);
     }
@@ -176,7 +182,14 @@ class PaymentService
                 'payment_url' => null,
                 'payment_session_expires_at' => null,
             ]);
-            $payment?->update(['reconciled_at' => now()]);
+            $payment?->update([
+                'status' => PaymentStatus::Failed,
+                'terminal_reason' => 'gateway_failed',
+                'gateway_order_code' => $data['order_code'],
+                'gateway_payment_link_id' => $data['payment_link_id'] ?: null,
+                'reconciled_at' => now(),
+                'raw_response' => ['source' => 'reconcile', 'status' => $data['status']],
+            ]);
 
             return [
                 'order' => $order->fresh(['items', 'shippingAddress']),
@@ -393,5 +406,4 @@ class PaymentService
             ? OrderPaid::dispatch($order)
             : PaymentFailed::dispatch($order);
     }
-
 }

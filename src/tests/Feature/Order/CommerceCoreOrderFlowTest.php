@@ -71,6 +71,27 @@ class CommerceCoreOrderFlowTest extends TestCase
         $this->assertSame(PaymentStatus::Pending, $payment->fresh()->status);
     }
 
+    public function test_legacy_delivered_cod_pending_can_be_collected_without_reopening_fulfillment(): void
+    {
+        [$order, $payment] = $this->codOrder(OrderStatus::Delivered, committed: true);
+        $deliveredAt = now()->subDay();
+        $order->update(['delivered_at' => $deliveredAt]);
+
+        $this->actingAs($this->staff)
+            ->postJson("/api/admin/orders/{$order->id}/collect-cod", ['collected_amount' => 400000])
+            ->assertOk()
+            ->assertJsonPath('data.status', 'delivered')
+            ->assertJsonPath('data.payment.status', 'paid');
+
+        $this->assertSame($deliveredAt->toDateTimeString(), $order->fresh()->delivered_at->toDateTimeString());
+        $this->assertSame(PaymentStatus::Paid, $payment->fresh()->status);
+        $this->assertDatabaseHas('audit_logs', [
+            'entity_type' => 'order',
+            'entity_id' => $order->id,
+            'action' => 'order.cod_collected',
+        ]);
+    }
+
     public function test_shipped_cannot_cancel_until_failed_delivery_returns_to_store(): void
     {
         [$order, , $variant] = $this->codOrder(OrderStatus::Shipped, committed: true);
@@ -81,7 +102,7 @@ class CommerceCoreOrderFlowTest extends TestCase
 
         foreach (['delivery_failed', 'returned_to_store', 'cancelled'] as $status) {
             $this->actingAs($this->staff)
-                ->patchJson("/api/admin/orders/{$order->id}/status", ['status' => $status])
+                ->patchJson("/api/admin/orders/{$order->id}/status", ['status' => $status] + ($status === 'delivery_failed' ? ['reason' => 'Khách từ chối nhận hàng'] : []))
                 ->assertOk()
                 ->assertJsonPath('data.status', $status);
         }

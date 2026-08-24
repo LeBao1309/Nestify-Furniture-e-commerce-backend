@@ -77,6 +77,10 @@ class VoucherUsageTest extends TestCase
             'voucher_id' => $voucher->id,
             'user_id' => $user->id,
         ]);
+        $this->assertDatabaseHas('orders', [
+            'voucher_id' => $voucher->id,
+            'voucher_code' => $voucher->code,
+        ]);
     }
 
     public function test_per_user_limit_is_enforced(): void
