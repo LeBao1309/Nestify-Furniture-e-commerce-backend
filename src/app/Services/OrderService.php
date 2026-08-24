@@ -182,7 +182,7 @@ class OrderService
             $this->cartService->clearAfterCheckout($cart);
 
             return $order->load(['items', 'shippingAddress', 'latestPayment']);
-        });
+        }, 3);
     }
 
     /**
@@ -243,7 +243,7 @@ class OrderService
             DB::afterCommit(fn () => OrderCancelledByCustomer::dispatch($order, $refund !== null));
 
             return $order->fresh();
-        });
+        }, 3);
     }
 
     /**
@@ -420,7 +420,7 @@ class OrderService
             ]);
 
             return $order->fresh(['items', 'shippingAddress', 'latestPayment']);
-        });
+        }, 3);
     }
 
     public function confirmCodDeliveryAndCollect(Order $order, string $collectedAmount): Order
@@ -469,6 +469,6 @@ class OrderService
             ]);
 
             return $order->fresh(['items', 'shippingAddress', 'latestPayment']);
-        });
+        }, 3);
     }
 }

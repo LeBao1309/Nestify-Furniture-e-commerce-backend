@@ -311,6 +311,41 @@ class AdminOrderTest extends TestCase
             ->assertConflict()->assertJsonPath('error.code', 'REFUND_IDEMPOTENCY_CONFLICT');
     }
 
+    public function test_manual_refund_failure_unknown_outcome_and_retry_transitions_are_safe(): void
+    {
+        $order = Order::factory()->cancelled()->create(['user_id' => $this->customer->id, 'total' => '100000.00']);
+        $payment = Payment::create([
+            'order_id' => $order->id, 'gateway' => 'payos', 'status' => PaymentStatus::Refunded,
+            'amount' => '100000.00', 'paid_amount' => '100000.00', 'refunded_amount' => '100000.00',
+        ]);
+        $refund = Refund::create([
+            'order_id' => $order->id, 'payment_id' => $payment->id, 'amount' => '100000.00',
+            'currency' => 'VND', 'status' => RefundStatus::Requested, 'reason' => 'Hoàn toàn bộ',
+            'idempotency_key' => 'transition-test', 'request_fingerprint' => hash('sha256', 'transition-test'),
+            'requested_at' => now(),
+        ]);
+
+        $this->actingAs($this->admin)->postJson("/api/admin/refunds/{$refund->id}/processing")
+            ->assertOk()->assertJsonPath('data.status', 'processing');
+        $this->actingAs($this->admin)->postJson("/api/admin/refunds/{$refund->id}/failed", ['failure_reason' => 'Ngân hàng từ chối'])
+            ->assertOk()->assertJsonPath('data.status', 'failed');
+        $this->assertDatabaseHas('refunds', ['id' => $refund->id, 'failed_by' => $this->admin->id, 'failure_reason' => 'Ngân hàng từ chối']);
+
+        $this->actingAs($this->admin)->postJson("/api/admin/refunds/{$refund->id}/processing")
+            ->assertOk()->assertJsonPath('data.status', 'processing');
+        $this->actingAs($this->admin)->postJson("/api/admin/refunds/{$refund->id}/needs-review", [
+            'note' => 'Đã gửi lệnh nhưng chưa nhận được kết quả', 'external_reference' => 'BANK-UNKNOWN-1',
+        ])->assertOk()->assertJsonPath('data.status', 'needs_review');
+
+        $this->actingAs($this->admin)->postJson("/api/admin/refunds/{$refund->id}/processing")
+            ->assertConflict()->assertJsonPath('error.code', 'REFUND_STATE_CONFLICT');
+        $this->actingAs($this->admin)->postJson("/api/admin/orders/{$order->id}/refund/complete", [
+            'reference' => 'BANK-CONFIRMED-1',
+        ])->assertOk()->assertJsonPath('data.status', 'succeeded');
+        $this->actingAs($this->admin)->postJson("/api/admin/refunds/{$refund->id}/processing")
+            ->assertConflict()->assertJsonPath('error.code', 'REFUND_STATE_CONFLICT');
+    }
+
     // ── Authentication ────────────────────────────────────────────────────────
 
     public function test_guest_cannot_list_orders(): void

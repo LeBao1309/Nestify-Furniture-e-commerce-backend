@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Tests\Feature\Concurrency;
 
 use App\Actions\ConsumeVoucher;
+use App\Actions\CommitInventory;
+use App\Actions\ReleaseVoucher;
 use App\DTOs\OrderCreateDTO;
 use App\Enums\OrderStatus;
 use App\Enums\PaymentStatus;
@@ -213,6 +215,37 @@ class CommerceConcurrencyTest extends TestCase
         $this->assertSame('100000.00', (string) DB::table('refunds')->sum('amount'));
     }
 
+    public function test_refund_capacity_serializes_sixty_plus_sixty_and_allows_forty_plus_sixty(): void
+    {
+        foreach ([[60000, 60000, [0, 2]], [40000, 60000, [0, 0]]] as [$first, $second, $expected]) {
+            $order = Order::factory()->create(['status' => OrderStatus::PendingConfirmation, 'total' => '100000.00']);
+            $payment = Payment::create([
+                'order_id' => $order->id, 'gateway' => 'payos', 'status' => PaymentStatus::Paid,
+                'amount' => '100000.00', 'paid_amount' => '100000.00',
+            ]);
+            $amounts = [$first, $second];
+
+            $statuses = $this->runInParallel(2, function (int $worker) use ($order, $payment, $amounts): int {
+                try {
+                    DB::transaction(function () use ($worker, $order, $payment, $amounts): void {
+                        $lockedOrder = Order::query()->whereKey($order->id)->lockForUpdate()->firstOrFail();
+                        $lockedPayment = Payment::query()->whereKey($payment->id)->lockForUpdate()->firstOrFail();
+                        $method = new \ReflectionMethod(RefundService::class, 'reserveRefund');
+                        $method->invoke(app(RefundService::class), $lockedOrder, $lockedPayment, (string) $amounts[$worker], 'capacity race', "capacity-{$order->id}-{$worker}", null, 'return');
+                    }, 3);
+                    return 0;
+                } catch (RefundConflictException) {
+                    return 2;
+                }
+            });
+
+            sort($statuses);
+            sort($expected);
+            $this->assertSame($expected, $statuses);
+            $this->assertLessThanOrEqual(100000, (int) DB::table('refunds')->where('payment_id', $payment->id)->sum('amount'));
+        }
+    }
+
     public function test_parallel_distinct_orders_cannot_exceed_per_user_voucher_quota(): void
     {
         $user = User::factory()->create();
@@ -234,6 +267,44 @@ class CommerceConcurrencyTest extends TestCase
         $this->assertDatabaseCount('voucher_usages', 1);
         $this->assertDatabaseHas('voucher_user_counters', ['voucher_id' => $voucher->id, 'user_id' => $user->id, 'used_count' => 1]);
         $this->assertSame(1, $voucher->fresh()->current_usage);
+    }
+
+    public function test_parallel_duplicate_stock_commit_is_an_idempotent_success(): void
+    {
+        $variant = ProductVariant::factory()->create(['stock_quantity' => 5, 'reserved_quantity' => 2]);
+
+        $statuses = $this->runInParallel(2, function () use ($variant): int {
+            app(CommitInventory::class)->execute($variant->id, 2, 'commit:duplicate:'.$variant->id);
+            return 0;
+        });
+
+        $this->assertSame([0, 0], $statuses);
+        $this->assertDatabaseHas('product_variants', ['id' => $variant->id, 'stock_quantity' => 3, 'reserved_quantity' => 0]);
+        $this->assertSame(1, DB::table('stock_movements')->where('idempotency_key', 'commit:duplicate:'.$variant->id)->count());
+    }
+
+    public function test_voucher_consume_and_release_use_one_lock_order_and_converge(): void
+    {
+        $user = User::factory()->create();
+        $voucher = Voucher::factory()->create(['max_usage_per_user' => 2, 'max_usage_total' => 10, 'current_usage' => 1]);
+        $oldOrder = Order::factory()->create(['user_id' => $user->id, 'voucher_id' => $voucher->id]);
+        $newOrder = Order::factory()->create(['user_id' => $user->id]);
+        DB::table('voucher_user_counters')->insert(['voucher_id' => $voucher->id, 'user_id' => $user->id, 'used_count' => 1, 'created_at' => now(), 'updated_at' => now()]);
+        DB::table('voucher_usages')->insert(['voucher_id' => $voucher->id, 'user_id' => $user->id, 'order_id' => $oldOrder->id, 'created_at' => now(), 'updated_at' => now()]);
+
+        $statuses = $this->runInParallel(2, function (int $worker) use ($voucher, $user, $oldOrder, $newOrder): int {
+            DB::transaction(function () use ($worker, $voucher, $user, $oldOrder, $newOrder): void {
+                if ($worker === 0) app(ConsumeVoucher::class)->execute($voucher->id, $user->id, $newOrder->id);
+                else app(ReleaseVoucher::class)->execute($voucher->id, $oldOrder->id);
+            }, 3);
+            return 0;
+        });
+
+        $this->assertSame([0, 0], $statuses);
+        $this->assertDatabaseHas('voucher_user_counters', ['voucher_id' => $voucher->id, 'user_id' => $user->id, 'used_count' => 1]);
+        $this->assertSame(1, $voucher->fresh()->current_usage);
+        $this->assertDatabaseHas('voucher_usages', ['order_id' => $newOrder->id]);
+        $this->assertDatabaseMissing('voucher_usages', ['order_id' => $oldOrder->id]);
     }
 
     /**

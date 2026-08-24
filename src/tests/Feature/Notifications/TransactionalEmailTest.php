@@ -39,7 +39,13 @@ class TransactionalEmailTest extends TestCase
     private function payosPayload(int $orderId, string $code): array
     {
         // PayOS posts a nested envelope; the signature is over the inner `data` object.
-        $data = ['amount' => 500000, 'code' => $code, 'orderCode' => $orderId];
+        $data = [
+            'amount' => 500000,
+            'code' => $code,
+            'orderCode' => $orderId,
+            'paymentLinkId' => 'plink-email-'.$orderId,
+            'reference' => 'FT-EMAIL-'.$orderId.'-'.$code,
+        ];
         ksort($data);
         $signed = collect($data)->map(fn ($v, $k) => "{$k}={$v}")->implode('&');
 

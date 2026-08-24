@@ -48,7 +48,8 @@ class CreatePaymentSessionTest extends TestCase
             )
             ->willReturn([
                 'payment_url' => 'https://pay.payos.vn/web/test123',
-                'transaction_id' => (string) $this->order->id,
+                'order_code' => $this->order->id,
+                'payment_link_id' => 'plink_test123',
             ]);
 
         $registry = new PaymentGatewayRegistry;
@@ -75,7 +76,8 @@ class CreatePaymentSessionTest extends TestCase
             ->method('createSession')
             ->willReturn([
                 'payment_url' => 'https://pay.payos.vn/web/retry-safe',
-                'transaction_id' => (string) $this->order->id,
+                'order_code' => $this->order->id,
+                'payment_link_id' => 'plink_retry',
             ]);
 
         $registry = new PaymentGatewayRegistry;
@@ -110,7 +112,8 @@ class CreatePaymentSessionTest extends TestCase
         $mockGateway->expects($this->once())->method('createSession')->willThrowException(new GatewayUnavailableException('payos'));
         $mockGateway->expects($this->once())->method('recoverSession')->willReturn([
             'payment_url' => 'https://pay.payos.vn/web/recovered',
-            'transaction_id' => (string) $this->order->id,
+            'order_code' => $this->order->id,
+            'payment_link_id' => 'plink_recovered',
         ]);
         $registry = new PaymentGatewayRegistry;
         $registry->register($mockGateway);
@@ -160,7 +163,8 @@ class CreatePaymentSessionTest extends TestCase
         $mockGateway->method('slug')->willReturn('payos');
         $mockGateway->method('createSession')->willReturn([
             'payment_url' => 'https://pay.payos.vn/web/server-owned-return',
-            'transaction_id' => (string) $this->order->id,
+            'order_code' => $this->order->id,
+            'payment_link_id' => 'plink_server_return',
         ]);
         $registry = new PaymentGatewayRegistry;
         $registry->register($mockGateway);
@@ -179,7 +183,8 @@ class CreatePaymentSessionTest extends TestCase
         $mockGateway->method('slug')->willReturn('payos');
         $mockGateway->method('createSession')->willReturn([
             'payment_url' => 'https://pay.payos.vn/web/ignored-client-return',
-            'transaction_id' => (string) $this->order->id,
+            'order_code' => $this->order->id,
+            'payment_link_id' => 'plink_ignore_return',
         ]);
         $registry = new PaymentGatewayRegistry;
         $registry->register($mockGateway);
@@ -240,7 +245,8 @@ class CreatePaymentSessionTest extends TestCase
         $mockGateway->method('slug')->willReturn('payos');
         $mockGateway->method('createSession')->willReturn([
             'payment_url' => 'https://pay.payos.vn/web/abc',
-            'transaction_id' => (string) $this->order->id,
+            'order_code' => $this->order->id,
+            'payment_link_id' => 'plink_response',
         ]);
 
         $registry = new PaymentGatewayRegistry;

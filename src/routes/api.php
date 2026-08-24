@@ -207,6 +207,10 @@ Route::prefix('admin')->middleware(['auth:sanctum'])->group(function () {
     Route::middleware('check.permission:refund')->group(function () {
         Route::post('orders/{id}/refund', [AdminOrderController::class, 'refund']);
         Route::post('orders/{id}/refund/complete', [AdminOrderController::class, 'completeManualRefund']);
+        Route::post('refunds/{refund}/processing', [AdminOrderController::class, 'startRefund']);
+        Route::post('refunds/{refund}/failed', [AdminOrderController::class, 'failRefund']);
+        Route::post('refunds/{refund}/needs-review', [AdminOrderController::class, 'reviewRefund']);
+        Route::post('refunds/{refund}/cancel', [AdminOrderController::class, 'cancelRefund']);
         Route::post('return-requests/{id}/refund', [AdminReturnRequestController::class, 'recordRefund']);
         Route::post('return-requests/{id}/complete', [AdminReturnRequestController::class, 'complete']);
         Route::get('payment-exceptions', [AdminPaymentExceptionController::class, 'index']);

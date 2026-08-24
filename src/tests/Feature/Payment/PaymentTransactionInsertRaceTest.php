@@ -20,7 +20,9 @@ class PaymentTransactionInsertRaceTest extends TestCase
     {
         $order = Order::factory()->create(['status' => OrderStatus::PendingPayment]);
         $data = [
-            'transaction_id' => 'payos-race-transaction',
+            'transaction_reference' => 'payos-race-transaction',
+            'order_code' => $order->id,
+            'payment_link_id' => 'plink-race',
             'order_id' => $order->id,
             'status' => 'success',
             'amount' => (string) $order->total,
@@ -37,7 +39,7 @@ class PaymentTransactionInsertRaceTest extends TestCase
 
         $this->assertNotNull($firstEventOrder);
         $this->assertNull($secondEventOrder);
-        $this->assertSame(1, Payment::where('gateway_transaction_id', $data['transaction_id'])->count());
+        $this->assertSame(1, Payment::where('gateway_transaction_id', $data['transaction_reference'])->count());
         $this->assertSame(OrderStatus::Paid, $order->fresh()->status);
     }
 }

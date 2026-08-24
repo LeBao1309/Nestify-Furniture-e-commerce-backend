@@ -166,8 +166,9 @@ fingerprint)` in the same database transaction as inventory/voucher/cart side ef
 - Same user + key + different payload → `409 DUPLICATE_IDEMPOTENCY_KEY` with
   `error.details.order_id` pointing to the existing order.
 
-Payment webhooks use a separate invariant: `payments.gateway_transaction_id` is unique,
-so gateway callback retries cannot record or commit the same transaction twice. They do
+Payment webhooks use a separate invariant: `(payment_events.gateway,
+payment_events.gateway_transaction_reference)` is unique, so webhook and server-side
+reconciliation cannot record or commit the same provider transaction twice. They do
 not depend on the browser's `Idempotency-Key`.
 
 ---

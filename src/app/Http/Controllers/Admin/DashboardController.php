@@ -102,17 +102,18 @@ final class DashboardController extends Controller
         $series = [];
         foreach ((clone $paidPayments)->cursor() as $payment) {
             $key = $bucketKey($payment->paid_at);
-            $series[$key] ??= ['period' => $key, 'cash_collected' => 0.0, 'refunds' => 0.0, 'net_revenue' => 0.0];
+            $series[$key] ??= ['period' => $key, 'cash_collected' => 0.0, 'refunds' => 0.0, 'net_collected_cash' => 0.0];
             $series[$key]['cash_collected'] += (float) $payment->paid_amount;
         }
         foreach ((clone $transferredRefunds)->cursor() as $refund) {
             $key = $bucketKey($refund->completed_at);
-            $series[$key] ??= ['period' => $key, 'cash_collected' => 0.0, 'refunds' => 0.0, 'net_revenue' => 0.0];
+            $series[$key] ??= ['period' => $key, 'cash_collected' => 0.0, 'refunds' => 0.0, 'net_collected_cash' => 0.0];
             $series[$key]['refunds'] += (float) $refund->amount;
         }
         ksort($series);
         $series = array_values(array_map(static function (array $row): array {
-            $row['net_revenue'] = $row['cash_collected'] - $row['refunds'];
+            $row['net_collected_cash'] = $row['cash_collected'] - $row['refunds'];
+            $row['net_revenue'] = $row['net_collected_cash']; // Deprecated compatibility alias.
 
             return $row;
         }, $series));
@@ -261,8 +262,8 @@ final class DashboardController extends Controller
                     'refunds' => $refundTransferred,
                     'refund_pending_transfer' => $refundPending,
                     'refund_transferred' => $refundTransferred,
-                    'net_revenue' => $cashCollected - $refundTransferred,
                     'net_collected_cash' => $cashCollected - $refundTransferred,
+                    'net_revenue' => $cashCollected - $refundTransferred, // Deprecated compatibility alias.
                     'cod_receivable' => $codReceivable,
                     'units_sold' => $unitsSold,
                     'orders_placed' => (int) $periodOrderCounts->sum(),

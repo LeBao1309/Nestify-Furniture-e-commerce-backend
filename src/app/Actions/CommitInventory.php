@@ -25,8 +25,10 @@ class CommitInventory
     public function execute(int $variantId, int $quantity, ?string $key = null, ?int $orderId = null, ?string $reason = null): void
     {
         DB::transaction(function () use ($variantId, $quantity, $key, $orderId, $reason) {
-            if ($this->alreadyApplied($variantId, $key)) return;
             $variant = ProductVariant::query()->lockForUpdate()->findOrFail($variantId);
+            // Re-check after the mutable row lock: a concurrent duplicate may have
+            // committed its movement while this transaction waited for the variant.
+            if ($this->alreadyApplied($variantId, $key)) return;
             if ($variant->reserved_quantity < $quantity || $variant->stock_quantity < $quantity) {
                 throw new InventoryInvariantException("Variant {$variantId} cannot commit {$quantity}; stock={$variant->stock_quantity}, reserved={$variant->reserved_quantity}.");
             }

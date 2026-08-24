@@ -182,8 +182,9 @@ Body: { "gateway": "payos", "return_url": "https://..." }
 
 `POST /api/orders/{id}/payment/reconcile` asks PayOS for the authoritative link
 state and returns the normal order plus `meta.payment_status` (`success`, `pending`,
-or `failed`). `CANCELLED`/`EXPIRED` maps to `failed` without recording a failed
-transaction or changing the order state. An unreachable gateway returns
+or `failed`). Cancelled/expired local orders are still queried: provider `PAID`
+is persisted through the same verified-payment handler as the webhook, while the
+order stays cancelled and a `PAID_AFTER_CANCELLATION` exception is opened. An unreachable gateway returns
 `503 GATEWAY_UNAVAILABLE`; it is never collapsed into a false pending response.
 
 ---
@@ -202,10 +203,11 @@ transaction or changing the order state. An unreachable gateway returns
   "desc": "success",
   "data": {
     "orderCode": 12345,
+    "paymentLinkId": "plink_abc",
     "amount": 500000,
     "description": "Order #12345",
     "transactionDateTime": "2026-04-16 10:20:00",
-    "reference": "payos_tx_789"
+    "reference": "FT260824998877"
   },
   "signature": "..."
 }
@@ -215,7 +217,7 @@ transaction or changing the order state. An unreachable gateway returns
 
 - Public routes (no auth middleware).
 - **Signature verification is mandatory.** Thiếu/sai body signature → `400 PAYMENT_SIGNATURE_INVALID`; dùng `hash_equals` để so timing-safe.
-- **Idempotent cả khi insert đồng thời:** `recordTransaction()` gọi `Payment::firstOrCreate(['gateway_transaction_id' => ...], [...])`. Lệnh này vẫn bắt đầu bằng một lần đọc, nhưng nhánh `createOrFirst()` của đúng phiên bản Laravel đang cài đặt bọc `INSERT` trong savepoint của transaction ngoài; PostgreSQL map SQLSTATE `23505` thành `UniqueConstraintViolationException`, Laravel bắt riêng lỗi đó rồi đọc lại bằng write connection. Request thắng nhận model `wasRecentlyCreated=true` và tiếp tục xử lý order; request thua nhận chính row đã tồn tại với `wasRecentlyCreated=false`, ghi log `duplicate transaction ignored`, trả `null`, không dispatch event và không còn trả 500. Lỗi DB không phải unique conflict vẫn nổi lên và rollback transaction.
+- Ba identity không được trộn: `orderCode` là merchant request identity, `paymentLinkId` là payment-link identity, còn `reference` là transaction evidence. `payment_events` chống trùng bằng unique provider-scoped `(gateway, gateway_transaction_reference)`.
 - **Idempotency order/tồn kho là lớp riêng:** sau khi tạo payment mới, order vẫn chỉ transition bằng nguyên guard `UPDATE ... WHERE id=? AND status='pending_payment'`. `CommitInventory` chỉ chạy khi affected-row count `> 0`; vì vậy việc xử lý insert conflict không thay thế hay nới lỏng guard chống commit hai lần.
 - Callback hợp lệ đã xử lý/duplicate tuần tự trả `200`. Payload hợp lệ chữ ký nhưng tham chiếu order sai hoặc gặp DB lỗi không được bảo đảm luôn 200.
 
@@ -223,7 +225,7 @@ transaction or changing the order state. An unreachable gateway returns
 
 ## Abandon / timeout
 
-`ReconcileStalePaymentsCommand` (`payments:reconcile-stale`) là safety net khi **cả webhook bị mất lẫn khách không quay lại return page**. Mỗi lần chạy, command chụp một mốc `now`, chỉ lấy order còn đúng `pending_payment`, có `created_at <= now-10 phút` và `created_at > now-30 phút`, sắp cũ nhất trước. `--limit` mặc định 50 và bị clamp trong khoảng 1–200; đây là rate cap theo batch, không có sleep giữa từng request.
+`ReconcileStalePaymentsCommand` (`payments:reconcile-stale`) là safety net khi **cả webhook bị mất lẫn khách không quay lại return page**. Nó gồm cả PayOS order đã bị expiry huỷ nhưng chưa có verified success event/reconciliation, nên tiền đến muộn không thể chỉ tồn tại trong log. `--limit` mặc định 50 và bị clamp trong khoảng 1–200.
 
 Mỗi order gọi thẳng `PaymentService::reconcile()` như endpoint do browser gọi, không copy business logic. PayOS `PAID` đi qua cùng `recordTransaction()`/`firstOrCreate`, conditional transition `pending_payment -> paid` và `CommitInventory`; webhook, browser reconcile và scheduler vì vậy hội tụ vào cùng hai lớp idempotency. `PENDING` không ghi gì. `CANCELLED`/`EXPIRED` được map thành `failed`, xóa payment URL/session-expiry đã cache nhưng **không** cancel order; expiry sweep vẫn quyết định việc nhả reservation sau mốc 30 phút.
 

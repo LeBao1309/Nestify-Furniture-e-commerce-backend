@@ -11,10 +11,11 @@ enum RefundStatus: string
     case Succeeded = 'succeeded';
     case Failed = 'failed';
     case Cancelled = 'cancelled';
+    case NeedsReview = 'needs_review';
     case LegacyUnknown = 'legacy_unknown';
 
     public static function consumingCapacity(): array
     {
-        return [self::Requested, self::Processing, self::Succeeded, self::LegacyUnknown];
+        return [self::Requested, self::Processing, self::Succeeded, self::NeedsReview, self::LegacyUnknown];
     }
 }

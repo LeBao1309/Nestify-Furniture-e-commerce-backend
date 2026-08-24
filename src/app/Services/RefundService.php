@@ -144,14 +144,16 @@ class RefundService
                 }
                 return $locked;
             }
-            if (! in_array($locked->status, [RefundStatus::Requested, RefundStatus::Processing], true)) {
+            if (! in_array($locked->status, [RefundStatus::Processing, RefundStatus::NeedsReview], true)) {
                 throw new RefundConflictException('Khoản hoàn không ở trạng thái có thể hoàn tất.', 'REFUND_STATE_CONFLICT');
             }
 
+            $oldStatus = $locked->status->value;
             $now = now();
             $locked->update([
                 'status' => RefundStatus::Succeeded, 'processing_at' => $locked->processing_at ?? $now,
                 'external_reference' => $reference, 'completed_by' => $actor->id, 'completed_at' => $now,
+                'failure_reason' => null, 'failed_at' => null, 'failed_by' => null, 'needs_review_at' => null,
             ]);
             $this->syncPaymentSummary($payment, $now, $reference, $note, $actor);
 
@@ -161,10 +163,87 @@ class RefundService
             }
             PaymentException::query()->where('refund_id', $locked->id)->where('status', 'refund_pending')->lockForUpdate()->get()
                 ->each->update(['status' => 'resolved', 'resolution' => 'refunded', 'resolution_note' => $note, 'resolved_by' => $actor->id, 'resolved_at' => $now]);
-            $this->writeAudit($actor, 'refund.succeeded', $locked, ['status' => RefundStatus::Requested->value], ['status' => RefundStatus::Succeeded->value, 'reference' => $reference, 'note' => $note]);
+            $this->writeAudit($actor, 'refund.succeeded', $locked, ['status' => $oldStatus], ['status' => RefundStatus::Succeeded->value, 'reference' => $reference, 'note' => $note]);
 
             return $locked->fresh(['requestedBy', 'completedBy']);
-        });
+        }, 3);
+    }
+
+    public function startProcessing(Refund $refund, User $actor): Refund
+    {
+        return DB::transaction(function () use ($refund, $actor): Refund {
+            [, $payment] = $this->lockOrderThenPayment($refund->order_id);
+            $locked = Refund::query()->whereKey($refund->id)->lockForUpdate()->firstOrFail();
+            if ($locked->status === RefundStatus::Processing) return $locked;
+            if (! in_array($locked->status, [RefundStatus::Requested, RefundStatus::Failed], true)) {
+                throw new RefundConflictException('Khoản hoàn không thể bắt đầu chuyển tiền.', 'REFUND_STATE_CONFLICT');
+            }
+            if ($locked->status === RefundStatus::Failed && bccomp((string) $locked->amount, $this->availableAmount($payment), 2) > 0) {
+                throw new RefundConflictException('Số dư hoàn tiền đã được khoản hoàn khác sử dụng.', 'REFUND_EXCEEDS_PAYMENT');
+            }
+            $old = $locked->status->value;
+            $locked->update([
+                'status' => RefundStatus::Processing,
+                'processing_at' => now(),
+                'failed_at' => null,
+                'failed_by' => null,
+                'failure_reason' => null,
+                'needs_review_at' => null,
+            ]);
+            $this->syncReservedSummary($payment);
+            $this->writeAudit($actor, 'refund.processing', $locked, ['status' => $old], ['status' => RefundStatus::Processing->value]);
+            return $locked->fresh();
+        }, 3);
+    }
+
+    public function markFailed(Refund $refund, string $reason, User $actor): Refund
+    {
+        return $this->finishAttempt($refund, RefundStatus::Failed, $actor, $reason, null);
+    }
+
+    public function markNeedsReview(Refund $refund, ?string $reference, string $note, User $actor): Refund
+    {
+        return $this->finishAttempt($refund, RefundStatus::NeedsReview, $actor, $note, $reference);
+    }
+
+    public function cancel(Refund $refund, string $reason, User $actor): Refund
+    {
+        return DB::transaction(function () use ($refund, $reason, $actor): Refund {
+            [, $payment] = $this->lockOrderThenPayment($refund->order_id);
+            $locked = Refund::query()->whereKey($refund->id)->lockForUpdate()->firstOrFail();
+            if ($locked->status === RefundStatus::Cancelled) return $locked;
+            if ($locked->status !== RefundStatus::Requested) {
+                throw new RefundConflictException('Chỉ có thể huỷ nghĩa vụ chưa bắt đầu chuyển tiền.', 'REFUND_STATE_CONFLICT');
+            }
+            $locked->update(['status' => RefundStatus::Cancelled, 'failure_reason' => $reason]);
+            $this->syncReservedSummary($payment);
+            $this->writeAudit($actor, 'refund.cancelled', $locked, ['status' => RefundStatus::Requested->value], ['status' => RefundStatus::Cancelled->value, 'reason' => $reason]);
+            return $locked->fresh();
+        }, 3);
+    }
+
+    private function finishAttempt(Refund $refund, RefundStatus $target, User $actor, string $reason, ?string $reference): Refund
+    {
+        return DB::transaction(function () use ($refund, $target, $actor, $reason, $reference): Refund {
+            [, $payment] = $this->lockOrderThenPayment($refund->order_id);
+            $locked = Refund::query()->whereKey($refund->id)->lockForUpdate()->firstOrFail();
+            if ($locked->status === $target) return $locked;
+            if ($locked->status !== RefundStatus::Processing) {
+                throw new RefundConflictException('Chỉ cập nhật kết quả cho khoản hoàn đang xử lý.', 'REFUND_STATE_CONFLICT');
+            }
+            $now = now();
+            $locked->update([
+                'status' => $target,
+                'external_reference' => $reference,
+                'failure_reason' => $reason,
+                'failed_at' => $target === RefundStatus::Failed ? $now : null,
+                'failed_by' => $actor->id,
+                'needs_review_at' => $target === RefundStatus::NeedsReview ? $now : null,
+            ]);
+            $this->syncReservedSummary($payment);
+            $this->writeAudit($actor, 'refund.'.$target->value, $locked, ['status' => RefundStatus::Processing->value], ['status' => $target->value, 'reason' => $reason, 'reference' => $reference]);
+            return $locked->fresh();
+        }, 3);
     }
 
     public function requestForPaymentException(PaymentException $exception, string $idempotencyKey, ?string $note, User $actor): Refund
@@ -183,7 +262,7 @@ class RefundService
             $lockedException->update(['status' => 'refund_pending', 'refund_id' => $refund->id, 'resolution' => 'refund', 'resolution_note' => $note]);
             $this->writeAudit($actor, 'payment_exception.refund_requested', $lockedException, ['status' => 'open'], ['status' => 'refund_pending', 'refund_id' => $refund->id]);
             return $refund;
-        });
+        }, 3);
     }
 
     /** @return array{Order, Payment} */
@@ -271,9 +350,12 @@ class RefundService
     {
         $total = Refund::query()->where('payment_id', $payment->id)
             ->whereIn('status', array_map(fn (RefundStatus $status) => $status->value, RefundStatus::consumingCapacity()))->sum('amount');
+        $status = bccomp((string) $total, '0', 2) === 0
+            ? PaymentStatus::Paid
+            : (bccomp((string) $total, (string) $payment->paid_amount, 2) >= 0 ? PaymentStatus::Refunded : PaymentStatus::PartiallyRefunded);
         $payment->update([
             'refunded_amount' => $total,
-            'status' => bccomp((string) $total, (string) $payment->paid_amount, 2) >= 0 ? PaymentStatus::Refunded : PaymentStatus::PartiallyRefunded,
+            'status' => $status,
             'refunded_at' => now(),
         ]);
     }

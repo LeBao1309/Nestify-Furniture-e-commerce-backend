@@ -33,10 +33,19 @@ class ReconcileStalePaymentsCommand extends Command
                         $query->where('status', OrderStatus::PendingConfirmation->value)
                             ->where('payment_method', 'payos')
                             ->whereHas('latestPayment', fn ($payment) => $payment->where('status', 'pending'));
+                    })->orWhere(function ($query) {
+                        // Expiry may win before PayOS success is discovered. Continue
+                        // reconciling the terminal order until PayOS gives a definitive
+                        // result; recordTransaction keeps fulfilment cancelled.
+                        $query->where('status', OrderStatus::Cancelled->value)
+                            ->where('payment_method', 'payos')
+                            ->whereHas('latestPayment', fn ($payment) => $payment
+                                ->where('terminal_reason', 'reservation_expired')
+                                ->whereNull('reconciled_at'))
+                            ->whereDoesntHave('paymentEvents', fn ($event) => $event->where('event_type', 'payment_succeeded'));
                     });
             })
             ->where('created_at', '<=', $now->copy()->subMinutes(self::STALE_AFTER_MINUTES))
-            ->where('created_at', '>', $now->copy()->subMinutes(self::EXPIRES_AFTER_MINUTES))
             ->oldest('created_at')
             ->limit($limit)
             ->get();

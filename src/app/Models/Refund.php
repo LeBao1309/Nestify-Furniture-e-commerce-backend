@@ -13,8 +13,8 @@ class Refund extends Model
     protected $fillable = [
         'order_id', 'payment_id', 'amount', 'currency', 'status', 'reason',
         'idempotency_key', 'request_fingerprint', 'external_reference',
-        'requested_by', 'completed_by', 'requested_at', 'processing_at',
-        'completed_at', 'failed_at', 'failure_reason',
+        'requested_by', 'completed_by', 'failed_by', 'requested_at', 'processing_at',
+        'completed_at', 'failed_at', 'needs_review_at', 'failure_reason',
     ];
 
     protected $casts = [
@@ -24,6 +24,7 @@ class Refund extends Model
         'processing_at' => 'datetime',
         'completed_at' => 'datetime',
         'failed_at' => 'datetime',
+        'needs_review_at' => 'datetime',
     ];
 
     public function order(): BelongsTo { return $this->belongsTo(Order::class); }
