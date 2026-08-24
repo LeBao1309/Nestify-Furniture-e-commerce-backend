@@ -34,9 +34,10 @@ on_failure() {
   if [ "$DEPLOY_COMPLETE" -ne 1 ]; then
     # A failure after `artisan up`/nginx start must close the write window again.
     # Both commands are best-effort because the app container may itself be unhealthy.
+    $COMPOSE_CMD stop queue scheduler >/dev/null 2>&1 || true
     $COMPOSE_CMD exec -T app php artisan down --retry=60 --refresh=15 >/dev/null 2>&1 || true
     $COMPOSE_CMD stop nginx >/dev/null 2>&1 || true
-    echo "ERROR: Deploy stopped. HTTP remains drained and Laravel remains in maintenance mode."
+    echo "ERROR: Deploy stopped. Workers and HTTP remain drained; Laravel remains in maintenance mode."
     echo "Recovery: fix the failing step, rerun this deploy with the same image tag, then verify /api/health before running 'artisan up'."
   fi
 }
@@ -106,7 +107,7 @@ while true; do
   WAITED=$((WAITED + INTERVAL))
 done
 
-# ─── [6/7] Cache, storage link và khởi động worker ─────────────────────────────
+# ─── [6/7] Cache, storage link và xác minh HTTP trước khi khởi động worker ─────
 echo "→ [6/7] Caching config/routes/events & refreshing storage link..."
 $COMPOSE_CMD exec -T app php artisan config:cache
 $COMPOSE_CMD exec -T app php artisan route:cache
@@ -115,14 +116,46 @@ $COMPOSE_CMD exec -T app php artisan storage:link --force
 $COMPOSE_CMD exec -T app php artisan commerce:reconcile-refunds
 $COMPOSE_CMD exec -T app php artisan commerce:rebuild-voucher-user-counters
 $COMPOSE_CMD exec -T app php artisan commerce:audit-invariants --json
-$COMPOSE_CMD up -d --no-deps --no-build queue scheduler
-$COMPOSE_CMD exec -T app php artisan up
 $COMPOSE_CMD up -d --no-deps --no-build nginx
+
+echo "→ [6/7] Waiting for nginx to accept connections..."
+# `docker compose up -d` returns before nginx has necessarily bound ports 80/443.
+# Probe transport readiness while Laravel is still in maintenance mode; any HTTP
+# response is sufficient here. This closes the connection-reset race without
+# reopening writes prematurely.
+NGINX_READY=0
+for attempt in $(seq 1 20); do
+  if curl --silent --show-error --location --insecure \
+    --connect-timeout 2 --max-time 5 --output /dev/null \
+    http://127.0.0.1/api/health; then
+    NGINX_READY=1
+    break
+  fi
+  echo "→ [6/7] Nginx not ready yet (${attempt}/20)"
+  sleep 2
+done
+
+if [ "$NGINX_READY" -ne 1 ]; then
+  echo "ERROR: Nginx did not accept connections within 40 seconds"
+  $COMPOSE_CMD logs --tail=50 nginx
+  exit 1
+fi
+
+$COMPOSE_CMD exec -T app php artisan up
 
 echo "→ [6/7] Running HTTP smoke check..."
 # Production nginx redirects HTTP to HTTPS. This probes loopback only; `--insecure`
-# avoids the expected certificate-hostname mismatch for 127.0.0.1.
-curl --fail --silent --show-error --location --insecure --retry 10 --retry-delay 3 http://127.0.0.1/api/health >/dev/null
+# avoids the expected certificate-hostname mismatch for 127.0.0.1. Retry every
+# transport/HTTP failure because FPM/nginx may need a few seconds after `artisan up`.
+curl --fail --silent --show-error --location --insecure \
+  --connect-timeout 3 --max-time 10 \
+  --retry 10 --retry-delay 3 --retry-connrefused --retry-all-errors \
+  http://127.0.0.1/api/health >/dev/null
+
+# Workers start only after the externally reachable health endpoint succeeds.
+# If smoke verification fails, the ERR trap re-enters maintenance and keeps nginx
+# stopped; no new worker is allowed to process jobs against an unhealthy release.
+$COMPOSE_CMD up -d --no-deps --no-build queue scheduler
 
 # ─── [7/7] Cleanup image cũ — giữ lại 5 image gần nhất ──────────────────────
 # Tránh disk đầy sau nhiều lần deploy (mỗi image ~200-500MB)
