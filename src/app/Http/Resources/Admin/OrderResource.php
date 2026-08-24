@@ -73,6 +73,29 @@ class OrderResource extends JsonResource
                 'occurred_at' => $audit->created_at?->toIso8601String(),
             ])->values()),
             'return_request' => $this->whenLoaded('returnRequest', fn () => $this->returnRequest ? new ReturnRequestResource($this->returnRequest) : null),
+            'refunds' => RefundResource::collection($this->whenLoaded('refunds')),
+            'refund_summary' => $this->whenLoaded('refunds', function () {
+                $pending = $this->refunds->whereIn('status', [\App\Enums\RefundStatus::Requested, \App\Enums\RefundStatus::Processing]);
+                $transferred = $this->refunds->where('status', \App\Enums\RefundStatus::Succeeded);
+                return [
+                    'pending_transfer' => (float) $pending->sum('amount'),
+                    'transferred' => (float) $transferred->sum('amount'),
+                    'has_legacy_unknown' => $this->refunds->contains('status', \App\Enums\RefundStatus::LegacyUnknown),
+                ];
+            }),
+            'payment_exceptions' => $this->whenLoaded('paymentExceptions', fn () => $this->paymentExceptions->map(fn ($exception) => [
+                'id' => $exception->id,
+                'type' => $exception->type,
+                'status' => $exception->status,
+                'reason' => $exception->reason,
+                'amount' => (float) $exception->event?->amount,
+                'gateway_transaction_id' => $exception->event?->gateway_transaction_id,
+                'refund_id' => $exception->refund_id,
+                'resolution' => $exception->resolution,
+                'resolution_note' => $exception->resolution_note,
+                'created_at' => $exception->created_at?->toIso8601String(),
+                'resolved_at' => $exception->resolved_at?->toIso8601String(),
+            ])->values()),
             'created_at' => $this->created_at?->toIso8601String(),
         ];
     }

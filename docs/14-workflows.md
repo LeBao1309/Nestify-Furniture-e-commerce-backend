@@ -1312,3 +1312,20 @@ Test hồi quy chính: `CommerceCoreOrderFlowTest`, `InventoryManagementTest`, `
 ## Manual collections — 2026-08-22
 
 Nhân viên có `manage_products` quản trị collection, thứ tự collection và thứ tự membership. Public chỉ đọc collection active và tự loại sản phẩm inactive; collection có `show_on_home` mới xuất hiện ở Home.
+## Corrected sales workflows — 2026-08-24
+
+### Full pre-shipment refund
+
+Lock order, then payment, then refund capacity. A fully paid, unshipped order is cancelled, committed/reserved stock is reversed once, commercial allocations are released once, and an immutable refund obligation is recorded. Direct refunds are rejected while shipped, delivery-failed with the parcel away, or before physical return receipt.
+
+### Whole-order return refund
+
+Refund creation requires a physically received return. Inspection remains the only authority for restock; the refund path never applies cancellation restock again.
+
+### Late PayOS success
+
+Persist the verified event and an open payment exception atomically. Do not reopen fulfillment. Operations resolve the exception through an audited refund obligation and later record manual transfer proof.
+
+### Voucher and inventory guards
+
+Per-user voucher quota is serialized by a DB-backed counter independently of checkout idempotency. Inventory commit/release raises an invariant error when the locked variant lacks the required reservation; it no longer silently clamps corrupted state.

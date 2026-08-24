@@ -113,6 +113,7 @@ class CancelOrderTest extends TestCase
                 'gateway_transaction_id' => 'tx-'.$order->id,
                 'status' => PaymentStatus::Paid,
                 'amount' => $total,
+                'paid_amount' => $total,
                 'refunded_amount' => 0,
                 'raw_response' => [],
             ]);
@@ -137,8 +138,8 @@ class CancelOrderTest extends TestCase
 
         // Sold units returned to physical stock.
         $this->assertDatabaseHas('product_variants', ['id' => $variant->id, 'stock_quantity' => 10]);
-        // Refund recorded (money-only — payout stays manual).
-        $this->assertDatabaseHas('payments', ['order_id' => $order->id, 'status' => 'refunded', 'refunded_amount' => 1_500_000]);
+        // Refund obligation recorded; payout remains a separate manual completion.
+        $this->assertDatabaseHas('refunds', ['order_id' => $order->id, 'status' => 'requested', 'amount' => 1_500_000]);
         // Reason captured for the admin.
         $this->assertDatabaseHas('audit_logs', ['action' => 'order.cancel', 'entity_id' => $order->id]);
 

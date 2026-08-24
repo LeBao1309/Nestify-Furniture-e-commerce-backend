@@ -23,6 +23,7 @@ class CreateOrderTest extends TestCase
     {
         parent::setUp();
         Notification::fake();
+        $this->withHeader('Idempotency-Key', 'create-order-default-test-key');
     }
 
     // ─── Authentication ──────────────────────────────────────────────────────

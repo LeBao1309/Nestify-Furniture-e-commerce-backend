@@ -29,11 +29,11 @@ class PayosWebhookTest extends TestCase
 
         config(['payment.payos.checksum_key' => self::CHECKSUM_KEY]);
 
-        $user        = User::factory()->verified()->create();
+        $user = User::factory()->verified()->create();
         $this->order = Order::factory()->create([
             'user_id' => $user->id,
-            'status'  => OrderStatus::PendingPayment,
-            'total'   => '500000.00',
+            'status' => OrderStatus::PendingPayment,
+            'total' => '500000.00',
         ]);
     }
 
@@ -45,35 +45,35 @@ class PayosWebhookTest extends TestCase
      * HMAC-SHA256 over the `data` object's fields (sorted alphabetically,
      * joined as key=value&...).
      *
-     * @param  array<string, mixed>  $dataOverrides   merged into the inner `data` object
-     * @param  array<string, mixed>  $rootOverrides   merged into the outer envelope
+     * @param  array<string, mixed>  $dataOverrides  merged into the inner `data` object
+     * @param  array<string, mixed>  $rootOverrides  merged into the outer envelope
      */
     private function buildPayload(array $dataOverrides = [], array $rootOverrides = []): array
     {
         $data = array_merge([
-            'orderCode'              => $this->order->id,
-            'amount'                 => 500000,
-            'description'            => "Don hang #{$this->order->id}",
-            'accountNumber'          => '12345678',
-            'reference'              => 'TF230204212323',
-            'transactionDateTime'    => '2026-06-24 18:25:00',
-            'currency'               => 'VND',
-            'paymentLinkId'          => '124c33293c43417ab7879e14c8d9eb18',
-            'code'                   => '00',
-            'desc'                   => 'success',
-            'counterAccountBankId'   => '',
+            'orderCode' => $this->order->id,
+            'amount' => 500000,
+            'description' => "Don hang #{$this->order->id}",
+            'accountNumber' => '12345678',
+            'reference' => 'TF230204212323',
+            'transactionDateTime' => '2026-06-24 18:25:00',
+            'currency' => 'VND',
+            'paymentLinkId' => '124c33293c43417ab7879e14c8d9eb18',
+            'code' => '00',
+            'desc' => 'success',
+            'counterAccountBankId' => '',
             'counterAccountBankName' => '',
-            'counterAccountName'     => '',
-            'counterAccountNumber'   => '',
-            'virtualAccountName'     => '',
-            'virtualAccountNumber'   => '',
+            'counterAccountName' => '',
+            'counterAccountNumber' => '',
+            'virtualAccountName' => '',
+            'virtualAccountNumber' => '',
         ], $dataOverrides);
 
         return array_merge([
-            'code'      => '00',
-            'desc'      => 'success',
-            'success'   => true,
-            'data'      => $data,
+            'code' => '00',
+            'desc' => 'success',
+            'success' => true,
+            'data' => $data,
             'signature' => $this->signData($data),
         ], $rootOverrides);
     }
@@ -86,7 +86,7 @@ class PayosWebhookTest extends TestCase
     private function signData(array $data): string
     {
         ksort($data);
-        $payload = collect($data)->map(fn ($v, $k) => "{$k}=" . ($v ?? ''))->implode('&');
+        $payload = collect($data)->map(fn ($v, $k) => "{$k}=".($v ?? ''))->implode('&');
 
         return hash_hmac('sha256', $payload, self::CHECKSUM_KEY);
     }
@@ -102,14 +102,14 @@ class PayosWebhookTest extends TestCase
             ->assertJsonPath('data.received', true);
 
         $this->assertDatabaseHas('payments', [
-            'order_id'               => $this->order->id,
-            'gateway'                => 'payos',
+            'order_id' => $this->order->id,
+            'gateway' => 'payos',
             'gateway_transaction_id' => (string) $this->order->id,
-            'status'                 => PaymentStatus::Paid->value,
+            'status' => PaymentStatus::Paid->value,
         ]);
 
         $this->assertDatabaseHas('orders', [
-            'id'     => $this->order->id,
+            'id' => $this->order->id,
             'status' => OrderStatus::Paid->value,
         ]);
     }
@@ -118,13 +118,13 @@ class PayosWebhookTest extends TestCase
     {
         // 3 units were reserved at checkout; on payment they should leave stock for good.
         $variant = ProductVariant::factory()->create([
-            'stock_quantity'    => 10,
+            'stock_quantity' => 10,
             'reserved_quantity' => 3,
         ]);
         OrderItem::factory()->create([
-            'order_id'   => $this->order->id,
+            'order_id' => $this->order->id,
             'variant_id' => $variant->id,
-            'quantity'   => 3,
+            'quantity' => 3,
         ]);
 
         $this->postJson('/api/webhooks/payment/payos', $this->buildPayload())->assertOk();
@@ -137,13 +137,13 @@ class PayosWebhookTest extends TestCase
     public function test_duplicate_success_callback_does_not_double_commit_inventory(): void
     {
         $variant = ProductVariant::factory()->create([
-            'stock_quantity'    => 10,
+            'stock_quantity' => 10,
             'reserved_quantity' => 3,
         ]);
         OrderItem::factory()->create([
-            'order_id'   => $this->order->id,
+            'order_id' => $this->order->id,
             'variant_id' => $variant->id,
-            'quantity'   => 3,
+            'quantity' => 3,
         ]);
 
         $payload = $this->buildPayload();
@@ -181,9 +181,14 @@ class PayosWebhookTest extends TestCase
         $this->assertSame(OrderStatus::Cancelled, $this->order->fresh()->status);
         $this->assertDatabaseHas('payments', [
             'order_id' => $this->order->id,
-            'status' => PaymentStatus::Failed->value,
-            'terminal_reason' => 'reservation_expired',
+            'status' => PaymentStatus::Paid->value,
+            'terminal_reason' => 'paid_after_cancellation',
         ]);
+        $this->assertDatabaseHas('payment_events', ['order_id' => $this->order->id, 'event_type' => 'payment_succeeded']);
+        $this->assertDatabaseHas('payment_exceptions', ['order_id' => $this->order->id, 'type' => 'PAID_AFTER_CANCELLATION', 'status' => 'open']);
+        $this->postJson('/api/webhooks/payment/payos', $this->buildPayload())->assertOk();
+        $this->assertDatabaseCount('payment_events', 1);
+        $this->assertDatabaseCount('payment_exceptions', 1);
         $this->assertSame(10, $variant->fresh()->stock_quantity);
         $this->assertSame(0, $variant->fresh()->reserved_quantity);
     }
@@ -196,11 +201,11 @@ class PayosWebhookTest extends TestCase
 
         $this->assertDatabaseHas('payments', [
             'order_id' => $this->order->id,
-            'status'   => PaymentStatus::Failed->value,
+            'status' => PaymentStatus::Failed->value,
         ]);
 
         $this->assertDatabaseHas('orders', [
-            'id'     => $this->order->id,
+            'id' => $this->order->id,
             'status' => OrderStatus::PendingPayment->value,
         ]);
     }
@@ -221,7 +226,7 @@ class PayosWebhookTest extends TestCase
 
     public function test_invalid_signature_returns_400(): void
     {
-        $payload              = $this->buildPayload();
+        $payload = $this->buildPayload();
         $payload['signature'] = 'tampered_signature_value';
 
         $this->postJson('/api/webhooks/payment/payos', $payload)
@@ -230,7 +235,7 @@ class PayosWebhookTest extends TestCase
 
         $this->assertDatabaseCount('payments', 0);
         $this->assertDatabaseHas('orders', [
-            'id'     => $this->order->id,
+            'id' => $this->order->id,
             'status' => OrderStatus::PendingPayment->value,
         ]);
     }

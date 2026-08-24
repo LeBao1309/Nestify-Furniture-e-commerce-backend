@@ -9,9 +9,9 @@ use App\Enums\ReturnRequestStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\ReturnRequestResource;
 use App\Models\AuditLog;
-use App\Models\Payment;
+use App\Models\Refund;
 use App\Models\ReturnRequest;
-use App\Services\PaymentService;
+use App\Services\RefundService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -21,7 +21,7 @@ class ReturnRequestController extends Controller
 {
     public function __construct(
         private readonly RestockInventory $restockInventory,
-        private readonly PaymentService $paymentService,
+        private readonly RefundService $refundService,
     ) {}
 
     public function index(Request $request): JsonResponse
@@ -117,39 +117,12 @@ class ReturnRequestController extends Controller
 
     public function recordRefund(Request $request, int $id): JsonResponse
     {
-        $validated = $request->validate(['reason' => ['nullable', 'string', 'max:500']]);
-
-        $item = DB::transaction(function () use ($request, $id, $validated): ReturnRequest {
-            $item = ReturnRequest::query()->with('order')->whereKey($id)->lockForUpdate()->firstOrFail();
-            abort_unless($item->status === ReturnRequestStatus::Received, 409, 'Chỉ ghi hoàn tiền sau khi đã nhận và kiểm tra hàng.');
-
-            if ((float) $item->order->total <= 0) {
-                $item->update(['status' => ReturnRequestStatus::Completed, 'completed_at' => now()]);
-
-                return $item;
-            }
-
-            $payment = Payment::query()->where('order_id', $item->order_id)->latest('id')->first();
-            abort_unless($payment, 409, 'Không tìm thấy thanh toán để hoàn.');
-            $remaining = (float) $payment->amount - (float) $payment->refunded_amount;
-            abort_if($remaining <= 0, 409, 'Thanh toán đã được hoàn đủ trước đó.');
-            $refundedPayment = $this->paymentService->refund($item->order, $remaining, $validated['reason'] ?? 'Hoàn tiền đổi trả');
-            $item->update([
-                'status' => ReturnRequestStatus::RefundPending,
-                'refund_amount' => $remaining,
-                'refund_recorded_at' => now(),
-            ]);
-            AuditLog::create([
-                'user_id' => $request->user()->id,
-                'action' => 'return_request.refund_recorded',
-                'entity_type' => 'return_request',
-                'entity_id' => $item->id,
-                'old_values' => ['status' => ReturnRequestStatus::Received->value],
-                'new_values' => ['status' => ReturnRequestStatus::RefundPending->value, 'refund_amount' => (float) $refundedPayment->refunded_amount],
-            ]);
-
-            return $item;
-        });
+        $request->merge(['idempotency_key' => $request->header('Idempotency-Key')]);
+        $validated = $request->validate([
+            'reason' => ['nullable', 'string', 'max:500'],
+            'idempotency_key' => ['required', 'string', 'min:16', 'max:128'],
+        ]);
+        $item = $this->refundService->requestForReturn($id, $validated['reason'] ?? null, $validated['idempotency_key'], $request->user());
 
         return response()->json(['data' => new ReturnRequestResource($item)]);
     }
@@ -161,18 +134,11 @@ class ReturnRequestController extends Controller
             'note' => ['nullable', 'string', 'max:500'],
         ]);
 
-        $item = DB::transaction(function () use ($id, $validated): ReturnRequest {
-            $item = ReturnRequest::query()->with('order')->whereKey($id)->lockForUpdate()->firstOrFail();
-            abort_unless($item->status === ReturnRequestStatus::RefundPending, 409, 'Khoản hoàn chưa được ghi nhận hoặc return đã hoàn tất.');
-            $this->paymentService->completeManualRefund($item->order, $validated['reference'], $validated['note'] ?? null);
-            $item->update([
-                'status' => ReturnRequestStatus::Completed,
-                'refund_reference' => $validated['reference'],
-                'completed_at' => now(),
-            ]);
-
-            return $item;
-        });
+        $item = ReturnRequest::query()->whereKey($id)->firstOrFail();
+        abort_unless($item->status === ReturnRequestStatus::RefundPending, 409, 'Khoản hoàn chưa được ghi nhận hoặc return đã hoàn tất.');
+        $refund = Refund::query()->where('order_id', $item->order_id)->whereIn('status', ['requested', 'processing', 'succeeded'])->latest('id')->firstOrFail();
+        $this->refundService->complete($refund, $validated['reference'], $validated['note'] ?? null, $request->user());
+        $item->refresh();
 
         return response()->json(['data' => new ReturnRequestResource($item)]);
     }

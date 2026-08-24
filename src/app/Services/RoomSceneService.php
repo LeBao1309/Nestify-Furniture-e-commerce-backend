@@ -191,13 +191,13 @@ class RoomSceneService
      * OrderService::create() — which already reserves inventory,
      * applies vouchers, snapshots data, and clears the cart.
      */
-    public function convertToOrder(RoomScene $scene, User $user, int $addressId): Order
+    public function convertToOrder(RoomScene $scene, User $user, int $addressId, string $idempotencyKey): Order
     {
         // Atomic: clearing + repopulating the cart must roll back if order creation
         // fails (e.g. out of stock), otherwise a failed conversion would wipe the
         // user's existing cart with nothing to show for it. OrderService::create
         // opens a nested transaction (savepoint), so an exception unwinds everything.
-        return DB::transaction(function () use ($scene, $user, $addressId) {
+        return DB::transaction(function () use ($scene, $user, $addressId, $idempotencyKey) {
             $cart = $this->cartService->show($user);
             $this->cartService->clearAfterCheckout($cart);
 
@@ -210,6 +210,7 @@ class RoomSceneService
                 voucherCode: null,
                 source: 'scene',
                 sceneId: $scene->id,
+                idempotencyKey: $idempotencyKey,
             );
 
             return $this->orderService->create($dto, $user);

@@ -14,6 +14,9 @@ interface PaymentGateway
     /** @return array{payment_url: string, transaction_id: string} */
     public function createSession(Order $order, string $returnUrl): array;
 
+    /** Recover a previously-created provider link after an unknown create outcome. */
+    public function recoverSession(Order $order): ?array;
+
     public function verifyCallback(Request $request): bool;
 
     /** @return array{transaction_id: string, order_id: int, status: string, amount: string} */

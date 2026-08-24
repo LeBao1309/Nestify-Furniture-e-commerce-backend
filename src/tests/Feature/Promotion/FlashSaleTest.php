@@ -24,7 +24,7 @@ class FlashSaleTest extends TestCase
             'unit_price_snapshot' => $variant->sale_price,
         ]);
 
-        return $this->actingAs($user)->postJson('/api/orders', [
+        return $this->actingAs($user)->withHeader('Idempotency-Key', 'flash-sale-'.str()->uuid())->postJson('/api/orders', [
             'address_id' => $address->id,
             'source' => 'cart',
             'payment_method' => 'cod',

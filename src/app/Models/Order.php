@@ -76,6 +76,16 @@ class Order extends Model
         return $this->hasOne(ReturnRequest::class);
     }
 
+    public function refunds(): HasMany
+    {
+        return $this->hasMany(Refund::class);
+    }
+
+    public function paymentExceptions(): HasMany
+    {
+        return $this->hasMany(PaymentException::class);
+    }
+
     public function scopePendingPayment($query)
     {
         return $query->where('status', OrderStatus::PendingPayment);

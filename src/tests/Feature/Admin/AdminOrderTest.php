@@ -6,12 +6,14 @@ namespace Tests\Feature\Admin;
 
 use App\Enums\OrderStatus;
 use App\Enums\PaymentStatus;
+use App\Enums\RefundStatus;
 use App\Models\AuditLog;
 use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\OrderShippingAddress;
 use App\Models\Payment;
 use App\Models\ProductVariant;
+use App\Models\Refund;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -45,6 +47,11 @@ class AdminOrderTest extends TestCase
             'amount' => '10000.00',
             'refunded_amount' => '10000.00',
         ]);
+        Refund::create([
+            'order_id' => $order->id, 'payment_id' => $payment->id, 'amount' => '10000.00', 'currency' => 'VND',
+            'status' => RefundStatus::Requested, 'reason' => 'Legacy cancellation', 'idempotency_key' => 'test-manual-refund',
+            'request_fingerprint' => hash('sha256', 'test-manual-refund'), 'requested_at' => now(),
+        ]);
 
         $this->actingAs($this->admin)
             ->postJson("/api/admin/orders/{$order->id}/refund/complete", [
@@ -52,13 +59,12 @@ class AdminOrderTest extends TestCase
                 'note' => 'Đã kiểm tra sao kê',
             ])
             ->assertOk()
-            ->assertJsonPath('data.reference', 'PAYOS-REF-001')
-            ->assertJsonPath('data.completed_by', $this->admin->id);
+            ->assertJsonPath('data.external_reference', 'PAYOS-REF-001')
+            ->assertJsonPath('data.completed_by.id', $this->admin->id);
 
         $this->assertNotNull($payment->fresh()->manual_refund_completed_at);
         $this->assertDatabaseHas('audit_logs', [
-            'action' => 'payment.manual_refund_completed',
-            'entity_id' => $payment->id,
+            'action' => 'refund.succeeded',
         ]);
     }
 
@@ -235,43 +241,34 @@ class AdminOrderTest extends TestCase
         $this->assertDatabaseHas('audit_logs', ['entity_type' => 'order', 'entity_id' => $order->id, 'action' => 'order.status_transition']);
     }
 
-    public function test_admin_partial_refund_records_payment_only(): void
+    public function test_admin_partial_refund_is_rejected_for_current_whole_order_scope(): void
     {
         // Real path: no gateway mock. A PARTIAL refund records money, order stays paid, no restock.
-        $order = Order::factory()->paid()->create(['total' => '500000.00']);
+        $order = Order::factory()->create(['status' => OrderStatus::PendingConfirmation, 'payment_method' => 'payos', 'total' => '500000.00']);
         $payment = Payment::create([
             'order_id' => $order->id,
             'gateway' => 'payos',
             'gateway_transaction_id' => 'tx-1',
             'status' => PaymentStatus::Paid,
             'amount' => '500000.00',
+            'paid_amount' => '500000.00',
             'refunded_amount' => '0.00',
             'raw_response' => [],
         ]);
 
-        $this->actingAs($this->admin)
+        $this->actingAs($this->admin)->withHeader('Idempotency-Key', 'admin-partial-refund-test')
             ->postJson("/api/admin/orders/{$order->id}/refund", ['amount' => 200000, 'reason' => 'Khách đổi ý'])
-            ->assertOk()
-            ->assertJsonPath('data.order_id', $order->id)
-            ->assertJsonPath('data.payment_id', $payment->id)
-            ->assertJsonPath('data.status', 'partially_refunded')
-            ->assertJsonPath('data.refunded_amount', 200000);
-
-        $this->assertDatabaseHas('payments', [
-            'id' => $payment->id,
-            'refunded_amount' => 200000,
-            'status' => 'partially_refunded',
-        ]);
-        // Partial refund must NOT cancel/restock the order.
-        $this->assertDatabaseHas('orders', ['id' => $order->id, 'status' => OrderStatus::Paid->value]);
-        $this->assertDatabaseHas('audit_logs', ['entity_type' => 'payment', 'entity_id' => $payment->id, 'action' => 'payment.refund']);
+            ->assertConflict()
+            ->assertJsonPath('error.code', 'PARTIAL_REFUND_UNSUPPORTED');
+        $this->assertDatabaseCount('refunds', 0);
+        $this->assertDatabaseHas('orders', ['id' => $order->id, 'status' => OrderStatus::PendingConfirmation->value]);
     }
 
     public function test_admin_full_refund_cancels_order_and_restocks(): void
     {
         // Real path: a FULL refund cancels the order, restocking inventory + releasing voucher (single restock point).
         $variant = ProductVariant::factory()->create(['stock_quantity' => 8]);
-        $order = Order::factory()->paid()->create(['total' => '500000.00']);
+        $order = Order::factory()->create(['status' => OrderStatus::PendingConfirmation, 'payment_method' => 'payos', 'total' => '500000.00']);
         OrderItem::factory()->create([
             'order_id' => $order->id,
             'variant_id' => $variant->id,
@@ -283,15 +280,16 @@ class AdminOrderTest extends TestCase
             'gateway_transaction_id' => 'tx-2',
             'status' => PaymentStatus::Paid,
             'amount' => '500000.00',
+            'paid_amount' => '500000.00',
             'refunded_amount' => '0.00',
             'raw_response' => [],
         ]);
 
-        $this->actingAs($this->admin)
+        $this->actingAs($this->admin)->withHeader('Idempotency-Key', 'admin-full-refund-test')
             ->postJson("/api/admin/orders/{$order->id}/refund", ['amount' => 500000, 'reason' => 'Hoàn toàn bộ'])
             ->assertOk()
-            ->assertJsonPath('data.status', 'refunded')
-            ->assertJsonPath('data.refunded_amount', 500000);
+            ->assertJsonPath('data.status', 'requested')
+            ->assertJsonPath('data.amount', 500000);
 
         $this->assertDatabaseHas('payments', [
             'id' => $payment->id,
@@ -300,6 +298,17 @@ class AdminOrderTest extends TestCase
         // Order cancelled and stock returned (8 + 2 = 10).
         $this->assertDatabaseHas('orders', ['id' => $order->id, 'status' => OrderStatus::Cancelled->value]);
         $this->assertDatabaseHas('product_variants', ['id' => $variant->id, 'stock_quantity' => 10]);
+        $this->assertDatabaseCount('refunds', 1);
+
+        $this->actingAs($this->admin)->withHeader('Idempotency-Key', 'admin-full-refund-test')
+            ->postJson("/api/admin/orders/{$order->id}/refund", ['amount' => 500000, 'reason' => 'Hoàn toàn bộ'])
+            ->assertOk()->assertJsonPath('data.status', 'requested');
+        $this->assertDatabaseCount('refunds', 1);
+        $this->assertDatabaseHas('product_variants', ['id' => $variant->id, 'stock_quantity' => 10]);
+
+        $this->actingAs($this->admin)->withHeader('Idempotency-Key', 'admin-full-refund-test')
+            ->postJson("/api/admin/orders/{$order->id}/refund", ['amount' => 500000, 'reason' => 'Lý do khác'])
+            ->assertConflict()->assertJsonPath('error.code', 'REFUND_IDEMPOTENCY_CONFLICT');
     }
 
     // ── Authentication ────────────────────────────────────────────────────────
@@ -375,7 +384,7 @@ class AdminOrderTest extends TestCase
     {
         $order = Order::factory()->paid()->create();
 
-        $this->actingAs($this->admin)
+        $this->actingAs($this->admin)->withHeader('Idempotency-Key', 'missing-payment-refund-test')
             ->patchJson("/api/admin/orders/{$order->id}/status", ['status' => 'paid'])
             ->assertUnprocessable()
             ->assertJsonPath('error.code', 'VALIDATION_FAILED');
@@ -408,7 +417,7 @@ class AdminOrderTest extends TestCase
     {
         $order = Order::factory()->paid()->create();
 
-        $this->actingAs($this->admin)
+        $this->actingAs($this->admin)->withHeader('Idempotency-Key', 'missing-payment-refund-test')
             ->postJson("/api/admin/orders/{$order->id}/refund", ['amount' => 1000])
             ->assertNotFound()
             ->assertJsonPath('error.code', 'NOT_FOUND');
@@ -423,11 +432,12 @@ class AdminOrderTest extends TestCase
             'gateway_transaction_id' => 'tx-2',
             'status' => PaymentStatus::Paid,
             'amount' => '100000.00',
+            'paid_amount' => '100000.00',
             'refunded_amount' => '0.00',
             'raw_response' => [],
         ]);
 
-        $this->actingAs($this->admin)
+        $this->actingAs($this->admin)->withHeader('Idempotency-Key', 'excess-payment-refund-test')
             ->postJson("/api/admin/orders/{$order->id}/refund", ['amount' => 200000])
             ->assertStatus(409)
             ->assertJsonPath('error.code', 'REFUND_EXCEEDS_PAYMENT');
@@ -451,7 +461,7 @@ class AdminOrderTest extends TestCase
 
     public function test_refund_order_not_found(): void
     {
-        $this->actingAs($this->admin)
+        $this->actingAs($this->admin)->withHeader('Idempotency-Key', 'missing-order-refund-test')
             ->postJson('/api/admin/orders/999999/refund', ['amount' => 1000])
             ->assertNotFound();
     }

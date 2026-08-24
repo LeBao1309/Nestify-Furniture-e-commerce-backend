@@ -47,7 +47,7 @@ class OrderService
         private readonly ReleaseFlashSale $releaseFlashSale,
         private readonly RestockInventory $restockInventory,
         private readonly CommitInventory $commitInventory,
-        private readonly PaymentService $paymentService,
+        private readonly RefundService $refundService,
     ) {}
 
     /**
@@ -226,7 +226,7 @@ class OrderService
             // release-vs-restock), THEN record the refund, THEN flip to cancelled.
             $this->reverseOrderHolds($order);
 
-            $refund = $this->paymentService->recordCancellationRefund($order, $reason);
+            $refund = $this->refundService->requestForCancellation($order, $reason, $user);
 
             $order->update(['status' => OrderStatus::Cancelled]);
 
@@ -385,7 +385,7 @@ class OrderService
             // capacity stays burned.
             if ($newStatus === OrderStatus::Cancelled->value) {
                 $this->reverseOrderHolds($order);
-                $refund = $this->paymentService->recordCancellationRefund($order, $metadata['reason'] ?? null);
+                $refund = $this->refundService->requestForCancellation($order, $metadata['reason'] ?? null, auth()->user());
             } else {
                 $refund = null;
             }
