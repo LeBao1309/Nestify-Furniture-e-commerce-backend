@@ -319,3 +319,10 @@ All four can deny. Controllers MUST call `$this->authorize(...)` for non-admin r
 
 - Public: `GET /api/collections`, `GET /api/collections/{slug}`.
 - Admin (`manage_products`): CRUD `/api/admin/collections`; `GET /api/admin/collections/product-options`.
+## Sales remediation contract — 2026-08-24
+
+- Public checkout and room-scene conversion require `Idempotency-Key`; reuse with a different normalized payload returns `409`.
+- Admin refund creation requires `Idempotency-Key`. Same key/same payload returns the existing refund; same key/different payload returns `409`.
+- Refund completion requires manual transfer evidence (`external_reference`) and records the actor/time. Unsafe direct refund contexts (shipped, parcel away, return not received) return `409`.
+- Admin order detail adds `refunds`, `refund_summary`, and `payment_exceptions` without removing legacy payment fields.
+- `GET /api/admin/payment-exceptions` exposes open exceptions; the narrow refund resolution endpoint records a refund obligation rather than claiming transfer.

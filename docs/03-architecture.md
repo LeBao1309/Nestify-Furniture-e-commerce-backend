@@ -387,3 +387,6 @@ Structured logging, key dạng `domain.action`, context là array có ý nghĩa.
 ## Open questions
 
 Đã close: DTO (self-written readonly), Transaction boundary (Service layer), API versioning (flat MVP). Còn open: Exception → HTTP mapping (render method vs. central handler) — xem [`decisions-pending.md`](decisions-pending.md).
+## Sales correctness addendum — 2026-08-24
+
+The commerce core remains a Laravel monolith for one retailer, with one shipment and whole-order returns. Payment, order, inventory, return, and refund are independent facts. Refund operations lock `Order -> Payment -> Refund`; `refunds` is authoritative while cumulative payment refund fields are compatibility summaries. Verified PayOS events and late-payment exceptions are persisted. No ledger, marketplace settlement, multi-warehouse, or multi-package architecture is implied.

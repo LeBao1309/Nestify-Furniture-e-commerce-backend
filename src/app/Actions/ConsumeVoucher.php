@@ -8,6 +8,7 @@ use App\Exceptions\VoucherExhaustedException;
 use App\Exceptions\VoucherNotApplicableException;
 use App\Models\Voucher;
 use App\Models\VoucherUsage;
+use App\Models\VoucherUserCounter;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -32,16 +33,29 @@ class ConsumeVoucher
             throw new VoucherExhaustedException();
         }
 
-        // Per-user cap, re-checked here (inside the consuming transaction) to narrow
-        // the validate→consume race window. Throwing rolls back the increment above.
-        $voucher      = Voucher::findOrFail($voucherId);
-        $perUserCount = VoucherUsage::where('voucher_id', $voucherId)
-            ->where('user_id', $userId)
-            ->count();
+        $voucher = Voucher::findOrFail($voucherId);
 
-        if ($perUserCount >= $voucher->max_usage_per_user) {
+        // Decision Log:
+        // A COUNT(voucher_usages) check is not a concurrency guard. The unique
+        // counter row gives PostgreSQL one row to serialize for this entitlement.
+        VoucherUserCounter::query()->insertOrIgnore([
+            'voucher_id' => $voucherId,
+            'user_id' => $userId,
+            'used_count' => 0,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        $counter = VoucherUserCounter::query()
+            ->where('voucher_id', $voucherId)
+            ->where('user_id', $userId)
+            ->lockForUpdate()
+            ->firstOrFail();
+
+        if ($counter->used_count >= $voucher->max_usage_per_user) {
             throw new VoucherNotApplicableException('Bạn đã dùng hết lượt của mã này.');
         }
+
+        $counter->increment('used_count');
 
         VoucherUsage::create([
             'voucher_id' => $voucherId,

@@ -10,9 +10,11 @@ use App\Http\Requests\Admin\CompleteManualRefundRequest;
 use App\Http\Requests\Admin\RefundRequest;
 use App\Http\Requests\Admin\UpdateOrderStatusRequest;
 use App\Http\Resources\Admin\OrderResource;
+use App\Http\Resources\Admin\RefundResource;
 use App\Models\Order;
+use App\Models\Refund;
 use App\Services\OrderService;
-use App\Services\PaymentService;
+use App\Services\RefundService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -20,7 +22,7 @@ class OrderController extends Controller
 {
     public function __construct(
         private readonly OrderService $orderService,
-        private readonly PaymentService $paymentService,
+        private readonly RefundService $refundService,
     ) {}
 
     public function index(Request $request): JsonResponse
@@ -50,7 +52,7 @@ class OrderController extends Controller
 
     public function show(int $id): JsonResponse
     {
-        $order = Order::with(['user:id,name,email', 'items', 'shippingAddress', 'latestPayment', 'cancellationAudit', 'statusAudits.user:id,name', 'returnRequest'])
+        $order = Order::with(['user:id,name,email', 'items', 'shippingAddress', 'latestPayment', 'cancellationAudit', 'statusAudits.user:id,name', 'returnRequest', 'refunds.requestedBy:id,name', 'refunds.completedBy:id,name', 'paymentExceptions.event', 'paymentExceptions.refund'])
             ->findOrFail($id);
 
         return response()->json(['data' => new OrderResource($order)]);
@@ -73,37 +75,28 @@ class OrderController extends Controller
     {
         $order = Order::findOrFail($id);
 
-        $payment = $this->paymentService->refund(
+        $refund = $this->refundService->requestDirect(
             $order,
-            (float) $request->validated('amount'),
+            (string) $request->validated('amount'),
             $request->validated('reason'),
+            $request->validated('idempotency_key'),
+            $request->user(),
         );
 
-        return response()->json(['data' => [
-            'order_id' => $order->id,
-            'payment_id' => $payment->id,
-            'status' => $payment->status->value,
-            'refunded_amount' => (float) $payment->refunded_amount,
-        ]]);
+        return response()->json(['data' => new RefundResource($refund->load(['requestedBy:id,name', 'completedBy:id,name']))]);
     }
 
     public function completeManualRefund(CompleteManualRefundRequest $request, int $id): JsonResponse
     {
-        $order = Order::findOrFail($id);
-        $payment = $this->paymentService->completeManualRefund(
-            $order,
+        $refund = Refund::query()->where('order_id', $id)->whereIn('status', ['requested', 'processing', 'succeeded'])->latest('id')->firstOrFail();
+        $refund = $this->refundService->complete(
+            $refund,
             $request->validated('reference'),
             $request->validated('note'),
+            $request->user(),
         );
 
-        return response()->json(['data' => [
-            'order_id' => $order->id,
-            'payment_id' => $payment->id,
-            'completed_at' => $payment->manual_refund_completed_at?->toIso8601String(),
-            'completed_by' => $payment->manual_refund_completed_by,
-            'reference' => $payment->manual_refund_reference,
-            'note' => $payment->manual_refund_note,
-        ]]);
+        return response()->json(['data' => new RefundResource($refund)]);
     }
 
     public function collectCod(CollectCodRequest $request, int $id): JsonResponse

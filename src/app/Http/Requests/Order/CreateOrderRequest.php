@@ -35,7 +35,7 @@ class CreateOrderRequest extends FormRequest
             'scene_id' => ['required_if:source,scene', 'nullable', 'integer', 'exists:room_scenes,id'],
             'notes' => ['nullable', 'string', 'max:500'],
             'payment_method' => ['nullable', 'in:payos,cod'],
-            'idempotency_key' => ['nullable', 'string', 'min:1', 'max:128'],
+            'idempotency_key' => ['required', 'string', 'min:16', 'max:128'],
         ];
     }
 
@@ -52,6 +52,7 @@ class CreateOrderRequest extends FormRequest
             'notes.max' => 'Ghi chú không được quá 500 ký tự.',
             'payment_method.in' => 'Phương thức thanh toán không hợp lệ.',
             'idempotency_key.min' => 'Khóa chống trùng không được để trống.',
+            'idempotency_key.required' => 'Thiếu khóa chống tạo trùng đơn hàng.',
             'idempotency_key.max' => 'Khóa chống trùng không được quá 128 ký tự.',
         ];
     }

@@ -110,10 +110,10 @@ class ReturnRequestTest extends TestCase
             'inspection_note' => 'Không được nhập kho lần thứ hai.', 'restock' => true,
         ])->assertStatus(409);
 
-        $this->actingAs($admin)->postJson("/api/admin/return-requests/{$requestId}/refund", [
+        $this->actingAs($admin)->withHeader('Idempotency-Key', 'return-refund-request-1')->postJson("/api/admin/return-requests/{$requestId}/refund", [
             'reason' => 'Hoàn đủ sau khi nhận hàng đổi trả.',
         ])->assertOk()->assertJsonPath('data.status', 'refund_pending');
-        $this->actingAs($admin)->postJson("/api/admin/return-requests/{$requestId}/refund", [
+        $this->actingAs($admin)->withHeader('Idempotency-Key', 'different-return-refund')->postJson("/api/admin/return-requests/{$requestId}/refund", [
             'reason' => 'Không được hoàn lần hai.',
         ])->assertStatus(409);
         $this->actingAs($admin)->postJson("/api/admin/return-requests/{$requestId}/complete", [
@@ -142,7 +142,7 @@ class ReturnRequestTest extends TestCase
         ]);
         $admin = $this->makeSuperAdmin();
 
-        $this->actingAs($admin)->postJson("/api/admin/return-requests/{$return->id}/refund")->assertOk()
+        $this->actingAs($admin)->withHeader('Idempotency-Key', 'cod-return-refund-1')->postJson("/api/admin/return-requests/{$return->id}/refund")->assertOk()
             ->assertJsonPath('data.status', 'refund_pending');
         $this->actingAs($admin)->postJson("/api/admin/return-requests/{$return->id}/complete", [
             'reference' => 'COD-TRANSFER-001',

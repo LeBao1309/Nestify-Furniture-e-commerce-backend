@@ -388,3 +388,11 @@ Còn open: FTS Vietnamese dict — xem [`decisions-pending.md`](decisions-pendin
 `collections` lưu slug duy nhất, mô tả, trạng thái công khai/trang chủ và thứ tự merchandising. `collection_product` có primary key `(collection_id, product_id)` và unique `(collection_id, position)` để một sản phẩm/thứ tự không lặp trong cùng collection.
 
 `products.variant_options` giữ swatch tương thích ngược trong JSONB: `color` lưu hex; `surface` lưu `image_url` và loại vật liệu. Label vẫn là identity được `product_variants.attributes`/`options_key` tham chiếu.
+## Additive commerce integrity schema — 2026-08-24
+
+- `refunds`: immutable logical refund operations; unique `(payment_id, idempotency_key)`. Active capacity states are `requested`, `processing`, and `succeeded`; uncertain legacy rows remain `legacy_unknown`.
+- `payment_events`: verified gateway facts; gateway transaction identity is unique.
+- `payment_exceptions`: persistent operational exceptions such as `PAID_AFTER_CANCELLATION`, including audited resolution.
+- `voucher_user_counters`: unique `(voucher_id, user_id)` counter serialized in the checkout transaction.
+
+Legacy payment refund columns remain transitional compatibility summaries. Migrations are additive and conservatively backfill historical refunds; absence of transfer proof is never converted into a successful transfer.

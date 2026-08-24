@@ -32,25 +32,25 @@ class VoucherUsageTest extends TestCase
         // so reuse it when seeding a second cart for the same user.
         $cart = Cart::firstOrCreate(['user_id' => $user->id]);
         CartItem::create([
-            'cart_id'             => $cart->id,
-            'variant_id'          => $variant->id,
-            'quantity'            => $qty,
+            'cart_id' => $cart->id,
+            'variant_id' => $variant->id,
+            'quantity' => $qty,
             'unit_price_snapshot' => $unitPrice,
         ]);
     }
 
     private function placeOrder(User $user, Address $address, string $voucherCode)
     {
-        return $this->actingAs($user)->postJson('/api/orders', [
-            'address_id'   => $address->id,
+        return $this->actingAs($user)->withHeader('Idempotency-Key', 'voucher-test-'.str()->uuid())->postJson('/api/orders', [
+            'address_id' => $address->id,
             'voucher_code' => $voucherCode,
-            'source'       => 'cart',
+            'source' => 'cart',
         ]);
     }
 
     public function test_cart_preview_does_not_consume_voucher_usage(): void
     {
-        $user    = User::factory()->verified()->create();
+        $user = User::factory()->verified()->create();
         $voucher = Voucher::factory()->create(['value' => 50000, 'min_order_value' => 0]);
         $this->seedCart($user);
 
@@ -65,7 +65,7 @@ class VoucherUsageTest extends TestCase
 
     public function test_creating_an_order_consumes_the_voucher_once(): void
     {
-        $user    = User::factory()->verified()->create();
+        $user = User::factory()->verified()->create();
         $address = Address::factory()->create(['user_id' => $user->id]);
         $voucher = Voucher::factory()->create(['value' => 50000, 'min_order_value' => 0]);
         $this->seedCart($user);
@@ -75,19 +75,19 @@ class VoucherUsageTest extends TestCase
         $this->assertSame(1, $voucher->fresh()->current_usage);
         $this->assertDatabaseHas('voucher_usages', [
             'voucher_id' => $voucher->id,
-            'user_id'    => $user->id,
+            'user_id' => $user->id,
         ]);
     }
 
     public function test_per_user_limit_is_enforced(): void
     {
-        $user    = User::factory()->verified()->create();
+        $user = User::factory()->verified()->create();
         $address = Address::factory()->create(['user_id' => $user->id]);
         $voucher = Voucher::factory()->create([
-            'value'              => 50000,
-            'min_order_value'    => 0,
+            'value' => 50000,
+            'min_order_value' => 0,
             'max_usage_per_user' => 1,
-            'max_usage_total'    => 100,
+            'max_usage_total' => 100,
         ]);
 
         $this->seedCart($user);
@@ -104,7 +104,7 @@ class VoucherUsageTest extends TestCase
 
     public function test_cancelling_an_order_refunds_the_voucher_usage(): void
     {
-        $user    = User::factory()->verified()->create();
+        $user = User::factory()->verified()->create();
         $address = Address::factory()->create(['user_id' => $user->id]);
         $voucher = Voucher::factory()->create(['value' => 50000, 'min_order_value' => 0]);
         $this->seedCart($user);

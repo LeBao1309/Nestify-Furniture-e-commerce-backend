@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Actions;
 
+use App\Exceptions\InventoryInvariantException;
 use App\Models\ProductVariant;
 use Illuminate\Support\Facades\DB;
 
@@ -14,8 +15,8 @@ use Illuminate\Support\Facades\DB;
  * would grow forever for paid orders and available_stock (stock - reserved) would
  * shrink to zero, falsely marking products out of stock.
  *
- * Clamped with GREATEST/CASE so a malformed state can never push either column
- * negative. Atomic single-statement UPDATE → safe under concurrency.
+ * The locked row must contain the reservation being committed. Impossible
+ * starting states are surfaced instead of silently clamped.
  */
 class CommitInventory
 {
@@ -26,10 +27,13 @@ class CommitInventory
         DB::transaction(function () use ($variantId, $quantity, $key, $orderId, $reason) {
             if ($this->alreadyApplied($variantId, $key)) return;
             $variant = ProductVariant::query()->lockForUpdate()->findOrFail($variantId);
+            if ($variant->reserved_quantity < $quantity || $variant->stock_quantity < $quantity) {
+                throw new InventoryInvariantException("Variant {$variantId} cannot commit {$quantity}; stock={$variant->stock_quantity}, reserved={$variant->reserved_quantity}.");
+            }
             $before = $variant->replicate(); $before->id = $variant->id;
             $variant->update([
-                'stock_quantity' => max(0, $variant->stock_quantity - $quantity),
-                'reserved_quantity' => max(0, $variant->reserved_quantity - $quantity),
+                'stock_quantity' => $variant->stock_quantity - $quantity,
+                'reserved_quantity' => $variant->reserved_quantity - $quantity,
             ]);
             $this->recordMovement($before, $variant->fresh(), 'sale', -$quantity, $key, $orderId, $reason);
         });

@@ -75,6 +75,17 @@ class PayOsGateway implements PaymentGateway
         ];
     }
 
+    public function recoverSession(Order $order): ?array
+    {
+        $data = $this->fetchPaymentRequest($order);
+        $checkoutUrl = $data['checkoutUrl'] ?? null;
+        if (! is_string($checkoutUrl) || $checkoutUrl === '') {
+            return null;
+        }
+
+        return ['payment_url' => $checkoutUrl, 'transaction_id' => (string) ($data['id'] ?? $data['orderCode'] ?? $order->id)];
+    }
+
     /**
      * Build the PayOS create-payment-link signature: HMAC-SHA256, keyed with the
      * checksum key, over `amount`, `cancelUrl`, `description`, `orderCode`,
@@ -139,33 +150,8 @@ class PayOsGateway implements PaymentGateway
         // GET /v2/payment-requests/{orderCode} returns the authoritative link state:
         // data.status ∈ {PENDING, PROCESSING, PAID, CANCELLED, EXPIRED}. Used to
         // reconcile an order whose webhook was delayed or never delivered.
-        try {
-            $response = Http::timeout(10)
-                ->withHeaders([
-                    'x-client-id' => config('payment.payos.client_id'),
-                    'x-api-key' => config('payment.payos.api_key'),
-                ])
-                ->get("https://api-merchant.payos.vn/v2/payment-requests/{$order->id}");
-        } catch (ConnectionException $e) {
-            Log::warning('[Payment] PayOS fetchTransactionStatus transport failure', [
-                'order_id' => $order->id,
-                'exception' => $e->getMessage(),
-            ]);
-
-            return null;
-        }
-
-        if ($response->failed() || $response->json('code') !== '00') {
-            Log::warning('[Payment] PayOS fetchTransactionStatus failed', [
-                'order_id' => $order->id,
-                'http_status' => $response->status(),
-                'code' => $response->json('code'),
-            ]);
-
-            return null;
-        }
-
-        $data = (array) $response->json('data');
+        $data = $this->fetchPaymentRequest($order);
+        if ($data === null) return null;
         $payosStatus = $data['status'] ?? null;
 
         $status = match ($payosStatus) {
@@ -180,6 +166,24 @@ class PayOsGateway implements PaymentGateway
             'status' => $status,
             'amount' => (string) ($data['amountPaid'] ?? $data['amount'] ?? $order->total),
         ];
+    }
+
+    private function fetchPaymentRequest(Order $order): ?array
+    {
+        try {
+            $response = Http::timeout(10)->withHeaders([
+                'x-client-id' => config('payment.payos.client_id'),
+                'x-api-key' => config('payment.payos.api_key'),
+            ])->get("https://api-merchant.payos.vn/v2/payment-requests/{$order->id}");
+        } catch (ConnectionException $e) {
+            Log::warning('[Payment] PayOS lookup transport failure', ['order_id' => $order->id, 'exception' => $e->getMessage()]);
+            return null;
+        }
+        if ($response->failed() || $response->json('code') !== '00') {
+            Log::warning('[Payment] PayOS lookup failed', ['order_id' => $order->id, 'http_status' => $response->status(), 'code' => $response->json('code')]);
+            return null;
+        }
+        return (array) $response->json('data');
     }
 
     /**

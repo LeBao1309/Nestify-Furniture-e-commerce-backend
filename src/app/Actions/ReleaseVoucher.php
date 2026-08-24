@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Actions;
 
 use App\Models\VoucherUsage;
+use App\Models\VoucherUserCounter;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -20,11 +21,27 @@ class ReleaseVoucher
 {
     public function execute(int $voucherId, int $orderId): void
     {
-        $deleted = VoucherUsage::where('voucher_id', $voucherId)
+        $usage = VoucherUsage::query()->where('voucher_id', $voucherId)
             ->where('order_id', $orderId)
-            ->delete();
+            ->lockForUpdate()
+            ->first();
+
+        if (! $usage) {
+            return;
+        }
+
+        $userId = $usage->user_id;
+        $deleted = $usage->delete() ? 1 : 0;
 
         if ($deleted > 0) {
+            $counter = VoucherUserCounter::query()
+                ->where('voucher_id', $voucherId)
+                ->where('user_id', $userId)
+                ->lockForUpdate()
+                ->first();
+            if ($counter) {
+                $counter->update(['used_count' => max(0, $counter->used_count - 1)]);
+            }
             DB::update(
                 'UPDATE vouchers
                  SET current_usage = CASE WHEN current_usage < ? THEN 0 ELSE current_usage - ? END

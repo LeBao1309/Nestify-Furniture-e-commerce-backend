@@ -307,3 +307,10 @@ Tests fake the HTTP boundary/registry contract; the current `PaymentGateway` con
 
 Đã close: 1 gateway duy nhất (PayOS — Stripe đã gỡ), adapter interface, webhook idempotency.
 Còn open: PayOS refund UX — xem [`decisions-pending.md`](decisions-pending.md).
+## Current PayOS and refund truth — 2026-08-24
+
+New PayOS orders use a payment row before callback processing. A signed success persists a verified `payment_events` row exactly once. If local expiry/cancellation won the race, the order stays cancelled, stock/vouchers are not restored, payment truth is retained, and one open `PAID_AFTER_CANCELLATION` exception is created.
+
+Payment-link creation no longer holds order/payment locks during provider I/O. An unknown create outcome is recovered by PayOS lookup using the merchant order code before any new create is attempted.
+
+Refunds are manual in current scope. `requested`/`processing` represent an obligation or work in progress; only `succeeded` with an external reference means transfer evidence was recorded. PayOS payout is not treated as an automated refund API.

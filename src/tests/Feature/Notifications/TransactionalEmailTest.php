@@ -62,7 +62,8 @@ class TransactionalEmailTest extends TestCase
             'status' => OrderStatus::PendingPayment,
             'total' => '500000.00',
         ]);
-        OrderItem::factory()->create(['order_id' => $order->id, 'quantity' => 2]);
+        $item = OrderItem::factory()->create(['order_id' => $order->id, 'quantity' => 2]);
+        $item->variant()->update(['reserved_quantity' => 2]);
 
         $this->postJson('/api/webhooks/payment/payos', $this->payosPayload($order->id, '00'))->assertOk();
 

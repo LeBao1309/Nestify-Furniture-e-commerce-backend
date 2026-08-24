@@ -8,6 +8,10 @@ use Illuminate\Foundation\Http\FormRequest;
 
 class ConvertToOrderRequest extends FormRequest
 {
+    protected function prepareForValidation(): void
+    {
+        $this->merge(['idempotency_key' => $this->header('Idempotency-Key')]);
+    }
     public function authorize(): bool
     {
         return true;
@@ -17,6 +21,7 @@ class ConvertToOrderRequest extends FormRequest
     {
         return [
             'address_id' => ['required', 'integer', 'exists:addresses,id'],
+            'idempotency_key' => ['required', 'string', 'min:16', 'max:128'],
         ];
     }
 

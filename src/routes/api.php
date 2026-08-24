@@ -9,6 +9,7 @@ use App\Http\Controllers\Admin\DashboardController;
 use App\Http\Controllers\Admin\HealthController;
 use App\Http\Controllers\Admin\MediaLibraryController;
 use App\Http\Controllers\Admin\OrderController as AdminOrderController;
+use App\Http\Controllers\Admin\PaymentExceptionController as AdminPaymentExceptionController;
 use App\Http\Controllers\Admin\PermissionController;
 use App\Http\Controllers\Admin\ProductAiController;
 use App\Http\Controllers\Admin\ProductController as AdminProductController;
@@ -208,6 +209,8 @@ Route::prefix('admin')->middleware(['auth:sanctum'])->group(function () {
         Route::post('orders/{id}/refund/complete', [AdminOrderController::class, 'completeManualRefund']);
         Route::post('return-requests/{id}/refund', [AdminReturnRequestController::class, 'recordRefund']);
         Route::post('return-requests/{id}/complete', [AdminReturnRequestController::class, 'complete']);
+        Route::get('payment-exceptions', [AdminPaymentExceptionController::class, 'index']);
+        Route::post('payment-exceptions/{id}/resolve-refund', [AdminPaymentExceptionController::class, 'resolveByRefund']);
     });
     Route::middleware('check.permission:moderate_reviews')->group(function () {
         Route::get('reviews', [ReviewModerationController::class, 'index']);

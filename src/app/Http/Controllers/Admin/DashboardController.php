@@ -14,6 +14,8 @@ use App\Models\OrderItem;
 use App\Models\Payment;
 use App\Models\Product;
 use App\Models\ProductVariant;
+use App\Models\PaymentException;
+use App\Models\Refund;
 use App\Models\ReturnRequest;
 use App\Models\Review;
 use App\Models\StockMovement;
@@ -52,26 +54,24 @@ final class DashboardController extends Controller
             ->groupBy('status')
             ->pluck('total', 'status');
 
-        $manualRefundQuery = Payment::query()
-            ->where('gateway', 'payos')
-            ->where('status', PaymentStatus::Refunded)
-            ->whereNull('manual_refund_completed_at')
-            ->whereHas('order.cancellationAudit', fn ($query) => $query->where('new_values->refund_recorded', true));
+        $manualRefundQuery = Refund::query()->whereIn('status', ['requested', 'processing']);
 
         $recentManualRefunds = (clone $manualRefundQuery)
-            ->with(['order:id,order_number,user_id', 'order.cancellationAudit'])
-            ->latest('payments.updated_at')
+            ->with(['order:id,order_number,user_id'])
+            ->latest('requested_at')
             ->limit(5)
             ->get();
 
         $paidPayments = Payment::query()
             ->whereIn('status', [PaymentStatus::Paid, PaymentStatus::Refunded, PaymentStatus::PartiallyRefunded])
             ->whereBetween('paid_at', [$from->copy()->utc(), $to->copy()->utc()]);
-        $refundedPayments = Payment::query()
-            ->whereIn('status', [PaymentStatus::Refunded, PaymentStatus::PartiallyRefunded])
-            ->whereBetween('refunded_at', [$from->copy()->utc(), $to->copy()->utc()]);
         $cashCollected = (float) (clone $paidPayments)->sum('paid_amount');
-        $refunds = (float) (clone $refundedPayments)->sum('refunded_amount');
+        $transferredRefunds = Refund::query()->where('status', 'succeeded')
+            ->whereBetween('completed_at', [$from->copy()->utc(), $to->copy()->utc()]);
+        $pendingRefunds = Refund::query()->whereIn('status', ['requested', 'processing'])
+            ->whereBetween('requested_at', [$from->copy()->utc(), $to->copy()->utc()]);
+        $refundTransferred = (float) (clone $transferredRefunds)->sum('amount');
+        $refundPending = (float) (clone $pendingRefunds)->sum('amount');
         $codReceivable = (float) Payment::query()
             ->where('gateway', 'cod')->where('status', PaymentStatus::Pending)
             ->whereHas('order', fn ($query) => $query->where('status', '!=', OrderStatus::Cancelled))
@@ -105,10 +105,10 @@ final class DashboardController extends Controller
             $series[$key] ??= ['period' => $key, 'cash_collected' => 0.0, 'refunds' => 0.0, 'net_revenue' => 0.0];
             $series[$key]['cash_collected'] += (float) $payment->paid_amount;
         }
-        foreach ((clone $refundedPayments)->cursor() as $payment) {
-            $key = $bucketKey($payment->refunded_at);
+        foreach ((clone $transferredRefunds)->cursor() as $refund) {
+            $key = $bucketKey($refund->completed_at);
             $series[$key] ??= ['period' => $key, 'cash_collected' => 0.0, 'refunds' => 0.0, 'net_revenue' => 0.0];
-            $series[$key]['refunds'] += (float) $payment->refunded_amount;
+            $series[$key]['refunds'] += (float) $refund->amount;
         }
         ksort($series);
         $series = array_values(array_map(static function (array $row): array {
@@ -250,7 +250,7 @@ final class DashboardController extends Controller
                     'returned_to_store' => (int) ($ordersByStatus[OrderStatus::ReturnedToStore->value] ?? 0),
                     'cancelled' => (int) ($ordersByStatus[OrderStatus::Cancelled->value] ?? 0),
                 ],
-                'revenue' => $cashCollected - $refunds,
+                'revenue' => $cashCollected - $refundTransferred,
                 'finance' => [
                     'date_from' => $from->toDateString(),
                     'date_to' => $to->toDateString(),
@@ -258,13 +258,18 @@ final class DashboardController extends Controller
                     'interval' => $interval,
                     'order_value' => $orderValue,
                     'cash_collected' => $cashCollected,
-                    'refunds' => $refunds,
-                    'net_revenue' => $cashCollected - $refunds,
+                    'refunds' => $refundTransferred,
+                    'refund_pending_transfer' => $refundPending,
+                    'refund_transferred' => $refundTransferred,
+                    'net_revenue' => $cashCollected - $refundTransferred,
+                    'net_collected_cash' => $cashCollected - $refundTransferred,
                     'cod_receivable' => $codReceivable,
                     'units_sold' => $unitsSold,
                     'orders_placed' => (int) $periodOrderCounts->sum(),
                     'orders_delivered' => Order::query()->where('status', OrderStatus::Delivered)
                         ->whereBetween('delivered_at', [$from->copy()->utc(), $to->copy()->utc()])->count(),
+                    'delivered_order_value' => (float) Order::query()->where('status', OrderStatus::Delivered)
+                        ->whereBetween('delivered_at', [$from->copy()->utc(), $to->copy()->utc()])->sum('total'),
                     'series' => $series,
                 ],
                 'inventory' => [
@@ -297,6 +302,7 @@ final class DashboardController extends Controller
                     'return_requests_pending' => ReturnRequest::query()->where('status', 'requested')->count(),
                     'return_refunds_pending' => ReturnRequest::query()->where('status', 'received')->count(),
                     'return_payouts_pending' => ReturnRequest::query()->where('status', 'refund_pending')->count(),
+                    'payment_exceptions' => PaymentException::query()->whereIn('status', ['open', 'refund_pending'])->count(),
                 ],
                 'catalog' => [
                     'products' => (int) Product::count(),
@@ -306,13 +312,14 @@ final class DashboardController extends Controller
                 'pending_reviews' => (int) Review::where('status', ReviewStatus::Pending)->count(),
                 'manual_refunds' => [
                     'count' => (clone $manualRefundQuery)->count(),
-                    'total_amount' => (float) (clone $manualRefundQuery)->sum('refunded_amount'),
-                    'orders' => $recentManualRefunds->map(fn (Payment $payment) => [
-                        'id' => $payment->order->id,
-                        'order_number' => $payment->order->order_number,
-                        'amount' => (float) $payment->refunded_amount,
-                        'reason' => $payment->order->cancellationAudit?->new_values['reason'] ?? null,
-                        'cancelled_at' => $payment->order->cancellationAudit?->created_at?->toIso8601String(),
+                    'total_amount' => (float) (clone $manualRefundQuery)->sum('amount'),
+                    'orders' => $recentManualRefunds->map(fn (Refund $refund) => [
+                        'id' => $refund->order->id,
+                        'order_number' => $refund->order->order_number,
+                        'refund_id' => $refund->id,
+                        'amount' => (float) $refund->amount,
+                        'reason' => $refund->reason,
+                        'cancelled_at' => $refund->requested_at?->toIso8601String(),
                     ])->values(),
                 ],
             ],

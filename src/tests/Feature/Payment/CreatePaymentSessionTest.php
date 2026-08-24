@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Feature\Payment;
 
 use App\Enums\OrderStatus;
+use App\Exceptions\GatewayUnavailableException;
 use App\Models\Order;
 use App\Models\User;
 use App\Services\Payment\PaymentGatewayRegistry;
@@ -100,6 +101,24 @@ class CreatePaymentSessionTest extends TestCase
             'id' => $this->order->id,
             'payment_url' => 'https://pay.payos.vn/web/retry-safe',
         ]);
+    }
+
+    public function test_unknown_create_outcome_recovers_existing_provider_session(): void
+    {
+        $mockGateway = $this->createMock(PayOsGateway::class);
+        $mockGateway->method('slug')->willReturn('payos');
+        $mockGateway->expects($this->once())->method('createSession')->willThrowException(new GatewayUnavailableException('payos'));
+        $mockGateway->expects($this->once())->method('recoverSession')->willReturn([
+            'payment_url' => 'https://pay.payos.vn/web/recovered',
+            'transaction_id' => (string) $this->order->id,
+        ]);
+        $registry = new PaymentGatewayRegistry;
+        $registry->register($mockGateway);
+        $this->app->instance(PaymentGatewayRegistry::class, $registry);
+
+        $this->actingAs($this->customer)->postJson("/api/orders/{$this->order->id}/payment-session", ['gateway' => 'payos'])
+            ->assertOk()->assertJsonPath('data.payment_url', 'https://pay.payos.vn/web/recovered');
+        $this->assertDatabaseHas('orders', ['id' => $this->order->id, 'payment_url' => 'https://pay.payos.vn/web/recovered']);
     }
 
     // ── Authentication ────────────────────────────────────────────────────────

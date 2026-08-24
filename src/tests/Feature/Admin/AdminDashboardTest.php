@@ -13,6 +13,7 @@ use App\Models\OrderItem;
 use App\Models\Payment;
 use App\Models\Product;
 use App\Models\ProductVariant;
+use App\Models\Refund;
 use App\Models\Review;
 use App\Models\StockMovement;
 use App\Models\User;
@@ -82,7 +83,7 @@ class AdminDashboardTest extends TestCase
             'payment_method' => 'payos',
             'order_number' => 'NES-260815-0013',
         ]);
-        Payment::create([
+        $payment = Payment::create([
             'order_id' => $order->id,
             'gateway' => 'payos',
             'gateway_transaction_id' => 'tx-dashboard-refund',
@@ -90,6 +91,11 @@ class AdminDashboardTest extends TestCase
             'amount' => '10000.00',
             'refunded_amount' => '10000.00',
             'raw_response' => [],
+        ]);
+        Refund::create([
+            'order_id' => $order->id, 'payment_id' => $payment->id, 'amount' => '10000.00', 'currency' => 'VND',
+            'status' => 'requested', 'reason' => 'Không còn nhu cầu', 'idempotency_key' => 'dashboard-refund-reminder',
+            'request_fingerprint' => hash('sha256', 'dashboard-refund-reminder'), 'requested_at' => now(),
         ]);
         AuditLog::create([
             'user_id' => $customer->id,
@@ -115,7 +121,7 @@ class AdminDashboardTest extends TestCase
         $customer = User::factory()->create();
         $admin = $this->makeSuperAdmin();
         $order = Order::factory()->cancelled()->create(['user_id' => $customer->id, 'payment_method' => 'payos']);
-        Payment::create([
+        $completedPayment = Payment::create([
             'order_id' => $order->id,
             'gateway' => 'payos',
             'gateway_transaction_id' => 'tx-completed-refund',
@@ -125,6 +131,12 @@ class AdminDashboardTest extends TestCase
             'manual_refund_completed_at' => now(),
             'manual_refund_completed_by' => $admin->id,
             'manual_refund_reference' => 'BANK-001',
+        ]);
+        Refund::create([
+            'order_id' => $order->id, 'payment_id' => $completedPayment->id, 'amount' => '10000.00', 'currency' => 'VND',
+            'status' => 'succeeded', 'reason' => 'Completed', 'idempotency_key' => 'dashboard-refund-completed',
+            'request_fingerprint' => hash('sha256', 'dashboard-refund-completed'), 'requested_at' => now(),
+            'external_reference' => 'BANK-001', 'completed_by' => $admin->id, 'completed_at' => now(),
         ]);
         AuditLog::create([
             'user_id' => $customer->id,
@@ -153,9 +165,8 @@ class AdminDashboardTest extends TestCase
             'paid_amount' => 120000,
             'paid_at' => Carbon::parse("{$day} 00:30:00", 'Asia/Ho_Chi_Minh')->utc(),
         ]);
-
         $refundedOrder = Order::factory()->cancelled()->create(['total' => 50000]);
-        Payment::create([
+        $refundedPayment = Payment::create([
             'order_id' => $refundedOrder->id,
             'gateway' => 'payos',
             'gateway_transaction_id' => 'tz-refund',
@@ -165,6 +176,13 @@ class AdminDashboardTest extends TestCase
             'refunded_amount' => 50000,
             'paid_at' => Carbon::parse('2026-08-20 12:00:00', 'Asia/Ho_Chi_Minh')->utc(),
             'refunded_at' => Carbon::parse("{$day} 23:30:00", 'Asia/Ho_Chi_Minh')->utc(),
+        ]);
+        Refund::create([
+            'order_id' => $refundedOrder->id, 'payment_id' => $refundedPayment->id, 'amount' => 50000, 'currency' => 'VND',
+            'status' => 'succeeded', 'reason' => 'Period refund', 'idempotency_key' => 'dashboard-period-refund',
+            'request_fingerprint' => hash('sha256', 'dashboard-period-refund'),
+            'requested_at' => Carbon::parse("{$day} 22:30:00", 'Asia/Ho_Chi_Minh')->utc(),
+            'external_reference' => 'PERIOD-REF', 'completed_at' => Carbon::parse("{$day} 23:30:00", 'Asia/Ho_Chi_Minh')->utc(),
         ]);
 
         $codOrder = Order::factory()->create(['payment_method' => 'cod', 'total' => 300000]);
@@ -225,6 +243,29 @@ class AdminDashboardTest extends TestCase
             ->assertJsonPath('data.top_sellers.0.units_sold', 3)
             ->assertJsonPath('data.top_sellers.0.delivered_value', 600000)
             ->assertJsonPath('data.finance.units_sold', 3);
+    }
+
+    public function test_refund_reporting_keeps_each_transfer_in_its_own_period(): void
+    {
+        $order = Order::factory()->cancelled()->create(['total' => 150000]);
+        $payment = Payment::create([
+            'order_id' => $order->id, 'gateway' => 'payos', 'gateway_transaction_id' => 'period-split',
+            'status' => 'refunded', 'amount' => 150000, 'paid_amount' => 150000, 'refunded_amount' => 150000,
+        ]);
+        foreach ([['july', 100000, '2026-07-15 10:00:00'], ['august', 50000, '2026-08-15 10:00:00']] as [$key, $amount, $time]) {
+            Refund::create([
+                'order_id' => $order->id, 'payment_id' => $payment->id, 'amount' => $amount, 'currency' => 'VND',
+                'status' => 'succeeded', 'reason' => 'Period split', 'idempotency_key' => "period-{$key}",
+                'request_fingerprint' => hash('sha256', "period-{$key}"), 'requested_at' => Carbon::parse($time, 'Asia/Ho_Chi_Minh')->utc(),
+                'external_reference' => strtoupper($key), 'completed_at' => Carbon::parse($time, 'Asia/Ho_Chi_Minh')->utc(),
+            ]);
+        }
+
+        $admin = $this->makeSuperAdmin();
+        $this->actingAs($admin)->getJson('/api/admin/dashboard?date_from=2026-07-01&date_to=2026-07-31')
+            ->assertOk()->assertJsonPath('data.finance.refund_transferred', 100000);
+        $this->actingAs($admin)->getJson('/api/admin/dashboard?date_from=2026-08-01&date_to=2026-08-31')
+            ->assertOk()->assertJsonPath('data.finance.refund_transferred', 50000);
     }
 
     public function test_customer_without_permission_cannot_access_dashboard(): void

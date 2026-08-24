@@ -4,18 +4,25 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Concurrency;
 
+use App\Actions\ConsumeVoucher;
 use App\DTOs\OrderCreateDTO;
 use App\Enums\OrderStatus;
+use App\Enums\PaymentStatus;
 use App\Exceptions\FlashSaleUnavailableException;
 use App\Exceptions\InsufficientStockException;
+use App\Exceptions\RefundConflictException;
+use App\Exceptions\VoucherNotApplicableException;
 use App\Models\Address;
 use App\Models\Cart;
 use App\Models\CartItem;
 use App\Models\Order;
+use App\Models\Payment;
 use App\Models\ProductVariant;
 use App\Models\User;
+use App\Models\Voucher;
 use App\Services\CartService;
 use App\Services\OrderService;
+use App\Services\RefundService;
 use Illuminate\Support\Facades\DB;
 use PHPUnit\Framework\Attributes\Group;
 use Tests\TestCase;
@@ -177,6 +184,56 @@ class CommerceConcurrencyTest extends TestCase
             'flash_sale_reserved_quantity' => 1,
             'reserved_quantity' => 1,
         ]);
+    }
+
+    public function test_parallel_refunds_cannot_reserve_more_than_paid_amount(): void
+    {
+        $actor = User::factory()->create();
+        $order = Order::factory()->create(['status' => OrderStatus::PendingConfirmation, 'payment_method' => 'payos', 'total' => '100000.00']);
+        Payment::create([
+            'order_id' => $order->id, 'gateway' => 'payos', 'gateway_transaction_id' => 'pg-refund-race',
+            'status' => PaymentStatus::Paid, 'amount' => '100000.00', 'paid_amount' => '100000.00', 'paid_at' => now(),
+        ]);
+
+        $statuses = $this->runInParallel(2, function (int $worker) use ($actor, $order): int {
+            try {
+                app(RefundService::class)->requestDirect(
+                    Order::findOrFail($order->id), '100000.00', 'Concurrent refund', "refund-race-worker-{$worker}", User::findOrFail($actor->id),
+                );
+
+                return 0;
+            } catch (RefundConflictException) {
+                return 2;
+            }
+        });
+
+        sort($statuses);
+        $this->assertSame([0, 2], $statuses);
+        $this->assertDatabaseCount('refunds', 1);
+        $this->assertSame('100000.00', (string) DB::table('refunds')->sum('amount'));
+    }
+
+    public function test_parallel_distinct_orders_cannot_exceed_per_user_voucher_quota(): void
+    {
+        $user = User::factory()->create();
+        $voucher = Voucher::factory()->create(['max_usage_per_user' => 1, 'max_usage_total' => 100, 'current_usage' => 0]);
+        $orders = Order::factory()->count(2)->create(['user_id' => $user->id]);
+
+        $statuses = $this->runInParallel(2, function (int $worker) use ($user, $voucher, $orders): int {
+            try {
+                DB::transaction(fn () => app(ConsumeVoucher::class)->execute($voucher->id, $user->id, $orders[$worker]->id));
+
+                return 0;
+            } catch (VoucherNotApplicableException) {
+                return 2;
+            }
+        });
+
+        sort($statuses);
+        $this->assertSame([0, 2], $statuses);
+        $this->assertDatabaseCount('voucher_usages', 1);
+        $this->assertDatabaseHas('voucher_user_counters', ['voucher_id' => $voucher->id, 'user_id' => $user->id, 'used_count' => 1]);
+        $this->assertSame(1, $voucher->fresh()->current_usage);
     }
 
     /**

@@ -177,7 +177,7 @@ class RoomSceneController extends Controller
             ], 404);
         }
 
-        $order = $this->service->convertToOrder($scene, $request->user(), (int) $request->validated('address_id'));
+        $order = $this->service->convertToOrder($scene, $request->user(), (int) $request->validated('address_id'), $request->validated('idempotency_key'));
 
         return response()->json(['data' => new OrderResource($order)], 201);
     }

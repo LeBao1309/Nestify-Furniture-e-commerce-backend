@@ -9,6 +9,7 @@ use App\Exceptions\FlashSaleUnavailableException;
 use App\Exceptions\ForbiddenException;
 use App\Exceptions\GatewayUnavailableException;
 use App\Exceptions\InactiveVariantException;
+use App\Exceptions\InventoryInvariantException;
 use App\Exceptions\InsufficientStockException;
 use App\Exceptions\InvalidOrderTransitionException;
 use App\Exceptions\NotVerifiedPurchaseException;
@@ -16,6 +17,7 @@ use App\Exceptions\OrderAlreadyPaidException;
 use App\Exceptions\PaymentNotFoundException;
 use App\Exceptions\PaymentSignatureInvalidException;
 use App\Exceptions\RefundExceedsPaymentException;
+use App\Exceptions\RefundConflictException;
 use App\Exceptions\RoleInUseException;
 use App\Exceptions\StaffCannotPurchaseException;
 use App\Exceptions\VoucherExhaustedException;
@@ -66,6 +68,9 @@ return Application::configure(basePath: dirname(__DIR__))
         $exceptions->render(function (InactiveVariantException $e): JsonResponse {
             return response()->json(['error' => ['code' => 'INACTIVE_VARIANT', 'message' => $e->getMessage()]], 409);
         });
+        $exceptions->render(function (InventoryInvariantException $e): JsonResponse {
+            return response()->json(['error' => ['code' => 'INVENTORY_INVARIANT_VIOLATION', 'message' => 'Dữ liệu tồn kho không nhất quán; thao tác đã dừng an toàn.']], 409);
+        });
         $exceptions->render(function (VoucherExhaustedException $e): JsonResponse {
             return response()->json(['error' => ['code' => 'VOUCHER_EXHAUSTED', 'message' => $e->getMessage()]], 409);
         });
@@ -110,6 +115,9 @@ return Application::configure(basePath: dirname(__DIR__))
         });
         $exceptions->render(function (RefundExceedsPaymentException $e): JsonResponse {
             return response()->json(['error' => ['code' => 'REFUND_EXCEEDS_PAYMENT', 'message' => $e->getMessage()]], 409);
+        });
+        $exceptions->render(function (RefundConflictException $e): JsonResponse {
+            return response()->json(['error' => ['code' => $e->errorCode, 'message' => $e->getMessage()]], 409);
         });
         $exceptions->render(function (RoleInUseException $e): JsonResponse {
             return response()->json(['error' => ['code' => 'ROLE_IN_USE', 'message' => 'Không thể xoá vai trò đang được gán. Hãy gỡ vai trò khỏi tất cả nhân viên trước.', 'details' => ['users_count' => $e->usageCount]]], 409);
