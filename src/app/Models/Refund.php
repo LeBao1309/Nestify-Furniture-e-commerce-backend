@@ -7,6 +7,7 @@ namespace App\Models;
 use App\Enums\RefundStatus;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class Refund extends Model
 {
@@ -27,8 +28,28 @@ class Refund extends Model
         'needs_review_at' => 'datetime',
     ];
 
-    public function order(): BelongsTo { return $this->belongsTo(Order::class); }
-    public function payment(): BelongsTo { return $this->belongsTo(Payment::class); }
-    public function requestedBy(): BelongsTo { return $this->belongsTo(User::class, 'requested_by'); }
-    public function completedBy(): BelongsTo { return $this->belongsTo(User::class, 'completed_by'); }
+    public function order(): BelongsTo
+    {
+        return $this->belongsTo(Order::class);
+    }
+
+    public function payment(): BelongsTo
+    {
+        return $this->belongsTo(Payment::class);
+    }
+
+    public function requestedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'requested_by');
+    }
+
+    public function completedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'completed_by');
+    }
+
+    public function payoutDetail(): HasOne
+    {
+        return $this->hasOne(RefundPayoutDetail::class);
+    }
 }

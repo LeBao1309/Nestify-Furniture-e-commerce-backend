@@ -392,7 +392,8 @@ Còn open: FTS Vietnamese dict — xem [`decisions-pending.md`](decisions-pendin
 `products.variant_options` giữ swatch tương thích ngược trong JSONB: `color` lưu hex; `surface` lưu `image_url` và loại vật liệu. Label vẫn là identity được `product_variants.attributes`/`options_key` tham chiếu.
 ## Additive commerce integrity schema — 2026-08-24
 
-- `refunds`: immutable logical refund operations; unique `(payment_id, idempotency_key)`. Active capacity states are `requested`, `processing`, and `succeeded`; uncertain legacy rows remain `legacy_unknown`.
+- `refunds`: immutable logical refund operations; unique `(payment_id, idempotency_key)`. Capacity states are `requested`, `processing`, `needs_review`, and `succeeded`; uncertain legacy rows remain `legacy_unknown`.
+- `refund_payout_details`: exactly one payout destination per refund (`UNIQUE refund_id`). Account holder and account number use Laravel encrypted casts; only the last four digits are stored separately for masked operational display. State is `submitted`, `verified`, or `correction_required`. A refund cannot enter transfer processing or succeed until this row is `verified`.
 - `payment_events`: verified gateway facts; gateway transaction identity is unique.
 - `payment_exceptions`: persistent operational exceptions such as `PAID_AFTER_CANCELLATION`, including audited resolution.
 - `voucher_user_counters`: unique `(voucher_id, user_id)` counter serialized in the checkout transaction.

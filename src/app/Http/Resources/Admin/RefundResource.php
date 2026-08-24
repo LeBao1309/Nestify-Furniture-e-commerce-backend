@@ -29,6 +29,31 @@ class RefundResource extends JsonResource
             'failure_reason' => $this->failure_reason,
             'failed_by' => $this->failed_by,
             'needs_review_at' => $this->needs_review_at?->toIso8601String(),
+            'payout_destination' => $this->whenLoaded('payoutDetail', function () use ($request) {
+                if (! $this->payoutDetail) {
+                    return null;
+                }
+
+                $detail = [
+                    'status' => $this->payoutDetail->status,
+                    'bank_name' => $this->payoutDetail->bank_name,
+                    'account_number_masked' => '******'.$this->payoutDetail->account_number_last4,
+                    'correction_reason' => $this->payoutDetail->correction_reason,
+                    'submitted_at' => $this->payoutDetail->submitted_at?->toIso8601String(),
+                    'verified_at' => $this->payoutDetail->verified_at?->toIso8601String(),
+                    'verified_by' => $this->payoutDetail->verifier ? [
+                        'id' => $this->payoutDetail->verifier->id,
+                        'name' => $this->payoutDetail->verifier->name,
+                    ] : null,
+                ];
+
+                if ($request->user()?->can('refund')) {
+                    $detail['account_holder_name'] = $this->payoutDetail->account_holder_name;
+                    $detail['account_number'] = $this->payoutDetail->account_number;
+                }
+
+                return $detail;
+            }),
         ];
     }
 }

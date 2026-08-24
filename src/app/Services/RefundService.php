@@ -40,7 +40,9 @@ class RefundService
                 || in_array($lockedOrder->status, [OrderStatus::Paid, OrderStatus::Processing], true);
 
             $replay = $this->existingIdempotentRefund($payment, $amount, $reason, $idempotencyKey, 'direct');
-            if ($replay) return $replay;
+            if ($replay) {
+                return $replay;
+            }
 
             if (! in_array($lockedOrder->status, [OrderStatus::PendingConfirmation, OrderStatus::PendingPayment, OrderStatus::Paid, OrderStatus::Processing], true)) {
                 throw new RefundConflictException(match ($lockedOrder->status) {
@@ -79,6 +81,7 @@ class RefundService
         }
         if ($payment->gateway === 'cod' && $payment->status === PaymentStatus::Pending) {
             $payment->update(['status' => PaymentStatus::Failed, 'terminal_reason' => 'order_cancelled']);
+
             return null;
         }
         if ($payment->gateway !== 'payos' || ! in_array($payment->status, [PaymentStatus::Paid, PaymentStatus::PartiallyRefunded, PaymentStatus::Refunded], true)) {
@@ -110,7 +113,9 @@ class RefundService
             $available = $this->availableAmount($payment);
             $requestedAmount = bccomp($available, '0', 2) > 0 ? $available : (string) $return->refund_amount;
             $replay = $this->existingIdempotentRefund($payment, $requestedAmount, $reason ?? 'Hoàn tiền đổi trả', $idempotencyKey, 'return');
-            if ($replay && $return->status === ReturnRequestStatus::RefundPending) return $return;
+            if ($replay && $return->status === ReturnRequestStatus::RefundPending) {
+                return $return;
+            }
             if ($return->status === ReturnRequestStatus::RefundPending) {
                 throw new RefundConflictException('Yêu cầu đổi trả đã có một khoản hoàn khác.', 'REFUND_IDEMPOTENCY_CONFLICT');
             }
@@ -119,6 +124,7 @@ class RefundService
             }
             if (bccomp((string) $order->total, '0', 2) === 0) {
                 $return->update(['status' => ReturnRequestStatus::Completed, 'completed_at' => now()]);
+
                 return $return;
             }
 
@@ -142,11 +148,13 @@ class RefundService
                 if (! hash_equals((string) $locked->external_reference, $reference)) {
                     throw new RefundConflictException('Khoản hoàn đã hoàn tất với mã tham chiếu khác.', 'REFUND_ALREADY_COMPLETED');
                 }
+
                 return $locked;
             }
             if (! in_array($locked->status, [RefundStatus::Processing, RefundStatus::NeedsReview], true)) {
                 throw new RefundConflictException('Khoản hoàn không ở trạng thái có thể hoàn tất.', 'REFUND_STATE_CONFLICT');
             }
+            $this->requireVerifiedPayoutDestination($locked);
 
             $oldStatus = $locked->status->value;
             $now = now();
@@ -174,10 +182,13 @@ class RefundService
         return DB::transaction(function () use ($refund, $actor): Refund {
             [, $payment] = $this->lockOrderThenPayment($refund->order_id);
             $locked = Refund::query()->whereKey($refund->id)->lockForUpdate()->firstOrFail();
-            if ($locked->status === RefundStatus::Processing) return $locked;
+            if ($locked->status === RefundStatus::Processing) {
+                return $locked;
+            }
             if (! in_array($locked->status, [RefundStatus::Requested, RefundStatus::Failed], true)) {
                 throw new RefundConflictException('Khoản hoàn không thể bắt đầu chuyển tiền.', 'REFUND_STATE_CONFLICT');
             }
+            $this->requireVerifiedPayoutDestination($locked);
             if ($locked->status === RefundStatus::Failed && bccomp((string) $locked->amount, $this->availableAmount($payment), 2) > 0) {
                 throw new RefundConflictException('Số dư hoàn tiền đã được khoản hoàn khác sử dụng.', 'REFUND_EXCEEDS_PAYMENT');
             }
@@ -192,6 +203,7 @@ class RefundService
             ]);
             $this->syncReservedSummary($payment);
             $this->writeAudit($actor, 'refund.processing', $locked, ['status' => $old], ['status' => RefundStatus::Processing->value]);
+
             return $locked->fresh();
         }, 3);
     }
@@ -211,13 +223,16 @@ class RefundService
         return DB::transaction(function () use ($refund, $reason, $actor): Refund {
             [, $payment] = $this->lockOrderThenPayment($refund->order_id);
             $locked = Refund::query()->whereKey($refund->id)->lockForUpdate()->firstOrFail();
-            if ($locked->status === RefundStatus::Cancelled) return $locked;
+            if ($locked->status === RefundStatus::Cancelled) {
+                return $locked;
+            }
             if ($locked->status !== RefundStatus::Requested) {
                 throw new RefundConflictException('Chỉ có thể huỷ nghĩa vụ chưa bắt đầu chuyển tiền.', 'REFUND_STATE_CONFLICT');
             }
             $locked->update(['status' => RefundStatus::Cancelled, 'failure_reason' => $reason]);
             $this->syncReservedSummary($payment);
             $this->writeAudit($actor, 'refund.cancelled', $locked, ['status' => RefundStatus::Requested->value], ['status' => RefundStatus::Cancelled->value, 'reason' => $reason]);
+
             return $locked->fresh();
         }, 3);
     }
@@ -227,7 +242,9 @@ class RefundService
         return DB::transaction(function () use ($refund, $target, $actor, $reason, $reference): Refund {
             [, $payment] = $this->lockOrderThenPayment($refund->order_id);
             $locked = Refund::query()->whereKey($refund->id)->lockForUpdate()->firstOrFail();
-            if ($locked->status === $target) return $locked;
+            if ($locked->status === $target) {
+                return $locked;
+            }
             if ($locked->status !== RefundStatus::Processing) {
                 throw new RefundConflictException('Chỉ cập nhật kết quả cho khoản hoàn đang xử lý.', 'REFUND_STATE_CONFLICT');
             }
@@ -242,6 +259,7 @@ class RefundService
             ]);
             $this->syncReservedSummary($payment);
             $this->writeAudit($actor, 'refund.'.$target->value, $locked, ['status' => RefundStatus::Processing->value], ['status' => $target->value, 'reason' => $reason, 'reference' => $reference]);
+
             return $locked->fresh();
         }, 3);
     }
@@ -261,6 +279,7 @@ class RefundService
             $refund = $this->reserveRefund($order, $payment, $available, $note ?? 'Hoàn tiền thanh toán đến sau khi huỷ', $idempotencyKey, $actor, 'payment_exception');
             $lockedException->update(['status' => 'refund_pending', 'refund_id' => $refund->id, 'resolution' => 'refund', 'resolution_note' => $note]);
             $this->writeAudit($actor, 'payment_exception.refund_requested', $lockedException, ['status' => 'open'], ['status' => 'refund_pending', 'refund_id' => $refund->id]);
+
             return $refund;
         }, 3);
     }
@@ -276,7 +295,20 @@ class RefundService
         if (! $payment) {
             throw new PaymentNotFoundException;
         }
+
         return [$order, $payment];
+    }
+
+    private function requireVerifiedPayoutDestination(Refund $refund): void
+    {
+        // Decision Log:
+        // Refund money cannot leave the store until the customer-owned destination
+        // has been submitted and verified. Shipping/payment metadata is not a safe
+        // substitute for an explicitly confirmed beneficiary account.
+        $detail = $refund->payoutDetail()->lockForUpdate()->first();
+        if (! $detail || $detail->status !== 'verified') {
+            throw new RefundConflictException('Tài khoản nhận hoàn chưa được khách cung cấp và xác minh.', 'REFUND_PAYOUT_DESTINATION_NOT_VERIFIED');
+        }
     }
 
     private function reserveRefund(Order $order, Payment $payment, string $amount, ?string $reason, string $key, ?User $actor, string $context): Refund
@@ -284,7 +316,9 @@ class RefundService
         $normalized = bcadd($amount, '0', 2);
         $fingerprint = $this->fingerprint($normalized, $reason, $context);
         $existing = $this->existingIdempotentRefund($payment, $normalized, $reason, $key, $context);
-        if ($existing) return $existing;
+        if ($existing) {
+            return $existing;
+        }
 
         // Decision Log:
         // Payment is locked before summing capacity, so concurrent refunds cannot
@@ -305,16 +339,20 @@ class RefundService
             'requested_by' => $actor?->id, 'requested_at' => now(),
         ]);
         $this->syncReservedSummary($payment);
+
         return $refund;
     }
 
     private function existingIdempotentRefund(Payment $payment, string $amount, ?string $reason, string $key, string $context): ?Refund
     {
         $existing = Refund::query()->where('payment_id', $payment->id)->where('idempotency_key', $key)->lockForUpdate()->first();
-        if (! $existing) return null;
+        if (! $existing) {
+            return null;
+        }
         if (! hash_equals($existing->request_fingerprint, $this->fingerprint(bcadd($amount, '0', 2), $reason, $context))) {
             throw new RefundConflictException('Khoá idempotency đã được dùng cho một yêu cầu hoàn tiền khác.', 'REFUND_IDEMPOTENCY_CONFLICT');
         }
+
         return $existing;
     }
 
@@ -328,6 +366,7 @@ class RefundService
         $reserved = (string) Refund::query()->where('payment_id', $payment->id)
             ->whereIn('status', array_map(fn (RefundStatus $status) => $status->value, RefundStatus::consumingCapacity()))
             ->sum('amount');
+
         return bcsub((string) $payment->paid_amount, $reserved, 2);
     }
 
@@ -335,7 +374,9 @@ class RefundService
     {
         $order->loadMissing('items');
         foreach ($order->items as $item) {
-            if (! $item->variant_id) continue;
+            if (! $item->variant_id) {
+                continue;
+            }
             $this->releaseFlashSale->execute($order->id, $item->variant_id);
             if ($committed) {
                 $this->restockInventory->execute($item->variant_id, $item->quantity, "order:{$order->id}:restock:{$item->variant_id}", $order->id, 'full_refund');
@@ -343,7 +384,9 @@ class RefundService
                 $this->releaseInventory->execute($item->variant_id, $item->quantity, "order:{$order->id}:release:{$item->variant_id}", $order->id, 'full_refund');
             }
         }
-        if ($order->voucher_id) $this->releaseVoucher->execute($order->voucher_id, $order->id);
+        if ($order->voucher_id) {
+            $this->releaseVoucher->execute($order->voucher_id, $order->id);
+        }
     }
 
     private function syncReservedSummary(Payment $payment): void

@@ -301,7 +301,7 @@ class OrderService
      */
     public function show(int $orderId, User $user): Order
     {
-        $order = Order::with(['items', 'shippingAddress', 'latestPayment', 'returnRequest'])->findOrFail($orderId);
+        $order = Order::with(['items', 'shippingAddress', 'latestPayment', 'returnRequest', 'refunds.payoutDetail'])->findOrFail($orderId);
 
         abort_unless($user->id === $order->user_id, 403, 'Không có quyền xem đơn hàng này.');
 
