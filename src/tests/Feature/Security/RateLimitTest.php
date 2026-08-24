@@ -13,6 +13,10 @@ class RateLimitTest extends TestCase
 
     public function test_login_endpoint_is_throttled_after_five_attempts(): void
     {
+        // Isolate the IP-wide auth bucket from other authentication tests in the
+        // same PHP process. RefreshDatabase does not reset the cache-backed limiter.
+        $this->withServerVariables(['REMOTE_ADDR' => '192.0.2.55']);
+
         $payload = ['email' => 'attacker@example.com', 'password' => 'wrong-password'];
 
         // The `auth` limiter allows 5 attempts/min per email+IP. The first five
