@@ -27,6 +27,8 @@ class RefundResource extends JsonResource
             'completed_at' => $this->completed_at?->toIso8601String(),
             'failed_at' => $this->failed_at?->toIso8601String(),
             'failure_reason' => $this->failure_reason,
+            'failed_by' => $this->failed_by,
+            'needs_review_at' => $this->needs_review_at?->toIso8601String(),
         ];
     }
 }

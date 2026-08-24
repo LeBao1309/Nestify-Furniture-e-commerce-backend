@@ -137,6 +137,9 @@ class ReturnRequestController extends Controller
         $item = ReturnRequest::query()->whereKey($id)->firstOrFail();
         abort_unless($item->status === ReturnRequestStatus::RefundPending, 409, 'Khoản hoàn chưa được ghi nhận hoặc return đã hoàn tất.');
         $refund = Refund::query()->where('order_id', $item->order_id)->whereIn('status', ['requested', 'processing', 'succeeded'])->latest('id')->firstOrFail();
+        if ($refund->status === \App\Enums\RefundStatus::Requested) {
+            $refund = $this->refundService->startProcessing($refund, $request->user());
+        }
         $this->refundService->complete($refund, $validated['reference'], $validated['note'] ?? null, $request->user());
         $item->refresh();
 

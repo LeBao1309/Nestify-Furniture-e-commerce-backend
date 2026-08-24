@@ -50,6 +50,8 @@ class ReconcileStalePaymentsCommandTest extends TestCase
                     'amount' => 500000,
                     'amountPaid' => 500000,
                     'status' => 'PAID',
+                    'paymentLinkId' => 'plink-stale-paid',
+                    'transactions' => [['reference' => 'FT-STALE-PAID', 'amount' => 500000, 'code' => '00']],
                 ],
             ]),
         ]);
@@ -113,18 +115,22 @@ class ReconcileStalePaymentsCommandTest extends TestCase
                     'amount' => 500000,
                     'amountPaid' => 500000,
                     'status' => 'PAID',
+                    'paymentLinkId' => 'plink-late-paid',
+                    'transactions' => [['reference' => 'FT-LATE-PAID', 'amount' => 500000, 'code' => '00']],
                 ],
             ]),
         ]);
         $this->actingAs($user)->postJson("/api/orders/{$order->id}/payment/reconcile", ['gateway' => 'payos'])
             ->assertOk()
-            ->assertJsonPath('meta.payment_status', 'failed');
+            ->assertJsonPath('meta.payment_status', 'success');
 
         $this->assertDatabaseHas('payments', [
             'order_id' => $order->id,
-            'status' => PaymentStatus::Failed->value,
-            'terminal_reason' => 'reservation_expired',
+            'status' => PaymentStatus::Paid->value,
+            'terminal_reason' => 'paid_after_cancellation',
         ]);
+        $this->assertDatabaseHas('payment_events', ['gateway_transaction_reference' => 'FT-LATE-PAID']);
+        $this->assertDatabaseHas('payment_exceptions', ['order_id' => $order->id, 'type' => 'PAID_AFTER_CANCELLATION', 'status' => 'open']);
         $this->assertSame(10, $variant->fresh()->stock_quantity);
         $this->assertSame(0, $variant->fresh()->reserved_quantity);
     }

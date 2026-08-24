@@ -9,7 +9,7 @@
 #   - Migration chạy một lần trong release step, không chạy trong entrypoint
 #   - exec -T là bắt buộc cho non-interactive exec trong script
 # =============================================================
-set -euo pipefail
+set -Eeuo pipefail
 
 IMAGE_TAG=${1:?Error: IMAGE_TAG required. Usage: deploy.sh <IMAGE_TAG>}
 WORKDIR=/opt/nestify
@@ -29,29 +29,45 @@ cd "$WORKDIR"
 # Export để docker compose đọc trong ${IMAGE_TAG:-latest}
 export IMAGE_TAG
 
+DEPLOY_COMPLETE=0
+on_failure() {
+  if [ "$DEPLOY_COMPLETE" -ne 1 ]; then
+    # A failure after `artisan up`/nginx start must close the write window again.
+    # Both commands are best-effort because the app container may itself be unhealthy.
+    $COMPOSE_CMD exec -T app php artisan down --retry=60 --refresh=15 >/dev/null 2>&1 || true
+    $COMPOSE_CMD stop nginx >/dev/null 2>&1 || true
+    echo "ERROR: Deploy stopped. HTTP remains drained and Laravel remains in maintenance mode."
+    echo "Recovery: fix the failing step, rerun this deploy with the same image tag, then verify /api/health before running 'artisan up'."
+  fi
+}
+trap on_failure ERR
+
 # ─── [1/7] Pull image mới (chỉ app containers, không pull db/redis) ───────────
 echo "→ [1/7] Pulling new images..."
 $COMPOSE_CMD pull app queue scheduler nginx
 
 # ─── [2/7] Dừng worker trước migration ────────────────────────────────────────
-# App HTTP cũ vẫn phục vụ trong khi release image mới migrate. Queue/scheduler
-# phải dừng để không ghi dữ liệu bằng code cũ trong lúc schema đổi.
+# Authoritative refund/counter backfills require a closed write window.
 echo "→ [2/7] Stopping background workers..."
 $COMPOSE_CMD stop queue scheduler
 
+echo "→ [2/7] Entering maintenance mode and draining HTTP writes..."
+$COMPOSE_CMD exec -T app php artisan down --retry=60 --refresh=15
+$COMPOSE_CMD stop nginx
+
 # ─── [3/7] Chạy migration bằng image mới ──────────────────────────────────────
-# `run` tạo release container riêng. Nếu migration lỗi, set -e dừng deploy trước
-# khi thay HTTP app, nhờ đó app cũ vẫn đang phục vụ và lỗi hiện rõ trong Actions.
-# Migration phải backward-compatible vì app cũ còn sống trong khoảng ngắn này.
+# Old HTTP and workers are now unable to write legacy-only refund/counter state.
 echo "→ [3/7] Running production migrations..."
 $COMPOSE_CMD run --rm --no-deps app \
   php artisan migrate --force --no-interaction
+$COMPOSE_CMD run --rm --no-deps app php artisan commerce:reconcile-refunds
+$COMPOSE_CMD run --rm --no-deps app php artisan commerce:rebuild-voucher-user-counters
 
 # ─── [4/7] Restart HTTP app — db + redis giữ nguyên ───────────────────────────
 # up --no-deps: KHÔNG restart db/redis (tránh downtime + data risk)
 # KHÔNG dùng --build: phải dùng image đã pull, không build lại trên server
 echo "→ [4/7] Restarting app containers..."
-$COMPOSE_CMD up -d --no-deps --no-build app nginx
+$COMPOSE_CMD up -d --no-deps --no-build app
 
 # ─── [5/7] Đợi PHP-FPM healthcheck thật sự healthy ────────────────────────────
 echo "→ [5/7] Waiting for app container to be ready..."
@@ -96,7 +112,17 @@ $COMPOSE_CMD exec -T app php artisan config:cache
 $COMPOSE_CMD exec -T app php artisan route:cache
 $COMPOSE_CMD exec -T app php artisan event:cache
 $COMPOSE_CMD exec -T app php artisan storage:link --force
+$COMPOSE_CMD exec -T app php artisan commerce:reconcile-refunds
+$COMPOSE_CMD exec -T app php artisan commerce:rebuild-voucher-user-counters
+$COMPOSE_CMD exec -T app php artisan commerce:audit-invariants --json
 $COMPOSE_CMD up -d --no-deps --no-build queue scheduler
+$COMPOSE_CMD exec -T app php artisan up
+$COMPOSE_CMD up -d --no-deps --no-build nginx
+
+echo "→ [6/7] Running HTTP smoke check..."
+# Production nginx redirects HTTP to HTTPS. This probes loopback only; `--insecure`
+# avoids the expected certificate-hostname mismatch for 127.0.0.1.
+curl --fail --silent --show-error --location --insecure --retry 10 --retry-delay 3 http://127.0.0.1/api/health >/dev/null
 
 # ─── [7/7] Cleanup image cũ — giữ lại 5 image gần nhất ──────────────────────
 # Tránh disk đầy sau nhiều lần deploy (mỗi image ~200-500MB)
@@ -111,3 +137,5 @@ fi
 
 echo "✓ Image deploy complete: $IMAGE_TAG"
 echo "✓ Migrations applied; app, queue and scheduler are running."
+DEPLOY_COMPLETE=1
+trap - ERR

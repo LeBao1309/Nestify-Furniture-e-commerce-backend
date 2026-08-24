@@ -71,7 +71,8 @@ class PayOsGateway implements PaymentGateway
 
         return [
             'payment_url' => $checkoutUrl,
-            'transaction_id' => (string) $order->id,
+            'order_code' => (int) ($response->json('data.orderCode') ?? $order->id),
+            'payment_link_id' => (string) ($response->json('data.paymentLinkId') ?? ''),
         ];
     }
 
@@ -83,7 +84,11 @@ class PayOsGateway implements PaymentGateway
             return null;
         }
 
-        return ['payment_url' => $checkoutUrl, 'transaction_id' => (string) ($data['id'] ?? $data['orderCode'] ?? $order->id)];
+        return [
+            'payment_url' => $checkoutUrl,
+            'order_code' => (int) ($data['orderCode'] ?? $order->id),
+            'payment_link_id' => (string) ($data['id'] ?? $data['paymentLinkId'] ?? ''),
+        ];
     }
 
     /**
@@ -138,7 +143,9 @@ class PayOsGateway implements PaymentGateway
         $data = (array) $request->input('data', []);
 
         return [
-            'transaction_id' => (string) ($data['orderCode'] ?? ''),
+            'transaction_reference' => (string) ($data['reference'] ?? ''),
+            'order_code' => (int) ($data['orderCode'] ?? 0),
+            'payment_link_id' => isset($data['paymentLinkId']) ? (string) $data['paymentLinkId'] : null,
             'order_id' => (int) ($data['orderCode'] ?? 0),
             'status' => ($data['code'] ?? null) === '00' ? 'success' : 'failed',
             'amount' => (string) ($data['amount'] ?? ''),
@@ -160,8 +167,14 @@ class PayOsGateway implements PaymentGateway
             default => 'pending',
         };
 
+        $transactions = is_array($data['transactions'] ?? null) ? $data['transactions'] : [];
+        $paidTransaction = collect($transactions)->first(fn ($transaction) => is_array($transaction)
+            && in_array(strtoupper((string) ($transaction['code'] ?? $transaction['status'] ?? '')), ['00', 'PAID', 'SUCCESS'], true));
+
         return [
-            'transaction_id' => (string) ($data['orderCode'] ?? $order->id),
+            'transaction_reference' => (string) (($paidTransaction['reference'] ?? null) ?: ($data['reference'] ?? '')),
+            'order_code' => (int) ($data['orderCode'] ?? $order->id),
+            'payment_link_id' => (string) ($data['id'] ?? $data['paymentLinkId'] ?? ''),
             'order_id' => (int) ($data['orderCode'] ?? $order->id),
             'status' => $status,
             'amount' => (string) ($data['amountPaid'] ?? $data['amount'] ?? $order->total),

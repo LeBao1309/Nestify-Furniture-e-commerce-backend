@@ -104,8 +104,15 @@ class PayosWebhookTest extends TestCase
         $this->assertDatabaseHas('payments', [
             'order_id' => $this->order->id,
             'gateway' => 'payos',
-            'gateway_transaction_id' => (string) $this->order->id,
+            'gateway_transaction_id' => 'TF230204212323',
+            'gateway_order_code' => $this->order->id,
+            'gateway_payment_link_id' => '124c33293c43417ab7879e14c8d9eb18',
             'status' => PaymentStatus::Paid->value,
+        ]);
+        $this->assertDatabaseHas('payment_events', [
+            'gateway_transaction_reference' => 'TF230204212323',
+            'gateway_order_code' => $this->order->id,
+            'gateway_payment_link_id' => '124c33293c43417ab7879e14c8d9eb18',
         ]);
 
         $this->assertDatabaseHas('orders', [

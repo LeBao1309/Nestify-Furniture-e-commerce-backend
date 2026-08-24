@@ -61,7 +61,10 @@ class PaymentReconcileTest extends TestCase
                     'amountPaid' => $status === 'PAID' ? 500000 : 0,
                     'amountRemaining' => $status === 'PAID' ? 0 : 500000,
                     'status' => $status,
-                    'transactions' => [],
+                    'transactions' => $status === 'PAID' ? [[
+                        'reference' => 'FT260824998877',
+                        'code' => '00',
+                    ]] : [],
                 ],
             ], 200),
         ]);
@@ -90,6 +93,13 @@ class PaymentReconcileTest extends TestCase
             'order_id' => $this->order->id,
             'gateway' => 'payos',
             'status' => PaymentStatus::Paid->value,
+            'gateway_order_code' => $this->order->id,
+            'gateway_payment_link_id' => 'link123',
+        ]);
+        $this->assertDatabaseHas('payment_events', [
+            'gateway_transaction_reference' => 'FT260824998877',
+            'gateway_order_code' => $this->order->id,
+            'gateway_payment_link_id' => 'link123',
         ]);
     }
 
@@ -111,6 +121,31 @@ class PaymentReconcileTest extends TestCase
         $variant->refresh();
         $this->assertSame(7, $variant->stock_quantity);
         $this->assertSame(0, $variant->reserved_quantity);
+    }
+
+    public function test_reconcile_persists_paid_after_cancellation_without_recommitting_stock(): void
+    {
+        $this->order->update(['status' => OrderStatus::Cancelled, 'payment_method' => 'payos']);
+        Payment::create([
+            'order_id' => $this->order->id,
+            'gateway' => 'payos',
+            'status' => PaymentStatus::Failed,
+            'terminal_reason' => 'reservation_expired',
+            'amount' => '500000.00',
+            'paid_amount' => 0,
+        ]);
+        $variant = ProductVariant::factory()->create(['stock_quantity' => 10, 'reserved_quantity' => 0]);
+        OrderItem::factory()->create(['order_id' => $this->order->id, 'variant_id' => $variant->id, 'quantity' => 3]);
+        $this->fakePayosStatus('PAID');
+
+        $this->reconcile()->assertOk()->assertJsonPath('data.status', OrderStatus::Cancelled->value);
+        $this->reconcile()->assertOk()->assertJsonPath('data.status', OrderStatus::Cancelled->value);
+
+        $this->assertDatabaseCount('payment_events', 1);
+        $this->assertDatabaseCount('payment_exceptions', 1);
+        $this->assertDatabaseHas('payment_exceptions', ['order_id' => $this->order->id, 'type' => 'PAID_AFTER_CANCELLATION', 'status' => 'open']);
+        $this->assertSame(10, $variant->fresh()->stock_quantity);
+        $this->assertSame(0, $variant->fresh()->reserved_quantity);
     }
 
     public function test_reconcile_leaves_order_pending_when_payos_reports_pending(): void

@@ -64,6 +64,7 @@ class AdminDashboardTest extends TestCase
             ->assertJsonPath('data.orders.delivered', 1)
             ->assertJsonPath('data.revenue', 150000)
             ->assertJsonPath('data.finance.cash_collected', 150000)
+            ->assertJsonPath('data.finance.net_collected_cash', 150000)
             ->assertJsonPath('data.finance.net_revenue', 150000)
             ->assertJsonPath('data.catalog.products', 3)
             ->assertJsonPath('data.pending_reviews', 1)
@@ -200,6 +201,7 @@ class AdminDashboardTest extends TestCase
             ->assertJsonPath('data.finance.timezone', 'Asia/Ho_Chi_Minh')
             ->assertJsonPath('data.finance.cash_collected', 120000)
             ->assertJsonPath('data.finance.refunds', 50000)
+            ->assertJsonPath('data.finance.net_collected_cash', 70000)
             ->assertJsonPath('data.finance.net_revenue', 70000)
             ->assertJsonPath('data.finance.cod_receivable', 300000);
     }

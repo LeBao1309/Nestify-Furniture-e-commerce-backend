@@ -88,7 +88,10 @@ class OrderController extends Controller
 
     public function completeManualRefund(CompleteManualRefundRequest $request, int $id): JsonResponse
     {
-        $refund = Refund::query()->where('order_id', $id)->whereIn('status', ['requested', 'processing', 'succeeded'])->latest('id')->firstOrFail();
+        $refund = Refund::query()->where('order_id', $id)->whereIn('status', ['requested', 'processing', 'needs_review', 'succeeded'])->latest('id')->firstOrFail();
+        if ($refund->status === \App\Enums\RefundStatus::Requested) {
+            $refund = $this->refundService->startProcessing($refund, $request->user());
+        }
         $refund = $this->refundService->complete(
             $refund,
             $request->validated('reference'),
@@ -97,6 +100,32 @@ class OrderController extends Controller
         );
 
         return response()->json(['data' => new RefundResource($refund)]);
+    }
+
+    public function startRefund(Request $request, int $refund): JsonResponse
+    {
+        return response()->json(['data' => new RefundResource($this->refundService->startProcessing(Refund::findOrFail($refund), $request->user()))]);
+    }
+
+    public function failRefund(Request $request, int $refund): JsonResponse
+    {
+        $validated = $request->validate(['failure_reason' => ['required', 'string', 'max:1000']]);
+        return response()->json(['data' => new RefundResource($this->refundService->markFailed(Refund::findOrFail($refund), $validated['failure_reason'], $request->user()))]);
+    }
+
+    public function reviewRefund(Request $request, int $refund): JsonResponse
+    {
+        $validated = $request->validate([
+            'note' => ['required', 'string', 'max:1000'],
+            'external_reference' => ['nullable', 'string', 'max:255'],
+        ]);
+        return response()->json(['data' => new RefundResource($this->refundService->markNeedsReview(Refund::findOrFail($refund), $validated['external_reference'] ?? null, $validated['note'], $request->user()))]);
+    }
+
+    public function cancelRefund(Request $request, int $refund): JsonResponse
+    {
+        $validated = $request->validate(['reason' => ['required', 'string', 'max:1000']]);
+        return response()->json(['data' => new RefundResource($this->refundService->cancel(Refund::findOrFail($refund), $validated['reason'], $request->user()))]);
     }
 
     public function collectCod(CollectCodRequest $request, int $id): JsonResponse

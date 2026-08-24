@@ -67,7 +67,7 @@ class PaymentService
                 ]];
             }
             return ['order' => $lockedOrder->fresh(), 'payment_id' => $payment->id];
-        });
+        }, 3);
 
         if (isset($prepared['cached'])) return $prepared['cached'];
 
@@ -98,10 +98,14 @@ class PaymentService
             if ($payment->status === PaymentStatus::Failed) {
                 $payment->update(['status' => PaymentStatus::Pending, 'terminal_reason' => null, 'gateway_transaction_id' => null, 'raw_response' => null]);
             }
+            $payment->update([
+                'gateway_order_code' => $session['order_code'] ?? $lockedOrder->id,
+                'gateway_payment_link_id' => ($session['payment_link_id'] ?? '') ?: null,
+            ]);
             $expiresAt = now()->addMinutes(30);
             $lockedOrder->update(['payment_url' => $session['payment_url'], 'payment_session_expires_at' => $expiresAt]);
             return ['payment_url' => $session['payment_url'], 'gateway' => $dto->gateway, 'expires_at' => $expiresAt->toIso8601String()];
-        });
+        }, 3);
     }
 
     private function returnUrlFor(Order $order): string
@@ -128,7 +132,7 @@ class PaymentService
             'gateway' => $gatewaySlug,
             'order_id' => $data['order_id'],
             'status' => $data['status'],
-            'transaction_id' => $data['transaction_id'],
+            'transaction_reference' => $data['transaction_reference'],
         ]);
 
         $this->dispatchPaymentEvent($eventOrder, $data['status']);
@@ -155,10 +159,6 @@ class PaymentService
                 'payment_status' => 'success',
             ];
         }
-        if ($order->status === OrderStatus::Cancelled) {
-            return ['order' => $order, 'payment_status' => 'failed'];
-        }
-
         $gateway = $this->registry->get($gatewaySlug);
         $data = $gateway->fetchTransactionStatus($order);
 
@@ -176,6 +176,7 @@ class PaymentService
                 'payment_url' => null,
                 'payment_session_expires_at' => null,
             ]);
+            $payment?->update(['reconciled_at' => now()]);
 
             return [
                 'order' => $order->fresh(['items', 'shippingAddress']),
@@ -188,7 +189,7 @@ class PaymentService
         Log::info('[Payment] reconcile', [
             'gateway' => $gatewaySlug,
             'order_id' => $order->id,
-            'transaction_id' => $data['transaction_id'],
+            'transaction_reference' => $data['transaction_reference'],
         ]);
 
         $this->dispatchPaymentEvent($eventOrder, $data['status']);
@@ -207,11 +208,11 @@ class PaymentService
 
     /**
      * Persist a gateway transaction and apply its order-state transition, idempotently
-     * (keyed on gateway_transaction_id). Shared by the webhook and the reconcile path.
+     * (keyed on the provider transaction reference). Shared by webhook and reconcile.
      * Returns the order to fire a domain event for, or null when nothing notify-worthy
      * changed (duplicate transaction, or an order no longer awaiting payment).
      *
-     * @param  array{transaction_id: string, order_id: int, status: string, amount: string}  $data
+     * @param  array{transaction_reference: string, order_code: int, payment_link_id: ?string, order_id: int, status: string, amount: string}  $data
      * @param  array<string, mixed>  $rawResponse
      */
     private function recordTransaction(string $gatewaySlug, array $data, array $rawResponse): ?Order
@@ -230,21 +231,24 @@ class PaymentService
                 Log::warning('[Payment] amount mismatch rejected', [
                     'gateway' => $gatewaySlug,
                     'order_id' => $order->id,
-                    'transaction_id' => $data['transaction_id'],
+                    'transaction_reference' => $data['transaction_reference'],
                 ]);
                 throw new PaymentSignatureInvalidException;
             }
 
-            $duplicate = Payment::query()
-                ->where('gateway_transaction_id', $data['transaction_id'])
-                ->when($payment, fn ($query) => $query->where('id', '!=', $payment->id))
+            if ($data['status'] === 'success' && $data['transaction_reference'] === '') {
+                throw new GatewayUnavailableException($gatewaySlug);
+            }
+
+            $duplicate = $data['transaction_reference'] !== '' && PaymentEvent::query()
+                ->where('gateway', $gatewaySlug)
+                ->where('gateway_transaction_reference', $data['transaction_reference'])
                 ->exists();
 
-            if ($duplicate || ($payment?->gateway_transaction_id === $data['transaction_id']
-                && $payment->status === PaymentStatus::Paid)) {
+            if ($duplicate) {
                 Log::info('[Payment] duplicate transaction ignored', [
                     'gateway' => $gatewaySlug,
-                    'transaction_id' => $data['transaction_id'],
+                    'transaction_reference' => $data['transaction_reference'],
                 ]);
 
                 return null;
@@ -270,7 +274,7 @@ class PaymentService
             if ($data['status'] === 'success') {
                 $existingEvent = PaymentEvent::query()
                     ->where('gateway', $gatewaySlug)
-                    ->where('gateway_transaction_id', $data['transaction_id'])
+                    ->where('gateway_transaction_reference', $data['transaction_reference'])
                     ->first();
                 if ($existingEvent) {
                     return null;
@@ -283,7 +287,12 @@ class PaymentService
                     'payment_id' => $payment->id,
                     'order_id' => $order->id,
                     'gateway' => $gatewaySlug,
-                    'gateway_transaction_id' => $data['transaction_id'],
+                    // Compatibility column now receives the real provider reference;
+                    // orderCode and paymentLinkId have dedicated columns.
+                    'gateway_transaction_id' => $data['transaction_reference'],
+                    'gateway_transaction_reference' => $data['transaction_reference'],
+                    'gateway_payment_link_id' => $data['payment_link_id'] ?: null,
+                    'gateway_order_code' => $data['order_code'],
                     'amount' => (string) $data['amount'],
                     'currency' => $data['currency'] ?? 'VND',
                     'event_type' => 'payment_succeeded',
@@ -293,7 +302,9 @@ class PaymentService
 
                 if ($order->status === OrderStatus::Cancelled) {
                     $payment->update([
-                        'gateway_transaction_id' => $data['transaction_id'],
+                        'gateway_transaction_id' => $data['transaction_reference'],
+                        'gateway_order_code' => $data['order_code'],
+                        'gateway_payment_link_id' => $data['payment_link_id'] ?: null,
                         'status' => PaymentStatus::Paid,
                         'terminal_reason' => 'paid_after_cancellation',
                         'paid_amount' => (string) $data['amount'],
@@ -319,7 +330,9 @@ class PaymentService
                 }
 
                 $payment->update([
-                    'gateway_transaction_id' => $data['transaction_id'],
+                    'gateway_transaction_id' => $data['transaction_reference'],
+                    'gateway_order_code' => $data['order_code'],
+                    'gateway_payment_link_id' => $data['payment_link_id'] ?: null,
                     'status' => PaymentStatus::Paid,
                     'terminal_reason' => null,
                     'paid_amount' => $payment->amount,
@@ -352,7 +365,9 @@ class PaymentService
 
             if ($payment->status !== PaymentStatus::Paid) {
                 $payment->update([
-                    'gateway_transaction_id' => $data['transaction_id'],
+                    'gateway_transaction_id' => $data['transaction_reference'] ?: null,
+                    'gateway_order_code' => $data['order_code'],
+                    'gateway_payment_link_id' => $data['payment_link_id'] ?: null,
                     'status' => PaymentStatus::Failed,
                     'terminal_reason' => 'gateway_failed',
                     'raw_response' => $rawResponse,
@@ -361,7 +376,7 @@ class PaymentService
 
             // Failed transaction: notify only while the order is still awaiting payment.
             return in_array($order->status, [OrderStatus::PendingPayment, OrderStatus::PendingConfirmation], true) ? $order : null;
-        });
+        }, 3);
     }
 
     /**

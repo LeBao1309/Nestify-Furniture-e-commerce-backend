@@ -12,9 +12,45 @@ use App\Models\User;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Password;
+use Illuminate\Support\Str;
 
 class UserService
 {
+    /** @return array{user: User, invitation_sent: bool} */
+    public function createStaff(string $name, string $email, int $roleId, User $actor): array
+    {
+        $role = Role::query()->whereKey($roleId)->where('name', '!=', 'customer')->firstOrFail();
+
+        $user = DB::transaction(function () use ($name, $email, $role, $actor): User {
+            // The random secret is never returned or stored as plaintext. The invited
+            // employee establishes their own password through the existing reset flow.
+            $user = User::create([
+                'name' => $name,
+                'email' => mb_strtolower(trim($email)),
+                'password' => Hash::make(Str::random(64)),
+            ]);
+            $user->roles()->sync([$role->id]);
+
+            AuditLog::create([
+                'user_id' => $actor->id,
+                'action' => 'user.staff_created',
+                'entity_type' => 'user',
+                'entity_id' => $user->id,
+                'old_values' => [],
+                'new_values' => ['role_id' => $role->id, 'role' => $role->name],
+                'ip_address' => request()->ip(),
+            ]);
+
+            return $user->load('roles.permissions');
+        }, 3);
+
+        $status = Password::broker()->sendResetLink(['email' => $user->email]);
+
+        return ['user' => $user, 'invitation_sent' => $status === Password::RESET_LINK_SENT];
+    }
+
     /**
      * Paginated user list for the admin back-office.
      *

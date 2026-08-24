@@ -253,10 +253,12 @@ tự khôi phục, vì vậy cần backup trước khi chạy trên production. 
 
 ## Domain: Payment
 
-### `payments`
+### `payments` / `payment_events`
 
-- `gateway_transaction_id` UNIQUE — **idempotency key**. Gateway retry callback không tạo duplicate payment.
-- Một order có thể có nhiều `payments` record (lần trước fail, retry). Application check: chỉ cần 1 `status = 'success'` là order được `paid`.
+- `payments.gateway_order_code` lưu merchant request identity; `gateway_payment_link_id` lưu PayOS link identity.
+- Transaction evidence nằm ở `payment_events.gateway_transaction_reference`, không dùng `orderCode`; unique `(gateway, gateway_transaction_reference)` làm webhook/reconcile hội tụ.
+- Verified success đến sau local cancellation vẫn có event và `payment_exceptions`, không tự phục hồi fulfillment/stock.
+- Một order giữ payment summary phục vụ compatibility; payment events là bằng chứng gateway bất biến.
 
 ---
 

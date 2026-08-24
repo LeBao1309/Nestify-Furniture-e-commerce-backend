@@ -61,7 +61,7 @@ final class AuthService
         return $result;
     }
 
-    public function login(LoginDto $loginDto): array
+    public function login(LoginDto $loginDto, string $intent = 'customer'): array
     {
         $user = User::where('email', $loginDto->email)->first();
 
@@ -71,6 +71,12 @@ final class AuthService
         );
 
         if ( !$user || !$passwordValid) {
+            throw new InvalidCredentialsException();
+        }
+
+        // Login intent is an authentication boundary, not a replacement for RBAC.
+        // Admin APIs still evaluate current permissions on every request.
+        if (($intent === 'customer' && $user->isStaff()) || ($intent === 'staff' && ! $user->isStaff())) {
             throw new InvalidCredentialsException();
         }
 

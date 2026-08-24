@@ -51,6 +51,7 @@ use Illuminate\Support\Facades\Route;
 Route::middleware('throttle:auth')->group(function () {
     Route::post('auth/register', [RegisterController::class, 'store']);
     Route::post('auth/login', [LoginController::class, 'store']);
+    Route::post('auth/admin/login', [LoginController::class, 'admin']);
     Route::post('auth/forgot-password', [PasswordResetController::class, 'sendLink']);
     Route::post('auth/reset-password', [PasswordResetController::class, 'reset']);
     Route::post('auth/verify-email', [EmailVerificationController::class, 'verify']);
@@ -59,6 +60,8 @@ Route::middleware('throttle:auth')->group(function () {
 // Resend verification email: authenticated but NOT behind `verified` (the whole
 // point is to help users who haven't verified yet). Throttled to curb abuse.
 Route::middleware('auth:sanctum')->group(function () {
+    Route::get('auth/me', [LoginController::class, 'me']);
+    Route::post('auth/logout', [LogoutController::class, 'destroy']);
     Route::post('auth/email/verification-notification', [EmailVerificationController::class, 'resend'])
         ->middleware('throttle:6,1');
 });
@@ -85,9 +88,7 @@ Route::post('webhooks/payment/payos', [PaymentWebhookController::class, 'payos']
 Route::middleware(['auth:sanctum', 'verified'])->group(function () {
     Route::get('me/vouchers', [VoucherWalletController::class, 'wallet']);
     Route::post('voucher-campaigns/{voucher}/claim', [VoucherWalletController::class, 'claim']);
-    Route::get('auth/me', [LoginController::class, 'me']);
     Route::patch('auth/profile', [ProfileController::class, 'update']);
-    Route::post('auth/logout', [LogoutController::class, 'destroy']);
 
     Route::apiResource('addresses', AddressController::class)->except(['index', 'show']);
     Route::get('addresses', [AddressController::class, 'index']);
@@ -207,6 +208,10 @@ Route::prefix('admin')->middleware(['auth:sanctum'])->group(function () {
     Route::middleware('check.permission:refund')->group(function () {
         Route::post('orders/{id}/refund', [AdminOrderController::class, 'refund']);
         Route::post('orders/{id}/refund/complete', [AdminOrderController::class, 'completeManualRefund']);
+        Route::post('refunds/{refund}/processing', [AdminOrderController::class, 'startRefund']);
+        Route::post('refunds/{refund}/failed', [AdminOrderController::class, 'failRefund']);
+        Route::post('refunds/{refund}/needs-review', [AdminOrderController::class, 'reviewRefund']);
+        Route::post('refunds/{refund}/cancel', [AdminOrderController::class, 'cancelRefund']);
         Route::post('return-requests/{id}/refund', [AdminReturnRequestController::class, 'recordRefund']);
         Route::post('return-requests/{id}/complete', [AdminReturnRequestController::class, 'complete']);
         Route::get('payment-exceptions', [AdminPaymentExceptionController::class, 'index']);
@@ -222,6 +227,7 @@ Route::prefix('admin')->middleware(['auth:sanctum'])->group(function () {
     });
     Route::middleware('check.permission:manage_users')->group(function () {
         Route::get('users', [UserController::class, 'index']);
+        Route::post('users', [UserController::class, 'store']);
         Route::get('roles', [RoleController::class, 'index']);
         Route::post('roles', [RoleController::class, 'store']);
         Route::patch('roles/{role}', [RoleController::class, 'update']);

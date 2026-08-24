@@ -6,6 +6,7 @@ namespace App\Actions;
 
 use App\Models\VoucherUsage;
 use App\Models\VoucherUserCounter;
+use App\Models\Voucher;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -21,26 +22,37 @@ class ReleaseVoucher
 {
     public function execute(int $voucherId, int $orderId): void
     {
+        $usageUserId = VoucherUsage::query()->where('voucher_id', $voucherId)
+            ->where('order_id', $orderId)
+            ->value('user_id');
+
+        if (! $usageUserId) {
+            return;
+        }
+
+        // Decision Log:
+        // Consume and release both lock Voucher -> user counter -> usage. The old
+        // inverse Counter -> Voucher order could deadlock checkout vs cancellation.
+        Voucher::query()->whereKey($voucherId)->lockForUpdate()->firstOrFail();
+        $counter = VoucherUserCounter::query()
+            ->where('voucher_id', $voucherId)
+            ->where('user_id', $usageUserId)
+            ->lockForUpdate()
+            ->first();
         $usage = VoucherUsage::query()->where('voucher_id', $voucherId)
             ->where('order_id', $orderId)
             ->lockForUpdate()
             ->first();
+        if (! $usage) return;
 
-        if (! $usage) {
-            return;
-        }
-
-        $userId = $usage->user_id;
         $deleted = $usage->delete() ? 1 : 0;
 
         if ($deleted > 0) {
-            $counter = VoucherUserCounter::query()
-                ->where('voucher_id', $voucherId)
-                ->where('user_id', $userId)
-                ->lockForUpdate()
-                ->first();
             if ($counter) {
-                $counter->update(['used_count' => max(0, $counter->used_count - 1)]);
+                if ($counter->used_count < 1) {
+                    throw new \RuntimeException("Voucher counter {$voucherId}/{$usageUserId} is inconsistent.");
+                }
+                $counter->decrement('used_count');
             }
             DB::update(
                 'UPDATE vouchers

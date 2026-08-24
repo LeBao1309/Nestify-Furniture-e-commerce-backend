@@ -86,6 +86,11 @@ class Order extends Model
         return $this->hasMany(PaymentException::class);
     }
 
+    public function paymentEvents(): HasMany
+    {
+        return $this->hasMany(PaymentEvent::class);
+    }
+
     public function scopePendingPayment($query)
     {
         return $query->where('status', OrderStatus::PendingPayment);
