@@ -94,7 +94,7 @@ sequenceDiagram
 
 ### 1.3. Chốt chặn verify (`EnsureEmailVerified`, alias `verified` trong `bootstrap/app.php`)
 - Middleware kiểm `request()->user()->email_verified_at`; null → **403 `FORBIDDEN` "Vui lòng xác thực email trước."**
-- Gắn cho **cả nhóm route nhạy cảm** (`auth:sanctum` + `verified`): giỏ hàng, đặt hàng, review, wishlist, AI chat… → user chưa verify **xem được catalog** nhưng **không mua/không tương tác** được.
+- Gắn cho **cả nhóm route nhạy cảm** (`auth:sanctum` + `verified`): giỏ hàng, đặt hàng, review, wishlist… → user chưa verify **xem được catalog** nhưng **không mua/không tương tác tài khoản** được. AI chat là ngoại lệ public có rate limit riêng để khách vãng lai được tư vấn trước đăng nhập.
 
 ### 1.4. Đăng nhập (`AuthService::login`)
 - `/auth/login` là entry point Customer; tài khoản có vai trò nhân viên bị từ chối trước khi cấp token.
@@ -564,7 +564,7 @@ docker exec nestify_app php artisan ai:embeddings-sync --drain-only
 ```
 > `ai:embeddings-sync` = `ai:backfill-embeddings` (enqueue outbox) + lặp `process:outbox` (50 event/round) cho đến khi không còn pending. Nếu có `Failed` event sau khi chạy → xem `laravel.log` tìm `[AI] outbox event processing failed` (thường do Vertex API lỗi/creds sai).
 
-**(b) Truy vấn (online):** `POST /ai/chat` (auth+verified, throttle 10/phút·50/ngày) → `ChatbotService::chat`:
+**(b) Truy vấn (online):** `POST /ai/chat` công khai → `ChatbotService::chat`. Bearer Sanctum hợp lệ là tùy chọn; budget 10/phút·50/ngày khóa theo user, còn guest khóa theo IP đã băm; HTTP limiter bổ sung giới hạn theo user/IP:
 
 - FE gửi tối đa 6 lượt `history`; hai câu user gần nhất được ghép vào retrieval query để các câu nối tiếp như
   “kích thước của nó?” vẫn truy hồi đúng sản phẩm. Toàn bộ history hợp lệ được đưa vào Gemini theo role.
@@ -585,7 +585,7 @@ docker exec nestify_app php artisan ai:embeddings-sync --drain-only
 7. Có context → Gemini tổng hợp; trả `reply` + `sources` (gồm `product_slug` để FE link `/p/:slug`).
 - Vertex lỗi → **hoàn budget** (decrement) để không phạt oan, trả 503.
 
-**FE:** floating bubble (component `ChatWidget`/`ChatPanel`), **chỉ hiện cho user verified**, lịch sử giữ trong phiên (không persist).
+**FE:** floating bubble (component `ChatWidget`/`ChatPanel`) hiện cho cả guest và Customer; lịch sử giữ trong phiên (không persist).
 
 > **Phản biện:** (1) Vì sao Outbox thay vì gọi embed trực tiếp khi save? Tách side-effect, retry an toàn (`attempts<3`), `SKIP LOCKED` cho nhiều worker. (2) Vì sao fallback khi thiếu context? Chặn LLM bịa khi catalog không có dữ liệu — điểm tin cậy. (3) Budget = **đếm request** (không phải token), Redis atomic. (4) BE **stateless** (không nhớ hội thoại) — mỗi câu độc lập; nhớ ngữ cảnh là enhancement tương lai.
 
@@ -845,7 +845,7 @@ PayOS pending được chia thành hàng đợi còn thao tác (`payment_queue=p
 `GET /admin/users` → `UserController::index` → `UserService::list(search?, type?, role?, perPage=20)`. Filter: `type=staff` (has non-customer role), `type=customer` (only customer role), `role=<name>` (narrow to role). Pagination offset 20/trang. Response: `UserResource` kèm roles.
 
 ### 11.5 Admin Dashboard
-`GET /admin/dashboard` (perm `view_dashboard`) → `DashboardController::index`, nhận khoảng ngày và interval `day|week|month` tại boundary `Asia/Ho_Chi_Minh`. Tiền đã thu dùng `payments.paid_at`, hoàn tiền dùng `refunded_at`; COD pending chỉ vào khoản phải thu. `units_sold` và top seller chỉ cộng order `delivered` theo `delivered_at`. Inventory trả ảnh chụp on-hand/reserved/available hiện tại và aggregate movement vật lý (`stock_after-stock_before`) cùng reservation delta trong kỳ — không cộng mù `quantity_delta` vì reserve/release có nghĩa khác sale/restock. Khối vận hành Flash Sale tách snapshot quota/allocated/released/remaining hiện tại khỏi delivered units/revenue theo kỳ, đồng thời trả tối đa mười biến thể để drill-down sang sản phẩm. Dashboard tổng hợp payment PayOS `refunded` chưa hoàn tay; hoàn tất qua endpoint có mã tham chiếu và audit lũy đẳng. Mỗi operations queue link tới danh sách đơn có status/payment filter tương ứng.
+`GET /admin/dashboard` (perm `view_dashboard`) → `DashboardController::index`, nhận khoảng ngày và interval `day|week|month` tại boundary `Asia/Ho_Chi_Minh`. Tiền đã thu dùng `payments.paid_at`, hoàn tiền dùng `refunds.completed_at`; COD pending chỉ vào khoản phải thu. `units_sold` và các xếp hạng bán hàng chỉ cộng order `delivered` theo `delivered_at`. `business_insights` tách số đơn mới/hủy trong kỳ, nghĩa vụ hoàn hiện tại, hiệu quả voucher, khách mua mới/quay lại; đồng thời xếp hạng sản phẩm bán nhiều/ít, bán đều theo số tuần có giao, voucher dùng nhiều/ít và khách theo giá trị đơn đã giao. Khối vận hành Flash Sale tách snapshot quota/allocated/released/remaining hiện tại khỏi delivered units/revenue theo kỳ, đồng thời trả tối đa mười biến thể để drill-down sang sản phẩm. Dashboard tổng hợp payment PayOS `refunded` chưa hoàn tay; hoàn tất qua endpoint có mã tham chiếu và audit lũy đẳng. Mỗi operations queue link tới danh sách đơn có status/payment filter tương ứng. Payload tồn kho cũ được giữ additive để tương thích/diagnostic nhưng Admin UI không quảng bá ledger hay workbench như một phân hệ kho độc lập.
 
 ### 11.6 Health Check (AD2)
 **Actor:** Admin (perm `view_health`). **Trigger:** Monitoring system polling.
@@ -1142,16 +1142,11 @@ admin **tạo/sửa/xoá role và tinh chỉnh tập permission ngay trên UI**,
 - **Khách hết mua khi available = 0** (không phải khi `stock_quantity = 0`): 10 cái trong kho mà 10 cái đang giữ chỗ ⇒ available 0 ⇒ chặn mua. Đây là câu hay bị hỏi.
 - API phơi ra: `ProductVariantResource.available_stock` (KHÔNG lộ `reserved_quantity` — nội bộ).
 
-Admin không sửa thẳng cột tồn. Workbench ghi một trong bốn nghiệp vụ thủ công: `stock_in`, `stock_out`,
-`inventory_gain`, `inventory_loss`; service khóa variant, kiểm tra chiều delta khớp nghiệp vụ và không cho tồn vật
-lý sau phiếu thấp hơn lượng đang giữ. Mỗi movement lưu actor, lý do bắt buộc, mã chứng từ `reference` tùy chọn,
-số dư physical/reserved trước–sau và idempotency key. Đây là sổ kho gọn phục vụ bán hàng, không mở rộng thành
-supplier/purchase-order ERP.
-
-Workbench không bị giới hạn ở low-stock: endpoint inventory variants tìm không phân biệt hoa thường theo SKU,
-tên sản phẩm hoặc tên biến thể và có toggle low-stock. Ledger phân trang/lọc theo ngày, loại, chứng từ, actor;
-CSV dùng chính query filter đó để số liệu tải xuống khớp màn hình. Mỗi phiếu thành công ghi thêm audit
-`inventory.adjusted` trong cùng transaction; retry idempotent không tạo movement hoặc audit thứ hai.
+Số lượng được duy trì theo SKU/biến thể trong quản lý sản phẩm. Các endpoint điều chỉnh/ledger cũ vẫn khóa
+variant, không cho tồn vật lý thấp hơn lượng đang giữ, lưu actor/lý do/số dư và chống ghi lặp bằng idempotency key.
+Chúng được giữ làm công cụ nội bộ cho bảo trì và đối soát sự cố, không xuất hiện trong menu/dashboard và không
+đại diện cho một phân hệ kho. Nestify không mô hình hóa supplier, purchase order, vị trí kho, kiểm kê vật lý hay
+kế toán kho.
 
 ### 13.2. Bốn Action nguyên tử (đều 1 câu `UPDATE`, an toàn concurrency)
 

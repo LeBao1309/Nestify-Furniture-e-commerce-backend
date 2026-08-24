@@ -129,7 +129,8 @@ class AppServiceProvider extends ServiceProvider
             ];
         });
 
-        // AI chat: expensive downstream LLM calls — cap per user to bound cost.
+        // AI chat: expensive downstream LLM calls — authenticated users are keyed
+        // by account; public guests fall back to IP so anonymous access stays bounded.
         RateLimiter::for('ai', function (Request $request) {
             return Limit::perMinute(15)->by($request->user()?->id ?: $request->ip());
         });

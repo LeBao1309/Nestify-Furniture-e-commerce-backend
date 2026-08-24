@@ -148,7 +148,7 @@ final class DashboardController extends Controller
         }
         ksort($movementSeries);
 
-        $topSellers = DB::table('order_items')
+        $productSales = DB::table('order_items')
             ->join('orders', 'orders.id', '=', 'order_items.order_id')
             ->join('product_variants', 'product_variants.id', '=', 'order_items.variant_id')
             ->join('products', 'products.id', '=', 'product_variants.product_id')
@@ -164,7 +164,6 @@ final class DashboardController extends Controller
             )
             ->orderByDesc('units_sold')
             ->orderBy('products.id')
-            ->limit(10)
             ->get()
             ->map(fn ($row) => [
                 'id' => (int) $row->id,
@@ -172,6 +171,130 @@ final class DashboardController extends Controller
                 'slug' => $row->slug,
                 'units_sold' => (int) $row->units_sold,
                 'delivered_value' => (float) $row->delivered_value,
+            ]);
+        $topSellers = $productSales->take(10)->values();
+
+        $activeProducts = Product::query()->where('status', ProductStatus::Active)
+            ->orderBy('name')->get(['id', 'name', 'slug']);
+        $salesByProduct = $productSales->keyBy('id');
+        $bottomSellers = $activeProducts->map(function (Product $product) use ($salesByProduct): array {
+            $sale = $salesByProduct->get($product->id);
+
+            return [
+                'id' => $product->id,
+                'name' => $product->name,
+                'slug' => $product->slug,
+                'units_sold' => (int) ($sale['units_sold'] ?? 0),
+                'delivered_value' => (float) ($sale['delivered_value'] ?? 0),
+            ];
+        })->sortBy([['units_sold', 'asc'], ['name', 'asc']])->take(5)->values();
+
+        $inventoryLeaders = DB::table('products')
+            ->join('product_variants', 'product_variants.product_id', '=', 'products.id')
+            ->where('products.status', ProductStatus::Active->value)
+            ->groupBy('products.id', 'products.name', 'products.slug')
+            ->select(
+                'products.id', 'products.name', 'products.slug',
+                DB::raw('SUM(product_variants.stock_quantity) as on_hand'),
+                DB::raw('SUM(product_variants.reserved_quantity) as reserved'),
+                DB::raw('SUM(product_variants.stock_quantity - product_variants.reserved_quantity) as available'),
+            )
+            ->orderByDesc('on_hand')->orderBy('products.id')->limit(5)->get()
+            ->map(function ($row) use ($salesByProduct): array {
+                $sale = $salesByProduct->get((int) $row->id);
+
+                return [
+                    'id' => (int) $row->id, 'name' => $row->name, 'slug' => $row->slug,
+                    'on_hand' => (int) $row->on_hand, 'reserved' => (int) $row->reserved,
+                    'available' => (int) $row->available,
+                    'units_sold' => (int) ($sale['units_sold'] ?? 0),
+                ];
+            });
+
+        $weeklyPresence = [];
+        $weeklySales = DB::table('order_items')
+            ->join('orders', 'orders.id', '=', 'order_items.order_id')
+            ->join('product_variants', 'product_variants.id', '=', 'order_items.variant_id')
+            ->where('orders.status', OrderStatus::Delivered->value)
+            ->whereBetween('orders.delivered_at', [$from->copy()->utc(), $to->copy()->utc()])
+            ->select('product_variants.product_id', 'orders.delivered_at', 'order_items.quantity')
+            ->cursor();
+        foreach ($weeklySales as $sale) {
+            $productId = (int) $sale->product_id;
+            $week = Carbon::parse($sale->delivered_at)->timezone($timezone)->startOfWeek()->toDateString();
+            $weeklyPresence[$productId][$week] = ($weeklyPresence[$productId][$week] ?? 0) + (int) $sale->quantity;
+        }
+        $steadySellers = $productSales->map(function (array $sale) use ($weeklyPresence): array {
+            $sale['active_weeks'] = count($weeklyPresence[$sale['id']] ?? []);
+
+            return $sale;
+        })->sortBy([['active_weeks', 'desc'], ['units_sold', 'desc']])->take(5)->values();
+
+        $paymentMix = (clone $paidPayments)
+            ->selectRaw('gateway, COALESCE(SUM(paid_amount), 0) as amount, COUNT(*) as payments_count')
+            ->groupBy('gateway')
+            ->get()
+            ->mapWithKeys(fn ($row) => [$row->gateway => [
+                'amount' => (float) $row->amount,
+                'payments_count' => (int) $row->payments_count,
+            ]]);
+        $periodValidOrders = Order::query()
+            ->whereBetween('created_at', [$from->copy()->utc(), $to->copy()->utc()])
+            ->where('status', '!=', OrderStatus::Cancelled);
+        $voucherOrders = (clone $periodValidOrders)->whereNotNull('voucher_id');
+        $periodCustomers = (clone $periodValidOrders)->distinct()->count('user_id');
+        $newCustomers = DB::query()
+            ->fromSub(
+                Order::query()
+                    ->where('status', '!=', OrderStatus::Cancelled)
+                    ->selectRaw('user_id, MIN(created_at) as first_order_at')
+                    ->groupBy('user_id'),
+                'customer_first_orders'
+            )
+            ->whereBetween('first_order_at', [$from->copy()->utc(), $to->copy()->utc()])
+            ->count();
+
+        $voucherUsageRows = DB::table('vouchers')
+            ->leftJoin('orders', function ($join) use ($from, $to) {
+                $join->on('orders.voucher_id', '=', 'vouchers.id')
+                    ->where('orders.status', '!=', OrderStatus::Cancelled->value)
+                    ->whereBetween('orders.created_at', [$from->copy()->utc(), $to->copy()->utc()]);
+            })
+            ->where('vouchers.status', 'active')
+            ->groupBy('vouchers.id', 'vouchers.code')
+            ->select(
+                'vouchers.id', 'vouchers.code',
+                DB::raw('COUNT(orders.id) as orders_count'),
+                DB::raw('COALESCE(SUM(orders.discount_amount), 0) as discount_amount'),
+                DB::raw('COALESCE(SUM(orders.total), 0) as order_value'),
+            )
+            ->get()
+            ->map(fn ($row) => [
+                'id' => (int) $row->id, 'code' => $row->code,
+                'orders_count' => (int) $row->orders_count,
+                'discount_amount' => (float) $row->discount_amount,
+                'order_value' => (float) $row->order_value,
+            ]);
+        $mostUsedVouchers = $voucherUsageRows->sortByDesc('orders_count')->take(5)->values();
+        $leastUsedVouchers = $voucherUsageRows->sortBy([['orders_count', 'asc'], ['code', 'asc']])->take(5)->values();
+
+        $topCustomers = DB::table('orders')
+            ->join('users', 'users.id', '=', 'orders.user_id')
+            ->where('orders.status', OrderStatus::Delivered->value)
+            ->whereBetween('orders.delivered_at', [$from->copy()->utc(), $to->copy()->utc()])
+            ->groupBy('users.id', 'users.name')
+            ->select(
+                'users.id', 'users.name',
+                DB::raw('COUNT(orders.id) as orders_count'),
+                DB::raw('SUM(orders.total) as delivered_value'),
+                DB::raw('SUM(CASE WHEN orders.voucher_id IS NOT NULL THEN 1 ELSE 0 END) as voucher_orders'),
+            )
+            ->orderByDesc('delivered_value')->orderBy('users.id')->limit(5)->get()
+            ->map(fn ($row) => [
+                'id' => (int) $row->id, 'name' => $row->name,
+                'orders_count' => (int) $row->orders_count,
+                'delivered_value' => (float) $row->delivered_value,
+                'voucher_orders' => (int) $row->voucher_orders,
             ]);
 
         $flashSaleVariants = ProductVariant::query()
@@ -283,6 +406,29 @@ final class DashboardController extends Controller
                     'series' => array_values($movementSeries),
                 ],
                 'top_sellers' => $topSellers,
+                'business_insights' => [
+                    'orders' => [
+                        'new' => (int) $periodOrderCounts->sum(),
+                        'cancelled' => (int) ($periodOrderCounts[OrderStatus::Cancelled->value] ?? 0),
+                        'refund_pending' => (clone $manualRefundQuery)->count(),
+                    ],
+                    'payment_mix' => $paymentMix,
+                    'vouchers' => [
+                        'orders_count' => (clone $voucherOrders)->count(),
+                        'discount_amount' => (float) (clone $voucherOrders)->sum('discount_amount'),
+                    ],
+                    'customers' => [
+                        'ordering' => $periodCustomers,
+                        'new' => $newCustomers,
+                        'returning' => max(0, $periodCustomers - $newCustomers),
+                    ],
+                    'bottom_sellers' => $bottomSellers,
+                    'steady_sellers' => $steadySellers,
+                    'inventory_leaders' => $inventoryLeaders,
+                    'vouchers_most_used' => $mostUsedVouchers,
+                    'vouchers_least_used' => $leastUsedVouchers,
+                    'top_customers' => $topCustomers,
+                ],
                 'flash_sales' => [
                     'active_variants' => $flashRows->where('status', 'active')->count(),
                     'total_quota' => $flashRows->sum('quota'),

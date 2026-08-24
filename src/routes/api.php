@@ -78,6 +78,9 @@ Route::get('products/best-sellers', [ProductController::class, 'bestSellers']);
 Route::get('products/featured', [ProductController::class, 'featured']);
 Route::get('products/{slug}', [ProductController::class, 'show']);
 Route::get('products/{slug}/reviews', [ReviewController::class, 'index']);
+// Public shopping guidance. Sanctum identity is optional: authenticated customers
+// keep a per-user budget, while guests are bounded by IP at both limiter layers.
+Route::post('ai/chat', [ChatbotController::class, 'chat'])->middleware('throttle:ai');
 
 Route::get('room-scenes/share/{token}', [RoomSceneController::class, 'showByToken']);
 Route::post('room-drafts', [RoomDraftController::class, 'store'])->middleware('throttle:30,1');
@@ -131,7 +134,6 @@ Route::middleware(['auth:sanctum', 'verified'])->group(function () {
     Route::post('room-scenes/{id}/preview', [RoomSceneController::class, 'uploadPreview']);
     Route::post('room-drafts/claim', [RoomDraftController::class, 'claim'])->middleware('throttle:room-draft-claim');
 
-    Route::post('ai/chat', [ChatbotController::class, 'chat'])->middleware('throttle:ai');
     Route::post('media/sign', [PaymentWebhookController::class, 'signMedia']);
 
     Route::post('products/{slug}/view', [RecentlyViewedController::class, 'store']);

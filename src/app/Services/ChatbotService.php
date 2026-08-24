@@ -58,12 +58,13 @@ class ChatbotService
         private readonly VertexClient $vertex,
     ) {}
 
-    public function chat(string $message, User $user, array $history = []): array
+    public function chat(string $message, ?User $user, array $history = [], ?string $guestKey = null): array
     {
-        Log::info('[AI] chat', ['user_id' => $user->id]);
+        $budgetSubject = $user ? 'user:'.$user->id : ($guestKey ?? 'guest:unknown');
+        Log::info('[AI] chat', ['user_id' => $user?->id, 'guest' => $user === null]);
 
         if (! $this->isInScope($message, $history)) {
-            Log::info('[AI] chat redirected outside scope', ['user_id' => $user->id]);
+            Log::info('[AI] chat redirected outside scope', ['user_id' => $user?->id, 'guest' => $user === null]);
 
             return [
                 'reply' => self::OUT_OF_SCOPE_REPLY,
@@ -74,7 +75,7 @@ class ChatbotService
         // Increment up front so concurrent requests are gated atomically, but refund
         // the use if the AI provider itself fails — a failed request shouldn't burn
         // the user's quota.
-        $this->checkBudget($user);
+        $this->checkBudget($budgetSubject, $user?->id);
 
         try {
             $retrievalQuery = collect($history)
@@ -101,7 +102,7 @@ class ChatbotService
                 'sources' => $this->buildSources($contexts),
             ];
         } catch (AiServiceUnavailableException $e) {
-            $this->refundBudget($user);
+            $this->refundBudget($budgetSubject);
             throw $e;
         }
     }
@@ -162,10 +163,10 @@ class ChatbotService
         )));
     }
 
-    private function refundBudget(User $user): void
+    private function refundBudget(string $subject): void
     {
-        Cache::decrement("ai_chat:{$user->id}:m:".now()->format('YmdHi'));
-        Cache::decrement("ai_chat:{$user->id}:d:".now()->format('Ymd'));
+        Cache::decrement("ai_chat:{$subject}:m:".now()->format('YmdHi'));
+        Cache::decrement("ai_chat:{$subject}:d:".now()->format('Ymd'));
     }
 
     private function generateReply(string $message, string $contextText, array $history): string
@@ -256,22 +257,22 @@ PROMPT;
         })->values()->all();
     }
 
-    private function checkBudget(User $user): void
+    private function checkBudget(string $subject, ?int $userId): void
     {
-        $minuteKey = "ai_chat:{$user->id}:m:".now()->format('YmdHi');
+        $minuteKey = "ai_chat:{$subject}:m:".now()->format('YmdHi');
         Cache::add($minuteKey, 0, now()->addMinute());
 
         if (Cache::increment($minuteKey) > self::MINUTE_LIMIT) {
-            Log::warning('[AI] chat per-minute budget exceeded', ['user_id' => $user->id]);
+            Log::warning('[AI] chat per-minute budget exceeded', ['user_id' => $userId, 'subject' => $subject]);
 
             throw new AiTokenBudgetExceededException;
         }
 
-        $dailyKey = "ai_chat:{$user->id}:d:".now()->format('Ymd');
+        $dailyKey = "ai_chat:{$subject}:d:".now()->format('Ymd');
         Cache::add($dailyKey, 0, now()->endOfDay());
 
         if (Cache::increment($dailyKey) > self::DAILY_LIMIT) {
-            Log::warning('[AI] chat daily budget exceeded', ['user_id' => $user->id]);
+            Log::warning('[AI] chat daily budget exceeded', ['user_id' => $userId, 'subject' => $subject]);
 
             throw new AiTokenBudgetExceededException;
         }

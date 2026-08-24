@@ -30,21 +30,24 @@ class ChatTest extends TestCase
 
     // ─── Authentication ──────────────────────────────────────────────────────
 
-    public function test_guest_cannot_chat(): void
+    public function test_guest_can_chat_without_an_account(): void
     {
-        $this->postJson('/api/ai/chat', ['message' => 'Sản phẩm nào bán chạy nhất?'])
-            ->assertUnauthorized();
+        Http::fake();
+        $this->postJson('/api/ai/chat', ['message' => '1 + 1 bằng mấy?'])
+            ->assertOk()
+            ->assertJsonStructure(['data' => ['reply', 'sources']]);
+        Http::assertNothingSent();
     }
 
     // ─── Authorization ───────────────────────────────────────────────────────
 
-    public function test_unverified_user_cannot_chat(): void
+    public function test_unverified_user_can_use_public_chat(): void
     {
         $user = User::factory()->unverified()->create();
 
         $this->actingAs($user)
-            ->postJson('/api/ai/chat', ['message' => 'Sản phẩm nào bán chạy nhất?'])
-            ->assertForbidden();
+            ->postJson('/api/ai/chat', ['message' => '1 + 1 bằng mấy?'])
+            ->assertOk();
     }
 
     // ─── Validation ──────────────────────────────────────────────────────────
@@ -87,8 +90,8 @@ class ChatTest extends TestCase
             ->assertJsonPath('data.sources', []);
 
         Http::assertNothingSent();
-        $this->assertNull(Cache::get("ai_chat:{$user->id}:m:".now()->format('YmdHi')));
-        $this->assertNull(Cache::get("ai_chat:{$user->id}:d:".now()->format('Ymd')));
+        $this->assertNull(Cache::get("ai_chat:user:{$user->id}:m:".now()->format('YmdHi')));
+        $this->assertNull(Cache::get("ai_chat:user:{$user->id}:d:".now()->format('Ymd')));
     }
 
     public function test_previous_nestify_question_does_not_make_a_new_arithmetic_question_in_scope(): void
@@ -308,7 +311,7 @@ class ChatTest extends TestCase
         $user = User::factory()->verified()->create();
         $this->fakeEmbedding();
 
-        $minuteKey = "ai_chat:{$user->id}:m:".now()->format('YmdHi');
+        $minuteKey = "ai_chat:user:{$user->id}:m:".now()->format('YmdHi');
         Cache::put($minuteKey, 10, now()->addMinute());
 
         $this->actingAs($user)
@@ -322,7 +325,7 @@ class ChatTest extends TestCase
         $user = User::factory()->verified()->create();
         $this->fakeEmbedding();
 
-        $dailyKey = "ai_chat:{$user->id}:d:".now()->format('Ymd');
+        $dailyKey = "ai_chat:user:{$user->id}:d:".now()->format('Ymd');
         Cache::put($dailyKey, 50, now()->endOfDay());
 
         $this->actingAs($user)
@@ -366,7 +369,7 @@ class ChatTest extends TestCase
             ->assertStatus(503);
 
         // The failed completion must be refunded — the per-minute counter is back to 0.
-        $key = "ai_chat:{$user->id}:m:".now()->format('YmdHi');
+        $key = "ai_chat:user:{$user->id}:m:".now()->format('YmdHi');
         $this->assertSame(0, (int) Cache::get($key));
     }
 }
