@@ -7,6 +7,7 @@ namespace App\Http\Controllers\Admin;
 use App\Enums\UserStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\AssignRolesRequest;
+use App\Http\Requests\Admin\CreateStaffRequest;
 use App\Http\Requests\Admin\UpdateUserStatusRequest;
 use App\Http\Resources\UserResource;
 use App\Models\User;
@@ -37,6 +38,21 @@ class UserController extends Controller
                 ],
             ],
         ]);
+    }
+
+    public function store(CreateStaffRequest $request): JsonResponse
+    {
+        $result = $this->service->createStaff(
+            $request->validated('name'),
+            $request->validated('email'),
+            (int) $request->validated('role_id'),
+            $request->user(),
+        );
+
+        return response()->json([
+            'data' => new UserResource($result['user']),
+            'meta' => ['invitation_sent' => $result['invitation_sent']],
+        ], 201);
     }
 
     public function assignRoles(AssignRolesRequest $request, int $id): JsonResponse

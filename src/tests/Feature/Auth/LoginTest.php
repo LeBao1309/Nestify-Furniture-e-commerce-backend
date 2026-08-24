@@ -6,6 +6,7 @@ namespace Tests\Feature\Auth;
 
 use App\Enums\UserStatus;
 use App\Models\User;
+use App\Models\Role;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
@@ -13,6 +14,27 @@ use Tests\TestCase;
 class LoginTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_staff_and_admin_use_admin_login_while_customer_is_rejected(): void
+    {
+        $staffRole = Role::create(['name' => 'order_staff', 'display_name' => 'Nhân viên đơn hàng']);
+        $staff = User::factory()->create(['email' => 'staff@example.com', 'password' => 'secret-password']);
+        $staff->roles()->sync([$staffRole->id]);
+        $admin = $this->makeSuperAdmin(User::factory()->create(['email' => 'admin@example.com', 'password' => 'secret-password']));
+        $customer = User::factory()->create(['email' => 'customer@example.com', 'password' => 'secret-password']);
+
+        foreach ([$staff, $admin] as $allowed) {
+            $this->postJson('/api/auth/admin/login', ['email' => $allowed->email, 'password' => 'secret-password'])
+                ->assertOk()->assertJsonPath('data.user.id', $allowed->id);
+        }
+
+        $this->postJson('/api/auth/admin/login', ['email' => $customer->email, 'password' => 'secret-password'])
+            ->assertUnauthorized()->assertJsonPath('error.message', 'Email, mật khẩu hoặc quyền truy cập không hợp lệ.');
+        $this->postJson('/api/auth/admin/login', ['email' => $staff->email, 'password' => 'wrong-password'])
+            ->assertUnauthorized()->assertJsonPath('error.message', 'Email, mật khẩu hoặc quyền truy cập không hợp lệ.');
+        $this->postJson('/api/auth/login', ['email' => $staff->email, 'password' => 'secret-password'])
+            ->assertUnauthorized();
+    }
 
     public function test_login_returns_a_token_and_the_user(): void
     {

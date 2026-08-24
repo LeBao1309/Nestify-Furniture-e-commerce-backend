@@ -31,13 +31,18 @@ and audit logs.
 ## 2. Authentication
 
 - **Scheme:** Laravel Sanctum personal-access tokens (bearer tokens).
-- **Flow:** `POST /api/auth/register` or `POST /api/auth/login` returns
+- **Customer flow:** `POST /api/auth/register` or `POST /api/auth/login` returns
   `{ "data": { "token": "...", "user": { ... } } }`. Store `token` and send it
   on every subsequent request:
 
   ```
   Authorization: Bearer <token>
   ```
+
+- **Staff/admin flow:** `POST /api/auth/admin/login` uses the same credential/token
+  infrastructure but accepts only accounts that are staff according to the existing
+  RBAC role model. Customer credentials receive the same generic `401` response as
+  invalid credentials. This entry point does not replace per-endpoint permissions.
 
 - **Public routes** — no `Authorization` header required (catalog browse,
   register/login, password reset, payment/media webhooks).
@@ -68,11 +73,17 @@ Error responses use `{ "error": { "code", "message", "details"? } }`. See
 - **Response:** `201` `{ "data": { "token": "string", "user": UserResource } }`
 - **Errors:** `422 VALIDATION_FAILED` (duplicate email, weak password, etc.)
 
-#### `POST /api/auth/login` — Issue a Sanctum token
+#### `POST /api/auth/login` — Issue a customer Sanctum token
 - **Auth:** none
 - **Request:** `email: string, required` · `password: string, required`
 - **Response:** `200` `{ "data": { "token": "string", "user": UserResource } }`
 - **Errors:** `401 UNAUTHENTICATED` (wrong credentials) · `403 ACCOUNT_INACTIVE` (user status is `archived`)
+
+#### `POST /api/auth/admin/login` — Issue a staff/admin Sanctum token
+- **Auth:** none
+- **Request:** `email: string, required` · `password: string, required`
+- **Response:** `200` `{ "data": { "token": "string", "user": UserResource } }`
+- **Errors:** `401 UNAUTHENTICATED` (wrong credentials or account is not staff) · `403 ACCOUNT_INACTIVE`
 
 #### `GET /api/auth/me` — Get the current authenticated user
 - **Auth:** Sanctum
@@ -676,6 +687,15 @@ Requires `auth:sanctum` + permission `manage_vouchers`.
 ### Admin / Users
 
 Requires `auth:sanctum` + permission `manage_users`.
+
+#### `POST /api/admin/users` — Create a staff/admin account
+- **Request:** `name: string` · `email: string, unique` · `role_id: integer` referencing an existing non-customer role
+- **Response:** `201` `{ "data": UserResource, "meta": { "invitation_sent": bool } }`
+- The backend ignores arbitrary permission input, assigns exactly the selected server-known role,
+  stores only a random password hash, audits the creation, then uses the existing password-reset
+  notification so the employee chooses the final password. Existing customer emails are rejected;
+  this endpoint never promotes a customer implicitly.
+- **Errors:** `401` · `403` (missing `manage_users`) · `422 VALIDATION_FAILED`
 
 #### `GET /api/admin/users` — List users (offset pagination)
 - **Response:** `200` `{ "data": [UserResource], "meta": { "pagination": { "total", "page", "last_page", "per_page" } } }` — `UserResource`: `id, name, email, status ("active"|"archived"), roles: [string], email_verified_at`

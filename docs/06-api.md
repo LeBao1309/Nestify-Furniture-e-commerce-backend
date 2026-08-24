@@ -189,6 +189,7 @@ not depend on the browser's `Idempotency-Key`.
 |---|---|---|
 | `POST` | `/api/auth/register` | Create account, send verify email |
 | `POST` | `/api/auth/login` | Issue Sanctum token |
+| `POST` | `/api/auth/admin/login` | Issue Sanctum token for an existing staff/admin RBAC account |
 | `POST` | `/api/auth/forgot-password` | Send reset email |
 | `POST` | `/api/auth/reset-password` | Consume reset token |
 | `POST` | `/api/auth/verify-email` | Consume verify token |
@@ -287,6 +288,7 @@ not depend on the browser's `Idempotency-Key`.
 | `DELETE` | `/api/admin/vouchers/{id}` | `manage_vouchers` | Delete |
 | `GET` | `/api/admin/audit-logs` | `view_audit` | Paginated audit |
 | `GET` | `/api/admin/users` | `manage_users` | List |
+| `POST` | `/api/admin/users` | `manage_users` | Create staff/admin account and send set-password invitation |
 | `PATCH` | `/api/admin/users/{id}/roles` | `manage_users` | Assign roles |
 | `PATCH` | `/api/admin/users/{id}/status` | `manage_users` | Lock/unlock account |
 | `GET/POST/PATCH/DELETE` | `/api/admin/roles...` | `manage_users` | Dynamic role CRUD |

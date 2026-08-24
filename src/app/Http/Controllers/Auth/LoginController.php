@@ -17,9 +17,20 @@ final class LoginController extends Controller
 {
     public function store(LoginRequest $request, AuthService $service): JsonResponse
     {
+        return $this->authenticate($request, $service, 'customer');
+    }
+
+    public function admin(LoginRequest $request, AuthService $service): JsonResponse
+    {
+        return $this->authenticate($request, $service, 'staff');
+    }
+
+    private function authenticate(LoginRequest $request, AuthService $service, string $intent): JsonResponse
+    {
         try {
             ['user' => $user, 'token' => $token] = $service->login(
-                LoginDTO::fromRequest($request)
+                LoginDTO::fromRequest($request),
+                $intent,
             );
 
             return response()->json([
@@ -31,7 +42,9 @@ final class LoginController extends Controller
 
         } catch (InvalidCredentialsException) {
             return response()->json([
-                'error' => ['code' => 'UNAUTHENTICATED', 'message' => 'Email hoặc mật khẩu không đúng.'],
+                'error' => ['code' => 'UNAUTHENTICATED', 'message' => $intent === 'staff'
+                    ? 'Email, mật khẩu hoặc quyền truy cập không hợp lệ.'
+                    : 'Email hoặc mật khẩu không đúng.'],
             ], 401);
 
         } catch (AccountArchivedException) {

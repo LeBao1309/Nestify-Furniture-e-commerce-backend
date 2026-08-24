@@ -97,6 +97,8 @@ sequenceDiagram
 - Gắn cho **cả nhóm route nhạy cảm** (`auth:sanctum` + `verified`): giỏ hàng, đặt hàng, review, wishlist, AI chat… → user chưa verify **xem được catalog** nhưng **không mua/không tương tác** được.
 
 ### 1.4. Đăng nhập (`AuthService::login`)
+- `/auth/login` là entry point Customer; tài khoản có vai trò nhân viên bị từ chối trước khi cấp token.
+- `/auth/admin/login` là entry point Staff/Admin; credentials đúng nhưng tài khoản không phải staff theo RBAC hiện hữu vẫn nhận lỗi 401 chung. Hai luồng dùng chung kiểm tra mật khẩu và phát Sanctum token; admin API vẫn kiểm permission ở từng request.
 - Sai email/mật khẩu → 401. Tài khoản `Archived` (khoá) → **403 `ACCOUNT_INACTIVE`** (xem §13b).
 - **Chưa verify VẪN đăng nhập được** (trả token) — để gọi resend & verify; chặn nằm ở route `verified`, không ở login.
 - Xoá token cũ cùng tên trước khi cấp token mới (1 phiên/thiết-bị-loại). Rate-limit `auth` = 5/phút theo `email+ip` + 20/phút theo `ip`.
@@ -110,6 +112,12 @@ sequenceDiagram
 - **Khác với verify email:** Verify dùng HMAC stateless trên `id|email|expires` với `APP_KEY`; reset dùng token do Laravel broker phát và đối chiếu qua `password_reset_tokens`. Không dùng token/cách verify của luồng này thay cho luồng kia.
 - **FE:** `ForgotPasswordPage` → form email → luôn nhận 200. `ResetPasswordPage` → đọc token từ query param → form password mới + confirm → thành công redirect `/login`.
 - **Code evidence:** `PasswordResetController.php`, `config/auth.php`, route `POST /auth/forgot-password` + `POST /auth/reset-password`. Middleware: `throttle:auth`.
+
+### 1.5a. Mời tài khoản Staff/Admin
+- Actor phải có permission `manage_users`; entry `POST /api/admin/users`.
+- Backend chỉ nhận `name`, `email`, `role_id`, khóa role về một role non-customer đã tồn tại và không nhận danh sách permission tùy ý.
+- Tạo user với mật khẩu ngẫu nhiên chỉ lưu dạng hash, gán role, ghi `user.staff_created`, rồi gửi notification password-reset hiện hữu để nhân viên tự đặt mật khẩu.
+- Email trùng bị 422 và không có `/admin/register`; promote Customer là action riêng, không nằm trong create.
 
 ### 1.6. Profile / mật khẩu
 - `PATCH /auth/profile`: đổi tên; đổi mật khẩu **bắt `current_password`** (chống chiếm phiên); mật khẩu mới chỉ đổi khi có nhập.

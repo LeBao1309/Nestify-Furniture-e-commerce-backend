@@ -5,8 +5,11 @@ declare(strict_types=1);
 namespace Tests\Feature\Admin;
 
 use App\Models\Role;
+use App\Models\Permission;
 use App\Models\User;
+use App\Notifications\ResetPasswordNotification;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Notification;
 use Tests\TestCase;
 
 class AdminUserTest extends TestCase
@@ -37,6 +40,65 @@ class AdminUserTest extends TestCase
                 'data' => [['id', 'name', 'email', 'status', 'roles']],
                 'meta' => ['pagination' => ['total', 'page', 'last_page', 'per_page']],
             ]);
+    }
+
+    public function test_authorized_account_creates_new_staff_with_server_controlled_role_and_audit(): void
+    {
+        Notification::fake();
+        $role = Role::create(['name' => 'order_staff', 'display_name' => 'Nhân viên đơn hàng']);
+
+        $response = $this->actingAs($this->admin)->postJson('/api/admin/users', [
+            'name' => 'Nhân viên mới', 'email' => 'new.staff@example.com', 'role_id' => $role->id,
+            'permissions' => ['*'],
+        ])->assertCreated()->assertJsonPath('data.roles.0', 'order_staff');
+
+        $createdId = $response->json('data.id');
+        $created = User::findOrFail($createdId);
+        $this->assertDatabaseHas('user_role', ['user_id' => $createdId, 'role_id' => $role->id]);
+        $this->assertDatabaseHas('audit_logs', ['action' => 'user.staff_created', 'entity_id' => $createdId, 'user_id' => $this->admin->id]);
+        $this->assertDatabaseMissing('role_permission', ['role_id' => $role->id]);
+        Notification::assertSentTo($created, ResetPasswordNotification::class);
+    }
+
+    public function test_staff_without_manage_users_cannot_create_staff_but_granted_staff_can(): void
+    {
+        $role = Role::create(['name' => 'order_staff', 'display_name' => 'Nhân viên đơn hàng']);
+        $actor = User::factory()->create();
+        $actor->roles()->sync([$role->id]);
+
+        $payload = ['name' => 'Mới', 'email' => 'new@example.com', 'role_id' => $role->id];
+        $this->actingAs($actor)->postJson('/api/admin/users', $payload)->assertForbidden();
+
+        $permission = Permission::create(['slug' => 'manage_users', 'display_name' => 'Manage users']);
+        $role->permissions()->sync([$permission->id]);
+        $this->actingAs($actor->fresh())->postJson('/api/admin/users', $payload)->assertCreated();
+    }
+
+    public function test_removing_manage_users_revokes_access_on_the_next_request(): void
+    {
+        $role = Role::create(['name' => 'people_manager', 'display_name' => 'Quản lý nhân viên']);
+        $permission = Permission::create(['slug' => 'manage_users', 'display_name' => 'Manage users']);
+        $role->permissions()->sync([$permission->id]);
+        $actor = User::factory()->create();
+        $actor->roles()->sync([$role->id]);
+
+        $this->actingAs($actor)->getJson('/api/admin/users')->assertOk();
+
+        $role->permissions()->detach($permission->id);
+        $actor->unsetRelation('roles');
+
+        $this->actingAs($actor)->getJson('/api/admin/users')->assertForbidden();
+    }
+
+    public function test_create_staff_rejects_duplicate_email_customer_role_and_public_admin_registration(): void
+    {
+        $existing = User::factory()->create(['email' => 'used@example.com']);
+        $customerRole = Role::create(['name' => 'customer', 'display_name' => 'Customer']);
+        $staffRole = Role::create(['name' => 'order_staff', 'display_name' => 'Nhân viên']);
+
+        $this->actingAs($this->admin)->postJson('/api/admin/users', ['name' => 'Duplicate', 'email' => mb_strtoupper($existing->email), 'role_id' => $staffRole->id])->assertUnprocessable();
+        $this->actingAs($this->admin)->postJson('/api/admin/users', ['name' => 'Invalid', 'email' => 'invalid-role@example.com', 'role_id' => $customerRole->id])->assertUnprocessable();
+        $this->postJson('/api/admin/register', ['name' => 'Public'])->assertNotFound();
     }
 
     public function test_user_list_includes_role_ids_for_assignment(): void
