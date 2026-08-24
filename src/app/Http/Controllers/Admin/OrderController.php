@@ -52,7 +52,7 @@ class OrderController extends Controller
 
     public function show(int $id): JsonResponse
     {
-        $order = Order::with(['user:id,name,email', 'items', 'shippingAddress', 'latestPayment', 'cancellationAudit', 'statusAudits.user:id,name', 'returnRequest', 'refunds.requestedBy:id,name', 'refunds.completedBy:id,name', 'paymentExceptions.event', 'paymentExceptions.refund'])
+        $order = Order::with(['user:id,name,email', 'items', 'shippingAddress', 'latestPayment', 'cancellationAudit', 'statusAudits.user:id,name', 'returnRequest', 'refunds.requestedBy:id,name', 'refunds.completedBy:id,name', 'refunds.payoutDetail.verifier:id,name', 'paymentExceptions.event', 'paymentExceptions.refund'])
             ->findOrFail($id);
 
         return response()->json(['data' => new OrderResource($order)]);
@@ -105,6 +105,18 @@ class OrderController extends Controller
     public function startRefund(Request $request, int $refund): JsonResponse
     {
         return response()->json(['data' => new RefundResource($this->refundService->startProcessing(Refund::findOrFail($refund), $request->user()))]);
+    }
+
+    public function completeRefund(CompleteManualRefundRequest $request, int $refund): JsonResponse
+    {
+        $completed = $this->refundService->complete(
+            Refund::findOrFail($refund),
+            $request->validated('reference'),
+            $request->validated('note'),
+            $request->user(),
+        );
+
+        return response()->json(['data' => new RefundResource($completed)]);
     }
 
     public function failRefund(Request $request, int $refund): JsonResponse

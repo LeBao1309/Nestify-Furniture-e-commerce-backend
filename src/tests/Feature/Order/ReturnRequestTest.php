@@ -7,6 +7,8 @@ use App\Models\OrderItem;
 use App\Models\Payment;
 use App\Models\ProductVariant;
 use App\Models\ReturnRequest;
+use App\Models\Refund;
+use App\Models\RefundPayoutDetail;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -116,6 +118,12 @@ class ReturnRequestTest extends TestCase
         $this->actingAs($admin)->withHeader('Idempotency-Key', 'different-return-refund')->postJson("/api/admin/return-requests/{$requestId}/refund", [
             'reason' => 'Không được hoàn lần hai.',
         ])->assertStatus(409);
+        $refund = Refund::where('order_id', $order->id)->latest('id')->firstOrFail();
+        RefundPayoutDetail::create([
+            'refund_id' => $refund->id, 'bank_name' => 'MB Bank', 'account_holder_name' => 'CUSTOMER',
+            'account_number' => '0123456789', 'account_number_last4' => '6789', 'status' => 'verified',
+            'submitted_at' => now(), 'verified_by' => $admin->id, 'verified_at' => now(),
+        ]);
         $this->actingAs($admin)->postJson("/api/admin/return-requests/{$requestId}/complete", [
             'reference' => 'PAYOS-RETURN-001', 'note' => 'Đã chuyển khoản cho khách.',
         ])->assertOk()->assertJsonPath('data.status', 'completed');
@@ -144,6 +152,12 @@ class ReturnRequestTest extends TestCase
 
         $this->actingAs($admin)->withHeader('Idempotency-Key', 'cod-return-refund-1')->postJson("/api/admin/return-requests/{$return->id}/refund")->assertOk()
             ->assertJsonPath('data.status', 'refund_pending');
+        $refund = Refund::where('order_id', $order->id)->latest('id')->firstOrFail();
+        RefundPayoutDetail::create([
+            'refund_id' => $refund->id, 'bank_name' => 'ACB', 'account_holder_name' => 'CUSTOMER',
+            'account_number' => '9876543210', 'account_number_last4' => '3210', 'status' => 'verified',
+            'submitted_at' => now(), 'verified_by' => $admin->id, 'verified_at' => now(),
+        ]);
         $this->actingAs($admin)->postJson("/api/admin/return-requests/{$return->id}/complete", [
             'reference' => 'COD-TRANSFER-001',
         ])->assertOk()->assertJsonPath('data.status', 'completed');

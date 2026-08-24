@@ -124,6 +124,22 @@ final class InventoryManagementTest extends TestCase
             ->assertJsonPath('data.0.available_stock', 99);
     }
 
+    public function test_inventory_workbench_paginates_the_replenishment_queue_in_short_pages(): void
+    {
+        ProductVariant::factory()->count(13)->create([
+            'stock_quantity' => 3,
+            'reserved_quantity' => 0,
+        ]);
+
+        $this->actingAs($this->makeSuperAdmin())
+            ->getJson('/api/admin/inventory/variants?low_stock_only=1&threshold=5&page=1')
+            ->assertOk()
+            ->assertJsonCount(12, 'data')
+            ->assertJsonPath('meta.current_page', 1)
+            ->assertJsonPath('meta.last_page', 2)
+            ->assertJsonPath('meta.total', 13);
+    }
+
     public function test_admin_can_filter_paginated_movements_and_export_the_same_ledger(): void
     {
         $admin = $this->makeSuperAdmin();

@@ -15,6 +15,7 @@ use App\Http\Controllers\Admin\ProductAiController;
 use App\Http\Controllers\Admin\ProductController as AdminProductController;
 use App\Http\Controllers\Admin\ProductMediaController;
 use App\Http\Controllers\Admin\ProductVariantController as AdminProductVariantController;
+use App\Http\Controllers\Admin\RefundPayoutDetailController as AdminRefundPayoutDetailController;
 use App\Http\Controllers\Admin\ReturnRequestController as AdminReturnRequestController;
 use App\Http\Controllers\Admin\ReviewModerationController;
 use App\Http\Controllers\Admin\RoleController;
@@ -38,6 +39,7 @@ use App\Http\Controllers\PaymentSessionController;
 use App\Http\Controllers\PaymentWebhookController;
 use App\Http\Controllers\ProductController;
 use App\Http\Controllers\RecentlyViewedController;
+use App\Http\Controllers\RefundPayoutDetailController;
 use App\Http\Controllers\ReturnRequestController;
 use App\Http\Controllers\ReviewController;
 use App\Http\Controllers\RoomDraftController;
@@ -109,6 +111,7 @@ Route::middleware(['auth:sanctum', 'verified'])->group(function () {
     Route::post('orders/{id}/cancel', [OrderController::class, 'cancel']);
     Route::post('orders/{id}/return-request', [ReturnRequestController::class, 'store']);
     Route::patch('return-requests/{id}/ship', [ReturnRequestController::class, 'ship']);
+    Route::put('refunds/{refund}/payout-details', [RefundPayoutDetailController::class, 'store'])->middleware('throttle:10,1');
 
     Route::get('wishlist', [WishlistController::class, 'show']);
     Route::post('wishlist/items', [WishlistController::class, 'addItem']);
@@ -209,9 +212,12 @@ Route::prefix('admin')->middleware(['auth:sanctum'])->group(function () {
         Route::post('orders/{id}/refund', [AdminOrderController::class, 'refund']);
         Route::post('orders/{id}/refund/complete', [AdminOrderController::class, 'completeManualRefund']);
         Route::post('refunds/{refund}/processing', [AdminOrderController::class, 'startRefund']);
+        Route::post('refunds/{refund}/complete', [AdminOrderController::class, 'completeRefund']);
         Route::post('refunds/{refund}/failed', [AdminOrderController::class, 'failRefund']);
         Route::post('refunds/{refund}/needs-review', [AdminOrderController::class, 'reviewRefund']);
         Route::post('refunds/{refund}/cancel', [AdminOrderController::class, 'cancelRefund']);
+        Route::post('refunds/{refund}/payout-details/verify', [AdminRefundPayoutDetailController::class, 'verify']);
+        Route::post('refunds/{refund}/payout-details/request-correction', [AdminRefundPayoutDetailController::class, 'requestCorrection']);
         Route::post('return-requests/{id}/refund', [AdminReturnRequestController::class, 'recordRefund']);
         Route::post('return-requests/{id}/complete', [AdminReturnRequestController::class, 'complete']);
         Route::get('payment-exceptions', [AdminPaymentExceptionController::class, 'index']);

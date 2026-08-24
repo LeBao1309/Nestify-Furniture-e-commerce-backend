@@ -14,6 +14,7 @@ use App\Models\OrderShippingAddress;
 use App\Models\Payment;
 use App\Models\ProductVariant;
 use App\Models\Refund;
+use App\Models\RefundPayoutDetail;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -47,10 +48,15 @@ class AdminOrderTest extends TestCase
             'amount' => '10000.00',
             'refunded_amount' => '10000.00',
         ]);
-        Refund::create([
+        $refund = Refund::create([
             'order_id' => $order->id, 'payment_id' => $payment->id, 'amount' => '10000.00', 'currency' => 'VND',
             'status' => RefundStatus::Requested, 'reason' => 'Legacy cancellation', 'idempotency_key' => 'test-manual-refund',
             'request_fingerprint' => hash('sha256', 'test-manual-refund'), 'requested_at' => now(),
+        ]);
+        RefundPayoutDetail::create([
+            'refund_id' => $refund->id, 'bank_name' => 'MB Bank', 'account_holder_name' => 'BAO LE',
+            'account_number' => '0123456789', 'account_number_last4' => '6789', 'status' => 'verified',
+            'submitted_at' => now(), 'verified_by' => $this->admin->id, 'verified_at' => now(),
         ]);
 
         $this->actingAs($this->admin)
@@ -324,6 +330,11 @@ class AdminOrderTest extends TestCase
             'idempotency_key' => 'transition-test', 'request_fingerprint' => hash('sha256', 'transition-test'),
             'requested_at' => now(),
         ]);
+        RefundPayoutDetail::create([
+            'refund_id' => $refund->id, 'bank_name' => 'MB Bank', 'account_holder_name' => 'BAO LE',
+            'account_number' => '0123456789', 'account_number_last4' => '6789', 'status' => 'verified',
+            'submitted_at' => now(), 'verified_by' => $this->admin->id, 'verified_at' => now(),
+        ]);
 
         $this->actingAs($this->admin)->postJson("/api/admin/refunds/{$refund->id}/processing")
             ->assertOk()->assertJsonPath('data.status', 'processing');
@@ -339,7 +350,7 @@ class AdminOrderTest extends TestCase
 
         $this->actingAs($this->admin)->postJson("/api/admin/refunds/{$refund->id}/processing")
             ->assertConflict()->assertJsonPath('error.code', 'REFUND_STATE_CONFLICT');
-        $this->actingAs($this->admin)->postJson("/api/admin/orders/{$order->id}/refund/complete", [
+        $this->actingAs($this->admin)->postJson("/api/admin/refunds/{$refund->id}/complete", [
             'reference' => 'BANK-CONFIRMED-1',
         ])->assertOk()->assertJsonPath('data.status', 'succeeded');
         $this->actingAs($this->admin)->postJson("/api/admin/refunds/{$refund->id}/processing")

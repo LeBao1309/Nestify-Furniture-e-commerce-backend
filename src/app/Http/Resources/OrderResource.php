@@ -55,6 +55,7 @@ class OrderResource extends JsonResource
                 'returned_to_store_at' => $this->returned_to_store_at?->toIso8601String(),
             ],
             'return_request' => $this->whenLoaded('returnRequest', fn () => $this->returnRequest ? new ReturnRequestResource($this->returnRequest) : null),
+            'refunds' => RefundResource::collection($this->whenLoaded('refunds')),
             'return_policy' => [
                 'window_days' => 7,
                 'eligible_until' => $returnEligibleUntil?->toIso8601String(),

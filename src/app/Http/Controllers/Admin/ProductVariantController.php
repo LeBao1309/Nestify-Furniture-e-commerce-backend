@@ -200,7 +200,9 @@ class ProductVariantController extends Controller
             }))
             ->when($request->boolean('low_stock_only'), fn (Builder $query) => $query->whereRaw('(stock_quantity - reserved_quantity) <= ?', [$threshold]))
             ->orderByRaw('(stock_quantity - reserved_quantity) asc')
-            ->paginate(30);
+            // Keep the replenishment queue scannable while retaining enough
+            // context for stock staff to work through a useful batch at once.
+            ->paginate(12);
 
         return AdminProductVariantResource::collection($variants)->additional(['threshold' => $threshold])->response();
     }

@@ -1313,7 +1313,7 @@ Chia **không đều có chủ đích**: phần khó/chí mạng (transaction, w
 - Mọi đơn đều có payment record độc lập: COD/PayOS bắt đầu `pending`, đơn 0 đồng là `waived`. COD chỉ chuyển `paid` cùng transaction xác nhận `delivered` khi số tiền thu khớp tuyệt đối.
 - PayOS webhook, reconcile và expiry đều khóa theo thứ tự order rồi payment. Webhook phải qua HMAC; scheduler reconcile stale chạy trước release quá hạn 30 phút.
 - Bốn action tồn kho cùng ghi `stock_movements` trong transaction, chống lặp bằng unique `(variant_id,idempotency_key)`. Phiếu thủ công phân biệt nhập/xuất/chênh lệch kiểm kê, bắt buộc actor + reason và có `reference` chứng từ tùy chọn.
-- Dashboard dùng `paid_at/refunded_at`, không suy tiền từ order status. Chỉ số chuẩn gồm order value, cash collected, refunds, net revenue, COD receivable và units sold theo `delivered_at`.
+- Dashboard không suy tiền từ order status. Chỉ số vận hành gồm order value, cash collected theo `paid_at`, refund obligation đang chờ, refund đã chuyển theo từng `refunds.completed_at`, **net collected cash** (không gọi là revenue), COD receivable và units sold theo `delivered_at`.
 
 Test hồi quy chính: `CommerceCoreOrderFlowTest`, `InventoryManagementTest`, `ReconcileStalePaymentsCommandTest`, `PayosWebhookTest`, `AdminDashboardTest`.
 
@@ -1329,6 +1329,12 @@ Lock order, then payment, then refund capacity. A fully paid, unshipped order is
 ### Whole-order return refund
 
 Refund creation requires a physically received return. Inspection remains the only authority for restock; the refund path never applies cancellation restock again.
+
+### Manual payout destination and transfer
+
+Nestify does not treat creating a refund obligation as proof that money reached the customer. For a supported manual refund, the customer submits the destination with `PUT /api/refunds/{refund}/payout-details`. The account holder and account number are encrypted at rest; audit logs retain only the bank label and last four digits.
+
+Staff with `refund` permission verifies the submitted destination or requests a correction. Both `requested -> processing` and completion require a verified destination while holding the existing `Order -> Payment -> Refund` lock order. Once processing starts, the customer cannot replace the destination. Staff then transfers money outside Nestify and records the real external reference to mark the individual refund `succeeded`; `failed` and `needs_review` remain explicit, auditable outcomes. PayOS automated refund is not assumed.
 
 ### Late PayOS success
 
