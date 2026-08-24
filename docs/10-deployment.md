@@ -128,8 +128,9 @@ Expected health response: `{"status":"up"}`.
 
 Push to `production` and wait for the three GitHub Actions jobs to pass.
 The deploy job stops background writers, applies pending migrations once,
-replaces the HTTP app, rebuilds caches and restarts workers. A failed migration
-makes the Actions job fail and leaves the previous HTTP container serving.
+replaces the HTTP app, rebuilds caches, waits for Nginx, verifies `/api/health`,
+then restarts workers. An unsuccessful release stays drained and in Laravel
+maintenance mode; rerun the same image tag after correcting the failed step.
 
 The scheduled off-site backup remains the recovery baseline. For destructive,
 large-table or irreversible data migrations, create and verify an additional
