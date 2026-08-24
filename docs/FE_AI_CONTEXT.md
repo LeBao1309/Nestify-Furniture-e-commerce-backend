@@ -619,7 +619,9 @@ Requires `auth:sanctum` + permission `manage_orders` (refund requires `refund`).
 - **`POST /api/admin/orders/{id}/refund/complete`** (`refund`) — closes a manual payout after money was actually transferred. Request `{reference: string, required, max:255, note?: string, max:500}`. Stores actor/time/reference/note, writes audit `payment.manual_refund_completed`, is idempotent, and removes the payment from dashboard reminders. Order detail exposes the trace as `payment.manual_refund`.
 - **Important:** these rows are recorded refund obligations. They remain reminders because the current system does not receive confirmation that staff completed the actual PayOS transfer.
 
-#### `GET /api/admin/orders` — List all orders (offset pagination, optional `?status=` filter)
+#### `GET /api/admin/orders` — List orders (12 rows/page)
+
+Optional filters are independent: `status`, `status_group=closed` (`delivery_failed|returned_to_store|cancelled`), `payment_method`, `payment_status`, `payment_queue=payos_pending_actionable|legacy_cancelled_pending`, `return_status`, and `has_return=1`. The admin SPA uses `/admin/orders` for order/payment queues and `/admin/returns` for the separate whole-order return queue. Cancelled legacy PayOS rows are never described as currently waiting for customer payment.
 - **Response:** `200` `{ "data": [Admin OrderResource], "meta": { "pagination": { "total", "page", "last_page", "per_page" } } }` — adds `user: {id, name, email}` to the standard `OrderResource` fields
 
 #### `GET /api/admin/orders/{id}` — Show one order
@@ -897,8 +899,8 @@ Doc generated from commit `58b5418` on 2026-06-12.
 - Order status: `pending_confirmation|processing|shipped|delivered|delivery_failed|returned_to_store|cancelled` (legacy reader có thể còn gặp `pending_payment|paid` trong rollout).
 - Return/cancel effects: `delivery_failed -> returned_to_store` chỉ được xác nhận khi hàng đã về thực tế và sẽ restock đúng một lần. `returned_to_store -> cancelled` không restock lại, nhả voucher một lần; COD pending thành payment `failed/order_cancelled`, còn PayOS paid thành `refunded` và xuất hiện trong `manual_refunds` cho tới khi staff xác nhận đã chuyển tiền.
 - Payment status: `pending|paid|failed|refunded|partially_refunded|waived`. `OrderResource.payment` là nguồn thật của tiền; không suy payment từ order status.
-- `PATCH /api/admin/orders/{id}/status`: `{status, carrier_name?, tracking_number?}`; `carrier_name` bắt buộc khi shipped.
-- `POST /api/admin/orders/{id}/collect-cod`: `{collected_amount}`; atomically delivered+paid khi shipped COD thu đúng đủ.
+- `PATCH /api/admin/orders/{id}/status`: `{status, carrier_name?, tracking_number?, reason?}`; `carrier_name` bắt buộc khi shipped và `reason` bắt buộc khi `delivery_failed`.
+- `POST /api/admin/orders/{id}/collect-cod`: `{collected_amount}`; atomically delivered+paid khi shipped COD thu đúng đủ. Với dữ liệu legacy `delivered + COD pending`, endpoint chỉ ghi nhận payment paid, giữ nguyên fulfillment/delivered timestamp.
 - Inventory: `POST /api/admin/variants/{id}/stock-adjustments` nhận `{operation,quantity_delta,reference?,reason,idempotency_key}`. `operation` là `stock_in|stock_out|inventory_gain|inventory_loss`; hai nghiệp vụ tăng bắt buộc delta dương, hai nghiệp vụ giảm bắt buộc delta âm. `reference` là mã phiếu/chứng từ tùy chọn. Ledger `GET .../stock-movements` trả cả `reference` và số dư physical/reserved trước–sau; cảnh báo dùng `GET /api/admin/inventory/low-stock?threshold=5`.
 - Inventory workbench đọc `GET /api/admin/inventory/variants?q=&threshold=5&low_stock_only=0|1&page=` để tìm toàn bộ SKU/tên sản phẩm/tên biến thể. `GET /api/admin/variants/{id}/stock-movements` nhận `type,date_from,date_to,reference,actor,page`; endpoint `/export` cùng path và cùng bộ lọc trả CSV UTF-8. Phiếu thành công còn ghi audit `inventory.adjusted` atomically.
 - Dashboard nhận `date_from`, `date_to`, `interval=day|week|month`; dùng object `finance`, `inventory`, `top_sellers`, `flash_sales` và `operations`. Bảng series là bằng chứng dữ liệu song song với biểu đồ/KPI; Flash Sale quota/allocation là snapshot hiện tại còn delivered revenue theo khoảng báo cáo.

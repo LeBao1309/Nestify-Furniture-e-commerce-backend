@@ -62,6 +62,7 @@ class ApplyVoucher
 
         return [
             'voucher_id' => $voucher->id,
+            'voucher_code' => $voucher->code,
             'discount_amount' => (float) $discount,
             'final_total' => max(0, $subtotal - (float) $discount),
         ];

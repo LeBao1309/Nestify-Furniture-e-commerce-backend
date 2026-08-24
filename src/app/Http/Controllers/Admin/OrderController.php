@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Admin;
 
+use App\Enums\RefundStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\CollectCodRequest;
 use App\Http\Requests\Admin\CompleteManualRefundRequest;
@@ -27,15 +28,27 @@ class OrderController extends Controller
 
     public function index(Request $request): JsonResponse
     {
-        $orders = Order::with(['user:id,name,email', 'items', 'latestPayment'])
+        $orders = Order::with(['user:id,name,email', 'items', 'latestPayment', 'returnRequest', 'cancellationAudit', 'deliveryFailureAudit'])
             ->when($request->query('status'), fn ($q, $status) => $q->where('status', $status))
+            ->when($request->query('status_group') === 'closed', fn ($q) => $q->whereIn('status', ['delivery_failed', 'returned_to_store', 'cancelled']))
             ->when($request->query('payment_method'), fn ($q, $method) => $q->where('payment_method', $method))
             ->when($request->query('payment_status'), fn ($q, $status) => $q
                 ->whereHas('latestPayment', fn ($payment) => $payment->where('status', $status)))
+            ->when($request->query('payment_method') === 'payos'
+                && $request->query('payment_status') === 'pending'
+                && ! $request->query('payment_queue'), fn ($q) => $q
+                    ->whereIn('status', ['pending_confirmation', 'pending_payment']))
+            ->when($request->query('payment_queue') === 'payos_pending_actionable', fn ($q) => $q
+                ->whereIn('status', ['pending_confirmation', 'pending_payment']))
+            ->when($request->query('payment_queue') === 'legacy_cancelled_pending', fn ($q) => $q
+                ->where('status', 'cancelled')
+                ->where('payment_method', 'payos')
+                ->whereHas('latestPayment', fn ($payment) => $payment->where('status', 'pending')))
             ->when($request->query('return_status'), fn ($q, $status) => $q
                 ->whereHas('returnRequest', fn ($returnRequest) => $returnRequest->where('status', $status)))
+            ->when($request->boolean('has_return'), fn ($q) => $q->whereHas('returnRequest'))
             ->latest()
-            ->paginate(20);
+            ->paginate(12);
 
         return response()->json([
             'data' => OrderResource::collection($orders->items()),
@@ -89,7 +102,7 @@ class OrderController extends Controller
     public function completeManualRefund(CompleteManualRefundRequest $request, int $id): JsonResponse
     {
         $refund = Refund::query()->where('order_id', $id)->whereIn('status', ['requested', 'processing', 'needs_review', 'succeeded'])->latest('id')->firstOrFail();
-        if ($refund->status === \App\Enums\RefundStatus::Requested) {
+        if ($refund->status === RefundStatus::Requested) {
             $refund = $this->refundService->startProcessing($refund, $request->user());
         }
         $refund = $this->refundService->complete(
@@ -122,6 +135,7 @@ class OrderController extends Controller
     public function failRefund(Request $request, int $refund): JsonResponse
     {
         $validated = $request->validate(['failure_reason' => ['required', 'string', 'max:1000']]);
+
         return response()->json(['data' => new RefundResource($this->refundService->markFailed(Refund::findOrFail($refund), $validated['failure_reason'], $request->user()))]);
     }
 
@@ -131,12 +145,14 @@ class OrderController extends Controller
             'note' => ['required', 'string', 'max:1000'],
             'external_reference' => ['nullable', 'string', 'max:255'],
         ]);
+
         return response()->json(['data' => new RefundResource($this->refundService->markNeedsReview(Refund::findOrFail($refund), $validated['external_reference'] ?? null, $validated['note'], $request->user()))]);
     }
 
     public function cancelRefund(Request $request, int $refund): JsonResponse
     {
         $validated = $request->validate(['reason' => ['required', 'string', 'max:1000']]);
+
         return response()->json(['data' => new RefundResource($this->refundService->cancel(Refund::findOrFail($refund), $validated['reason'], $request->user()))]);
     }
 

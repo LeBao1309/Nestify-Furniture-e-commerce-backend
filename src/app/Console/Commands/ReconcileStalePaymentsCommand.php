@@ -15,7 +15,7 @@ class ReconcileStalePaymentsCommand extends Command
 {
     protected $signature = 'payments:reconcile-stale {--limit=50 : Maximum orders checked per run}';
 
-    protected $description = 'Reconcile stale pending PayOS orders before reservation expiry';
+    protected $description = 'Reconcile stale and legacy pending PayOS orders, including locally cancelled orders';
 
     private const STALE_AFTER_MINUTES = 10;
 
@@ -40,8 +40,11 @@ class ReconcileStalePaymentsCommand extends Command
                         $query->where('status', OrderStatus::Cancelled->value)
                             ->where('payment_method', 'payos')
                             ->whereHas('latestPayment', fn ($payment) => $payment
-                                ->where('terminal_reason', 'reservation_expired')
-                                ->whereNull('reconciled_at'))
+                                ->whereNull('reconciled_at')
+                                ->where(function ($payment) {
+                                    $payment->where('status', 'pending')
+                                        ->orWhere('terminal_reason', 'reservation_expired');
+                                }))
                             ->whereDoesntHave('paymentEvents', fn ($event) => $event->where('event_type', 'payment_succeeded'));
                     });
             })

@@ -110,6 +110,7 @@ class OrderService
             $subtotal = $cart->items->sum(fn ($i) => $i->unit_price_snapshot * $i->quantity);
             $discount = 0;
             $voucherId = null;
+            $voucherCode = null;
 
             // Apply voucher if provided — throws VoucherExhaustedException/VoucherNotApplicableException
             if ($dto->voucherCode) {
@@ -117,6 +118,7 @@ class OrderService
                 $result = $this->applyVoucher->execute($dto->voucherCode, (float) $subtotal, $user->id, $containsSaleItems);
                 $discount = $result['discount_amount'];
                 $voucherId = $result['voucher_id'];
+                $voucherCode = $result['voucher_code'];
             }
 
             $total = max(0, $subtotal - $discount);
@@ -129,6 +131,7 @@ class OrderService
 
             $order = $user->orders()->create([
                 'voucher_id' => $voucherId,
+                'voucher_code' => $voucherCode,
                 'status' => OrderStatus::PendingConfirmation,
                 'payment_method' => $dto->paymentMethod,
                 'subtotal' => $subtotal,
@@ -412,6 +415,8 @@ class OrderService
                 'new_values' => ['status' => $newStatus] + ($newStatus === OrderStatus::Shipped->value ? [
                     'carrier_name' => $metadata['carrier_name'] ?? null,
                     'tracking_number' => $metadata['tracking_number'] ?? null,
+                ] : []) + ($newStatus === OrderStatus::DeliveryFailed->value ? [
+                    'reason' => $metadata['reason'] ?? null,
                 ] : []) + ($newStatus === OrderStatus::Cancelled->value ? [
                     'reason' => $metadata['reason'] ?? null,
                     'refund_recorded' => $refund !== null,
@@ -437,7 +442,7 @@ class OrderService
                 return $order->load(['items', 'shippingAddress', 'latestPayment']);
             }
 
-            if ($order->status !== OrderStatus::Shipped
+            if (! in_array($order->status, [OrderStatus::Shipped, OrderStatus::Delivered], true)
                 || $order->payment_method !== 'cod'
                 || $payment->gateway !== 'cod'
                 || $payment->status !== PaymentStatus::Pending) {
@@ -456,14 +461,17 @@ class OrderService
                 'confirmed_by' => auth()->id(),
                 'terminal_reason' => null,
             ]);
-            $order->update(['status' => OrderStatus::Delivered, 'delivered_at' => $now]);
+            $previousOrderStatus = $order->status;
+            if ($order->status === OrderStatus::Shipped) {
+                $order->update(['status' => OrderStatus::Delivered, 'delivered_at' => $now]);
+            }
 
             AuditLog::create([
                 'user_id' => auth()->id(),
                 'action' => 'order.cod_collected',
                 'entity_type' => 'order',
                 'entity_id' => $order->id,
-                'old_values' => ['status' => OrderStatus::Shipped->value, 'payment_status' => PaymentStatus::Pending->value],
+                'old_values' => ['status' => $previousOrderStatus->value, 'payment_status' => PaymentStatus::Pending->value],
                 'new_values' => ['status' => OrderStatus::Delivered->value, 'payment_status' => PaymentStatus::Paid->value, 'collected_amount' => (float) $payment->amount],
                 'ip_address' => request()->ip(),
             ]);

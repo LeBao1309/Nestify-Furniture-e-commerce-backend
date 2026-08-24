@@ -7,14 +7,14 @@ namespace App\Models;
 use App\Enums\OrderStatus;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class Order extends Model
 {
     use HasFactory;
 
-    protected $fillable = ['user_id', 'voucher_id', 'order_number', 'status', 'payment_method', 'subtotal', 'discount_amount', 'total', 'notes', 'carrier_name', 'tracking_number', 'shipped_at', 'delivered_at', 'delivery_failed_at', 'returned_to_store_at', 'idempotency_key', 'idempotency_fingerprint', 'payment_url', 'payment_session_expires_at'];
+    protected $fillable = ['user_id', 'voucher_id', 'voucher_code', 'order_number', 'status', 'payment_method', 'subtotal', 'discount_amount', 'total', 'notes', 'carrier_name', 'tracking_number', 'shipped_at', 'delivered_at', 'delivery_failed_at', 'returned_to_store_at', 'idempotency_key', 'idempotency_fingerprint', 'payment_url', 'payment_session_expires_at'];
 
     protected $hidden = ['idempotency_key', 'idempotency_fingerprint', 'payment_url', 'payment_session_expires_at'];
 
@@ -55,6 +55,15 @@ class Order extends Model
         return $this->hasOne(AuditLog::class, 'entity_id')
             ->where('entity_type', 'order')
             ->where('action', 'order.cancel')
+            ->latestOfMany();
+    }
+
+    public function deliveryFailureAudit(): HasOne
+    {
+        return $this->hasOne(AuditLog::class, 'entity_id')
+            ->where('entity_type', 'order')
+            ->where('action', 'order.status_transition')
+            ->where('new_values->status', OrderStatus::DeliveryFailed->value)
             ->latestOfMany();
     }
 
