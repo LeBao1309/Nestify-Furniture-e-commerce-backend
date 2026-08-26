@@ -37,6 +37,42 @@ class ReconcileLegacyRefunds extends Command
             }
         });
         $this->info("Created {$created} legacy refund row(s); {$unknown} payment(s) remain evidence-unknown.");
+
+        // ── Pass 2: cancelled PayOS orders with payment.status=paid but refunded_amount=0 ──
+        // These are pre-refund-system records: the order was cancelled but the payment was
+        // never terminated. Since refunded_amount=0 means no money was ever tracked as
+        // returned to the customer, we mark the payment as failed/terminal rather than
+        // inventing a refund obligation — the money trail is simply absent from the legacy data.
+        // Skip any that already have an open Refund row or a PaymentException (already tracked).
+        $terminated = 0;
+        $stalePayments = DB::table('payments as p')
+            ->join('orders as o', 'o.id', '=', 'p.order_id')
+            ->where('o.status', 'cancelled')
+            ->where('p.status', 'paid')
+            ->where('p.refunded_amount', '<=', 0)
+            ->whereNotExists(fn ($q) => $q->from('refunds as r')
+                ->whereColumn('r.payment_id', 'p.id')
+                ->whereIn('r.status', ['requested', 'processing', 'needs_review', 'legacy_unknown', 'succeeded']))
+            ->whereNotExists(fn ($q) => $q->from('payment_exceptions as pe')
+                ->whereColumn('pe.order_id', 'o.id')
+                ->whereIn('pe.status', ['open', 'refund_pending']))
+            ->select('p.id', 'p.updated_at')
+            ->orderBy('p.id')
+            ->get();
+
+        foreach ($stalePayments as $payment) {
+            DB::table('payments')->where('id', $payment->id)->update([
+                'status' => 'failed',
+                'terminal_reason' => 'order_cancelled',
+                'updated_at' => now(),
+            ]);
+            $terminated++;
+        }
+
+        if ($terminated > 0) {
+            $this->info("Terminated {$terminated} stale paid payment(s) for legacy cancelled orders (no refund evidence; marked failed).");
+        }
+
         return self::SUCCESS;
     }
 }
