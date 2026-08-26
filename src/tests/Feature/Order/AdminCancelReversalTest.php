@@ -121,7 +121,7 @@ class AdminCancelReversalTest extends TestCase
         $this->assertSame(0, $voucher->fresh()->current_usage);
     }
 
-    public function test_admin_cancel_of_paid_payos_order_records_full_refund_and_manual_payout_work(): void
+    public function test_admin_cancel_of_paid_payos_order_records_full_refund_obligation_and_manual_payout_work(): void
     {
         $variant = ProductVariant::factory()->create(['stock_quantity' => 7, 'reserved_quantity' => 0]);
         $voucher = Voucher::factory()->create(['current_usage' => 1]);
@@ -148,9 +148,15 @@ class AdminCancelReversalTest extends TestCase
 
         $this->assertDatabaseHas('payments', [
             'order_id' => $order->id,
-            'status' => PaymentStatus::Refunded->value,
-            'refunded_amount' => 500000,
+            'status' => PaymentStatus::Paid->value,
+            'refunded_amount' => 0,
             'manual_refund_completed_at' => null,
+        ]);
+        $this->assertDatabaseHas('refunds', [
+            'order_id' => $order->id,
+            'status' => 'requested',
+            'amount' => 500000,
+            'reason' => 'Khách yêu cầu hủy trước khi giao',
         ]);
         $this->assertSame(10, $variant->fresh()->stock_quantity);
         $this->assertSame(0, $voucher->fresh()->current_usage);
