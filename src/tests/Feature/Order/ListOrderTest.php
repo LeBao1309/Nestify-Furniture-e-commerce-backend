@@ -40,7 +40,7 @@ class ListOrderTest extends TestCase
 
     public function test_user_cannot_see_other_users_orders(): void
     {
-        $user      = User::factory()->verified()->create();
+        $user = User::factory()->verified()->create();
         $otherUser = User::factory()->verified()->create();
 
         Order::factory()->count(2)->create(['user_id' => $otherUser->id]);
@@ -69,9 +69,9 @@ class ListOrderTest extends TestCase
 
     public function test_orders_are_sorted_newest_first(): void
     {
-        $user   = User::factory()->verified()->create();
-        $older  = Order::factory()->create(['user_id' => $user->id, 'created_at' => now()->subDay()]);
-        $newer  = Order::factory()->create(['user_id' => $user->id, 'created_at' => now()]);
+        $user = User::factory()->verified()->create();
+        $older = Order::factory()->create(['user_id' => $user->id, 'created_at' => now()->subDay()]);
+        $newer = Order::factory()->create(['user_id' => $user->id, 'created_at' => now()]);
 
         $response = $this->actingAs($user)
             ->getJson('/api/orders')
@@ -104,5 +104,22 @@ class ListOrderTest extends TestCase
             ->assertOk()
             ->assertJsonMissingPath('data.0.user_id')
             ->assertJsonMissingPath('data.0.voucher_id');
+    }
+
+    public function test_order_list_exposes_current_shipment_summary_without_detail_lookups(): void
+    {
+        $user = User::factory()->verified()->create();
+        Order::factory()->shipped()->create([
+            'user_id' => $user->id,
+            'carrier_name' => 'GHTK',
+            'tracking_number' => 'GHTK-0099',
+        ]);
+
+        $this->actingAs($user)
+            ->getJson('/api/orders')
+            ->assertOk()
+            ->assertJsonPath('data.0.status', 'shipped')
+            ->assertJsonPath('data.0.fulfillment.carrier_name', 'GHTK')
+            ->assertJsonPath('data.0.fulfillment.tracking_number', 'GHTK-0099');
     }
 }

@@ -22,8 +22,8 @@ class RestockInventory
     public function execute(int $variantId, int $quantity, ?string $key = null, ?int $orderId = null, ?string $reason = null): void
     {
         DB::transaction(function () use ($variantId, $quantity, $key, $orderId, $reason) {
-            if ($this->alreadyApplied($variantId, $key)) return;
             $variant = ProductVariant::query()->lockForUpdate()->findOrFail($variantId);
+            if ($this->alreadyApplied($variantId, $key)) return;
             $before = $variant->replicate(); $before->id = $variant->id;
             $variant->increment('stock_quantity', $quantity); $variant->refresh();
             $this->recordMovement($before, $variant, 'restock', $quantity, $key, $orderId, $reason);

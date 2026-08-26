@@ -16,7 +16,7 @@ class OrderFactory extends Factory
 
     public function definition(): array
     {
-        $subtotal = fake()->randomFloat(2, 100000, 10000000);
+        $subtotal = fake()->numberBetween(100000, 10000000);
 
         return [
             'user_id'         => User::factory(),

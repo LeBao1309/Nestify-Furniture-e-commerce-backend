@@ -177,22 +177,10 @@ class PaymentService
         }
 
         if ($data['status'] === 'failed') {
-            // Do not hand a cancelled/expired cached link back from a later retry.
-            $order->update([
-                'payment_url' => null,
-                'payment_session_expires_at' => null,
-            ]);
-            $payment?->update([
-                'status' => PaymentStatus::Failed,
-                'terminal_reason' => 'gateway_failed',
-                'gateway_order_code' => $data['order_code'],
-                'gateway_payment_link_id' => $data['payment_link_id'] ?: null,
-                'reconciled_at' => now(),
-                'raw_response' => ['source' => 'reconcile', 'status' => $data['status']],
-            ]);
+            $order = $this->recordFailedReconciliation($order->id, $data);
 
             return [
-                'order' => $order->fresh(['items', 'shippingAddress']),
+                'order' => $order->load(['items', 'shippingAddress']),
                 'payment_status' => 'failed',
             ];
         }
@@ -349,7 +337,7 @@ class PaymentService
                     'status' => PaymentStatus::Paid,
                     'terminal_reason' => null,
                     'paid_amount' => $payment->amount,
-                    'paid_at' => now(),
+                    'paid_at' => $data['occurred_at'] ?? now(),
                     'raw_response' => $rawResponse,
                 ]);
 
@@ -389,6 +377,33 @@ class PaymentService
 
             // Failed transaction: notify only while the order is still awaiting payment.
             return in_array($order->status, [OrderStatus::PendingPayment, OrderStatus::PendingConfirmation], true) ? $order : null;
+        }, 3);
+    }
+
+    private function recordFailedReconciliation(int $orderId, array $data): Order
+    {
+        return DB::transaction(function () use ($orderId, $data): Order {
+            $order = Order::query()->whereKey($orderId)->lockForUpdate()->firstOrFail();
+            $payment = Payment::query()->where('order_id', $order->id)->latest('id')->lockForUpdate()->first();
+
+            // A provider lookup happens outside the lock. A verified webhook may have
+            // won while it was in flight; terminal money truth must never move back.
+            if ($payment && $payment->status === PaymentStatus::Pending) {
+                $payment->update([
+                    'status' => PaymentStatus::Failed,
+                    'terminal_reason' => 'gateway_failed',
+                    'gateway_order_code' => $data['order_code'],
+                    'gateway_payment_link_id' => $data['payment_link_id'] ?: null,
+                    'reconciled_at' => now(),
+                    'raw_response' => ['source' => 'reconcile', 'status' => $data['status']],
+                ]);
+            }
+
+            if (! $payment || $payment->status !== PaymentStatus::Paid) {
+                $order->update(['payment_url' => null, 'payment_session_expires_at' => null]);
+            }
+
+            return $order->fresh();
         }, 3);
     }
 

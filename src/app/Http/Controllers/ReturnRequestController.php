@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers;
 
 use App\Enums\OrderStatus;
+use App\Enums\ReturnReasonCategory;
 use App\Enums\ReturnRequestStatus;
 use App\Http\Resources\ReturnRequestResource;
 use App\Models\Order;
@@ -12,13 +13,17 @@ use App\Models\ReturnRequest;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 
 class ReturnRequestController extends Controller
 {
     public function store(Request $request, int $id): JsonResponse
     {
         abort_if($request->user()->isStaff(), 403, 'Tài khoản nhân viên không thể tạo yêu cầu đổi trả.');
-        $validated = $request->validate(['reason' => ['required', 'string', 'min:10', 'max:1000']]);
+        $validated = $request->validate([
+            'reason_category' => ['required', Rule::enum(ReturnReasonCategory::class)],
+            'reason' => ['required', 'string', 'min:10', 'max:1000'],
+        ]);
 
         $returnRequest = DB::transaction(function () use ($request, $id, $validated): ReturnRequest {
             $order = Order::query()->whereKey($id)->where('user_id', $request->user()->id)->lockForUpdate()->firstOrFail();
@@ -27,7 +32,7 @@ class ReturnRequestController extends Controller
 
             return ReturnRequest::firstOrCreate(
                 ['order_id' => $order->id],
-                ['user_id' => $request->user()->id, 'status' => ReturnRequestStatus::Requested, 'reason' => $validated['reason']],
+                ['user_id' => $request->user()->id, 'status' => ReturnRequestStatus::Requested, 'reason_category' => $validated['reason_category'], 'reason' => $validated['reason']],
             );
         });
 
@@ -39,13 +44,28 @@ class ReturnRequestController extends Controller
         abort_if($request->user()->isStaff(), 403, 'Tài khoản nhân viên không thể gửi hàng đổi trả.');
         $validated = $request->validate([
             'return_carrier' => ['required', 'string', 'max:255'],
-            'return_tracking_number' => ['required', 'string', 'max:255'],
+            'return_tracking_number' => ['nullable', 'string', 'max:255'],
         ]);
 
         $item = DB::transaction(function () use ($request, $id, $validated): ReturnRequest {
             $item = ReturnRequest::query()->whereKey($id)->where('user_id', $request->user()->id)->lockForUpdate()->firstOrFail();
             abort_unless($item->status === ReturnRequestStatus::Approved, 409, 'Yêu cầu chưa được duyệt hoặc hàng đã được gửi.');
-            $item->update([...$validated, 'status' => ReturnRequestStatus::InTransit, 'shipped_at' => now()]);
+            $trackingNumber = trim((string) ($validated['return_tracking_number'] ?? ''));
+            if ($trackingNumber === '') {
+                $item->update([
+                    'return_carrier' => $validated['return_carrier'],
+                    'return_tracking_number' => null,
+                ]);
+
+                return $item;
+            }
+
+            $item->update([
+                'return_carrier' => $validated['return_carrier'],
+                'return_tracking_number' => $trackingNumber,
+                'status' => ReturnRequestStatus::InTransit,
+                'shipped_at' => now(),
+            ]);
 
             return $item;
         });

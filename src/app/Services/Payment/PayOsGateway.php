@@ -11,6 +11,7 @@ use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Carbon;
 
 class PayOsGateway implements PaymentGateway
 {
@@ -149,6 +150,7 @@ class PayOsGateway implements PaymentGateway
             'order_id' => (int) ($data['orderCode'] ?? 0),
             'status' => ($data['code'] ?? null) === '00' ? 'success' : 'failed',
             'amount' => (string) ($data['amount'] ?? ''),
+            'occurred_at' => $this->parseTransactionTime($data['transactionDateTime'] ?? null),
         ];
     }
 
@@ -218,5 +220,16 @@ class PayOsGateway implements PaymentGateway
         }
 
         return (string) $value;
+    }
+
+    private function parseTransactionTime(mixed $value): ?Carbon
+    {
+        if (! is_string($value) || trim($value) === '') return null;
+        try {
+            return Carbon::createFromFormat('Y-m-d H:i:s', trim($value), 'Asia/Ho_Chi_Minh')->utc();
+        } catch (\Throwable) {
+            Log::warning('[Payment] Invalid PayOS transactionDateTime', ['value' => $value]);
+            return null;
+        }
     }
 }

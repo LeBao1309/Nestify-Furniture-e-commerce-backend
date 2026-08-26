@@ -8,6 +8,7 @@ use App\Enums\OrderStatus;
 use App\Enums\PaymentStatus;
 use App\Enums\ProductStatus;
 use App\Enums\ReviewStatus;
+use App\Enums\RefundStatus;
 use App\Http\Controllers\Controller;
 use App\Models\Order;
 use App\Models\OrderItem;
@@ -54,7 +55,8 @@ final class DashboardController extends Controller
             ->groupBy('status')
             ->pluck('total', 'status');
 
-        $manualRefundQuery = Refund::query()->whereIn('status', ['requested', 'processing']);
+        $openRefundStatuses = array_map(fn (RefundStatus $status) => $status->value, RefundStatus::openObligation());
+        $manualRefundQuery = Refund::query()->whereIn('status', $openRefundStatuses);
 
         $recentManualRefunds = (clone $manualRefundQuery)
             ->with(['order:id,order_number,user_id'])
@@ -68,10 +70,11 @@ final class DashboardController extends Controller
         $cashCollected = (float) (clone $paidPayments)->sum('paid_amount');
         $transferredRefunds = Refund::query()->where('status', 'succeeded')
             ->whereBetween('completed_at', [$from->copy()->utc(), $to->copy()->utc()]);
-        $pendingRefunds = Refund::query()->whereIn('status', ['requested', 'processing'])
+        $pendingRefunds = Refund::query()->whereIn('status', $openRefundStatuses)
             ->whereBetween('requested_at', [$from->copy()->utc(), $to->copy()->utc()]);
         $refundTransferred = (float) (clone $transferredRefunds)->sum('amount');
         $refundPending = (float) (clone $pendingRefunds)->sum('amount');
+        $currentRefundObligation = (float) (clone $manualRefundQuery)->sum('amount');
         $codReceivable = (float) Payment::query()
             ->where('gateway', 'cod')->where('status', PaymentStatus::Pending)
             ->whereHas('order', fn ($query) => $query->where('status', '!=', OrderStatus::Cancelled))
@@ -360,6 +363,10 @@ final class DashboardController extends Controller
             ];
         });
 
+        $deliveredSalesValue = (float) Order::query()->where('status', OrderStatus::Delivered)
+            ->whereBetween('delivered_at', [$from->copy()->utc(), $to->copy()->utc()])
+            ->sum('total');
+
         return response()->json([
             'data' => [
                 'orders' => [
@@ -374,7 +381,7 @@ final class DashboardController extends Controller
                     'returned_to_store' => (int) ($ordersByStatus[OrderStatus::ReturnedToStore->value] ?? 0),
                     'cancelled' => (int) ($ordersByStatus[OrderStatus::Cancelled->value] ?? 0),
                 ],
-                'revenue' => $cashCollected - $refundTransferred,
+                'revenue' => $cashCollected - $refundTransferred, // Deprecated cash alias; remove after one compatibility cycle.
                 'finance' => [
                     'date_from' => $from->toDateString(),
                     'date_to' => $to->toDateString(),
@@ -384,6 +391,8 @@ final class DashboardController extends Controller
                     'cash_collected' => $cashCollected,
                     'refunds' => $refundTransferred,
                     'refund_pending_transfer' => $refundPending,
+                    'refunds_requested_in_period' => $refundPending,
+                    'current_refund_obligation' => $currentRefundObligation,
                     'refund_transferred' => $refundTransferred,
                     'net_collected_cash' => $cashCollected - $refundTransferred,
                     'net_revenue' => $cashCollected - $refundTransferred, // Deprecated compatibility alias.
@@ -392,8 +401,8 @@ final class DashboardController extends Controller
                     'orders_placed' => (int) $periodOrderCounts->sum(),
                     'orders_delivered' => Order::query()->where('status', OrderStatus::Delivered)
                         ->whereBetween('delivered_at', [$from->copy()->utc(), $to->copy()->utc()])->count(),
-                    'delivered_order_value' => (float) Order::query()->where('status', OrderStatus::Delivered)
-                        ->whereBetween('delivered_at', [$from->copy()->utc(), $to->copy()->utc()])->sum('total'),
+                    'delivered_sales_value' => $deliveredSalesValue,
+                    'delivered_order_value' => $deliveredSalesValue, // Deprecated compatibility alias.
                     'series' => $series,
                 ],
                 'inventory' => [
@@ -445,6 +454,21 @@ final class DashboardController extends Controller
                     'shipped' => (int) ($ordersByStatus[OrderStatus::Shipped->value] ?? 0),
                     'delivery_failed' => (int) ($ordersByStatus[OrderStatus::DeliveryFailed->value] ?? 0),
                     'cod_receivable_count' => Payment::query()->where('gateway', 'cod')->where('status', PaymentStatus::Pending)->count(),
+                    'awaiting_online_payment' => Order::query()->where('status', OrderStatus::PendingConfirmation)
+                        ->where('payment_method', 'payos')->whereHas('latestPayment', fn ($q) => $q->whereIn('status', ['pending', 'failed']))->count(),
+                    'ready_for_confirmation' => Order::query()->where('status', OrderStatus::PendingConfirmation)
+                        ->whereHas('latestPayment', fn ($q) => $q->where(function ($q) {
+                            $q->where('status', 'waived')->orWhere(function ($q) {
+                                $q->where('gateway', 'payos')->where('status', 'paid');
+                            })->orWhere(function ($q) {
+                                $q->where('gateway', 'cod')->where('status', 'pending');
+                            });
+                        }))->count(),
+                    'cod_to_confirm' => Order::query()->where('status', OrderStatus::PendingConfirmation)
+                        ->where('payment_method', 'cod')->whereHas('latestPayment', fn ($q) => $q->where('status', 'pending'))->count(),
+                    'cod_collection_due' => Order::query()->whereIn('status', [OrderStatus::Shipped, OrderStatus::Delivered])
+                        ->where('payment_method', 'cod')->whereHas('latestPayment', fn ($q) => $q->where('status', 'pending'))->count(),
+                    'refunds_needs_review' => Refund::query()->whereIn('status', ['needs_review', 'legacy_unknown'])->count(),
                     'low_stock' => ProductVariant::query()->whereRaw('(stock_quantity - reserved_quantity) <= 5')->count(),
                     'return_requests_pending' => ReturnRequest::query()->where('status', 'requested')->count(),
                     'return_refunds_pending' => ReturnRequest::query()->where('status', 'received')->count(),

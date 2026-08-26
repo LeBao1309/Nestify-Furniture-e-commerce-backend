@@ -71,7 +71,10 @@ class ApplyVoucher
     public function calculateDiscount(Voucher $voucher, string $subtotal): string
     {
         if ($voucher->type === VoucherType::Percentage) {
-            $discount = bcmul($subtotal, bcdiv((string) $voucher->value, '100', 6), 2);
+            // VND has no minor unit. Round once, half-up, at the commercial
+            // boundary so Order, Payment and the PayOS integer payload stay equal.
+            $rawDiscount = bcmul($subtotal, bcdiv((string) $voucher->value, '100', 8), 8);
+            $discount = bcadd($rawDiscount, '0.5', 0).'.00';
             if ($voucher->max_discount !== null) {
                 $discount = bccomp($discount, (string) $voucher->max_discount, 2) > 0
                     ? (string) $voucher->max_discount

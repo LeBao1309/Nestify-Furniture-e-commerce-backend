@@ -391,15 +391,17 @@ class RefundService
 
     private function syncReservedSummary(Payment $payment): void
     {
+        // Payment summary means money proven transferred. Open obligations reserve
+        // capacity through Refund rows but must not claim the customer was refunded.
         $total = Refund::query()->where('payment_id', $payment->id)
-            ->whereIn('status', array_map(fn (RefundStatus $status) => $status->value, RefundStatus::consumingCapacity()))->sum('amount');
+            ->where('status', RefundStatus::Succeeded->value)->sum('amount');
         $status = bccomp((string) $total, '0', 2) === 0
             ? PaymentStatus::Paid
             : (bccomp((string) $total, (string) $payment->paid_amount, 2) >= 0 ? PaymentStatus::Refunded : PaymentStatus::PartiallyRefunded);
         $payment->update([
             'refunded_amount' => $total,
             'status' => $status,
-            'refunded_at' => now(),
+            'refunded_at' => bccomp((string) $total, '0', 2) > 0 ? now() : null,
         ]);
     }
 

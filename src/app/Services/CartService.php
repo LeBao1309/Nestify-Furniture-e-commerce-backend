@@ -5,18 +5,23 @@ declare(strict_types=1);
 namespace App\Services;
 
 use App\Actions\ApplyVoucher;
+use App\Exceptions\CartRestoreException;
 use App\Exceptions\FlashSaleUnavailableException;
 use App\Exceptions\InsufficientStockException;
 use App\Models\Cart;
 use App\Models\CartItem;
+use App\Models\CartItemRemoval;
 use App\Models\ProductVariant;
 use App\Models\User;
 use App\Models\Voucher;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 
 class CartService
 {
+    public const RESTORE_TTL_MINUTES = 5;
+
     public function __construct(
         private readonly ApplyVoucher $applyVoucherAction,
     ) {}
@@ -130,9 +135,103 @@ class CartService
             'cart_item_id' => $cartItemId,
         ]);
 
-        CartItem::whereHas('cart', fn ($q) => $q->where('user_id', $user->id))
-            ->findOrFail($cartItemId)
-            ->delete();
+        $cartId = CartItem::whereHas('cart', fn ($q) => $q->where('user_id', $user->id))
+            ->findOrFail($cartItemId)->cart_id;
+
+        DB::transaction(function () use ($cartId, $cartItemId): void {
+            $cart = Cart::query()->whereKey($cartId)->lockForUpdate()->firstOrFail();
+            $cart->items()->whereKey($cartItemId)->firstOrFail()->delete();
+        });
+    }
+
+    public function removeItemWithRestore(int $cartItemId, User $user): array
+    {
+        $cartId = CartItem::whereHas('cart', fn ($q) => $q->where('user_id', $user->id))
+            ->findOrFail($cartItemId)->cart_id;
+        $token = Str::random(64);
+        $expiresAt = now()->addMinutes(self::RESTORE_TTL_MINUTES);
+
+        $cart = DB::transaction(function () use ($cartId, $cartItemId, $user, $token, $expiresAt) {
+            $cart = Cart::query()->whereKey($cartId)->lockForUpdate()->firstOrFail();
+            $item = $cart->items()->whereKey($cartItemId)->lockForUpdate()->firstOrFail();
+
+            CartItemRemoval::create([
+                'user_id' => $user->id,
+                'cart_id' => $cart->id,
+                'variant_id' => $item->variant_id,
+                'room_scene_id' => $item->room_scene_id,
+                'quantity' => $item->quantity,
+                'unit_price_snapshot' => $item->unit_price_snapshot,
+                'token_hash' => hash('sha256', $token),
+                'expires_at' => $expiresAt,
+            ]);
+            $item->delete();
+
+            return $cart->load(['items.variant.product.media', 'items.room']);
+        });
+
+        return ['cart' => $cart, 'token' => $token, 'expires_at' => $expiresAt];
+    }
+
+    public function restoreRemovedItem(string $token, User $user): Cart
+    {
+        return DB::transaction(function () use ($token, $user) {
+            $removal = CartItemRemoval::query()
+                ->where('token_hash', hash('sha256', $token))
+                ->where('user_id', $user->id)
+                ->lockForUpdate()
+                ->first();
+
+            if (! $removal) {
+                throw new CartRestoreException('CART_RESTORE_NOT_FOUND', 'Không tìm thấy lựa chọn có thể khôi phục.', 404);
+            }
+            if ($removal->restored_at) {
+                throw new CartRestoreException('CART_ALREADY_RESTORED', 'Lựa chọn này đã được khôi phục.', 409);
+            }
+            if ($removal->expires_at->isPast()) {
+                throw new CartRestoreException('CART_RESTORE_EXPIRED', 'Thời gian hoàn tác đã kết thúc.', 410);
+            }
+
+            $cart = Cart::query()
+                ->whereKey($removal->cart_id)
+                ->where('user_id', $user->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+            $variant = ProductVariant::active()->findOrFail($removal->variant_id);
+            $existingItem = $cart->items()->where('variant_id', $variant->id)->first();
+            $totalQuantity = ($existingItem?->quantity ?? 0) + $removal->quantity;
+
+            if ($variant->available_stock < $totalQuantity) {
+                throw new InsufficientStockException($variant->id, $totalQuantity, $variant->available_stock);
+            }
+            if ($variant->is_flash_sale
+                && ($totalQuantity > $variant->flash_sale_remaining
+                    || ($variant->flash_sale_limit_per_order !== null && $totalQuantity > $variant->flash_sale_limit_per_order))) {
+                throw new FlashSaleUnavailableException($variant->id);
+            }
+
+            if ($existingItem) {
+                $attributes = [
+                    'quantity' => $totalQuantity,
+                    'unit_price_snapshot' => $variant->current_price,
+                ];
+                if ($removal->room_scene_id !== null) {
+                    $attributes['room_scene_id'] = $removal->room_scene_id;
+                }
+                $existingItem->update($attributes);
+            } else {
+                $cart->items()->create([
+                    'variant_id' => $variant->id,
+                    'room_scene_id' => $removal->room_scene_id,
+                    'quantity' => $removal->quantity,
+                    'unit_price_snapshot' => $variant->current_price,
+                ]);
+            }
+
+            $removal->update(['restored_at' => now()]);
+
+            return $cart->load(['items.variant.product.media', 'items.room']);
+        });
     }
 
     public function applyVoucher(User $user, string $code): array

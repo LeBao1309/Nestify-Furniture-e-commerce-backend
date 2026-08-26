@@ -34,9 +34,10 @@ CREATE EXTENSION IF NOT EXISTS vector;      -- pgvector; image pgvector/pgvector
 | Auth & RBAC | `users`, `roles`, `permissions`, `role_permission`, `user_role` |
 | Address | `addresses` |
 | Catalog | `categories`, `products`, `product_variants`, `product_media`, `media_assets`, `product_seo_drafts` |
-| Cart | `carts`, `cart_items` |
+| Cart | `carts`, `cart_items`, `cart_item_removals` |
 | Wishlist | `wishlists`, `wishlist_items` |
 | Order | `orders`, `order_items`, `order_shipping_addresses` |
+| Return | `return_requests` |
 | Payment | `payments` |
 | Voucher | `vouchers`, `voucher_usages` |
 | Review | `reviews` |
@@ -191,6 +192,10 @@ SELECT * FROM products WHERE attributes @> '{"brand": "IKEA", "wood_type": "Sồ
 
 Sau checkout: xóa `cart_items`, giữ `carts` record.
 
+### `cart_item_removals`
+
+Snapshot ngắn hạn phục vụ Undo an toàn: gắn `user_id`, `cart_id`, `variant_id`, `room_scene_id`, quantity và giá tại lúc xóa; chỉ lưu SHA-256 của token. `expires_at` giới hạn 5 phút và `restored_at` chống dùng lại. Restore vẫn kiểm tra giá, tồn kho và Flash Sale hiện tại trước khi tạo/gộp lại cart item.
+
 Không có scheduler/command dọn cart 90 ngày trong code hiện tại. Đây là ý định thiết kế cũ, không phải cơ
 chế đang chạy. **Needs human confirmation:** production có external cron riêng hay không.
 
@@ -248,6 +253,12 @@ tự khôi phục, vì vậy cần backup trước khi chạy trên production. 
 
 - UNIQUE(`order_id`) — 1 order 1 địa chỉ.
 - **Tách khỏi `addresses`** — snapshot hoàn toàn, không FK về `addresses.id`. User xóa address cũ không ảnh hưởng order cũ.
+
+### `return_requests`
+
+- UNIQUE(`order_id`) — một workflow đổi trả toàn đơn; request lặp không ghi đè dữ liệu ban đầu.
+- `reason_category` nullable để tương thích dữ liệu cũ; API tạo mới bắt buộc một trong `damaged|wrong_item|not_as_described|changed_mind|other`.
+- `reason` tiếp tục giữ mô tả tự do 10–1000 ký tự; category không thay thế bằng chứng/tình trạng khách mô tả.
 
 ---
 

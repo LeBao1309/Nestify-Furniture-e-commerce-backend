@@ -367,4 +367,21 @@ class AdminDashboardTest extends TestCase
             ->assertUnprocessable()
             ->assertJsonStructure(['error' => ['details' => ['fields' => ['date_from']]]]);
     }
+
+    public function test_dashboard_keeps_needs_review_refunds_in_current_obligations(): void
+    {
+        $order = Order::factory()->cancelled()->create(['total' => 100000]);
+        $payment = Payment::create(['order_id' => $order->id, 'gateway' => 'payos', 'status' => 'paid', 'amount' => 100000, 'paid_amount' => 100000, 'paid_at' => now()]);
+        Refund::create([
+            'order_id' => $order->id, 'payment_id' => $payment->id, 'amount' => 100000, 'currency' => 'VND',
+            'status' => 'needs_review', 'idempotency_key' => 'needs-review-dashboard',
+            'request_fingerprint' => hash('sha256', 'needs-review-dashboard'), 'requested_at' => now(),
+        ]);
+
+        $this->actingAs($this->makeSuperAdmin())->getJson('/api/admin/dashboard')
+            ->assertOk()
+            ->assertJsonPath('data.manual_refunds.count', 1)
+            ->assertJsonPath('data.finance.current_refund_obligation', 100000)
+            ->assertJsonPath('data.operations.refunds_needs_review', 1);
+    }
 }

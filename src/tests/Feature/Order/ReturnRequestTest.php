@@ -6,9 +6,9 @@ use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\Payment;
 use App\Models\ProductVariant;
-use App\Models\ReturnRequest;
 use App\Models\Refund;
 use App\Models\RefundPayoutDetail;
+use App\Models\ReturnRequest;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -22,11 +22,26 @@ class ReturnRequestTest extends TestCase
         $customer = User::factory()->verified()->create();
         $order = Order::factory()->delivered()->create(['user_id' => $customer->id, 'delivered_at' => now()->subDay()]);
 
-        $this->actingAs($customer)->postJson("/api/orders/{$order->id}/return-request", ['reason' => 'Sản phẩm bị trầy xước khi nhận hàng.'])
-            ->assertCreated()->assertJsonPath('data.status', 'requested');
-        $this->actingAs($customer)->postJson("/api/orders/{$order->id}/return-request", ['reason' => 'Nội dung gửi lại không được ghi đè.'])
-            ->assertOk()->assertJsonPath('data.reason', 'Sản phẩm bị trầy xước khi nhận hàng.');
+        $this->actingAs($customer)->postJson("/api/orders/{$order->id}/return-request", ['reason_category' => 'damaged', 'reason' => 'Sản phẩm bị trầy xước khi nhận hàng.'])
+            ->assertCreated()->assertJsonPath('data.status', 'requested')->assertJsonPath('data.reason_category', 'damaged');
+        $this->actingAs($customer)->postJson("/api/orders/{$order->id}/return-request", ['reason_category' => 'changed_mind', 'reason' => 'Nội dung gửi lại không được ghi đè.'])
+            ->assertOk()->assertJsonPath('data.reason_category', 'damaged')->assertJsonPath('data.reason', 'Sản phẩm bị trầy xước khi nhận hàng.');
         $this->assertDatabaseCount('return_requests', 1);
+    }
+
+    public function test_return_request_requires_a_supported_reason_category_and_description(): void
+    {
+        $customer = User::factory()->verified()->create();
+        $order = Order::factory()->delivered()->create(['user_id' => $customer->id, 'delivered_at' => now()]);
+
+        $this->actingAs($customer)
+            ->postJson("/api/orders/{$order->id}/return-request", ['reason' => 'Sản phẩm cần được đổi trả.'])
+            ->assertUnprocessable()
+            ->assertJsonStructure(['error' => ['details' => ['fields' => ['reason_category']]]]);
+        $this->actingAs($customer)
+            ->postJson("/api/orders/{$order->id}/return-request", ['reason_category' => 'unsupported', 'reason' => 'Sản phẩm cần được đổi trả.'])
+            ->assertUnprocessable()
+            ->assertJsonPath('error.code', 'VALIDATION_FAILED');
     }
 
     public function test_return_request_rejects_wrong_owner_non_delivered_and_expired_orders(): void
@@ -36,9 +51,9 @@ class ReturnRequestTest extends TestCase
         $processing = Order::factory()->create(['user_id' => $customer->id, 'status' => 'processing']);
         $expired = Order::factory()->delivered()->create(['user_id' => $customer->id, 'delivered_at' => now()->subDays(8)]);
 
-        $this->actingAs($other)->postJson("/api/orders/{$processing->id}/return-request", ['reason' => 'Không thuộc về khách hàng này.'])->assertNotFound();
-        $this->actingAs($customer)->postJson("/api/orders/{$processing->id}/return-request", ['reason' => 'Đơn hàng chưa được giao thành công.'])->assertStatus(409);
-        $this->actingAs($customer)->postJson("/api/orders/{$expired->id}/return-request", ['reason' => 'Đơn hàng đã quá thời hạn đổi trả.'])->assertStatus(409);
+        $this->actingAs($other)->postJson("/api/orders/{$processing->id}/return-request", ['reason_category' => 'other', 'reason' => 'Không thuộc về khách hàng này.'])->assertNotFound();
+        $this->actingAs($customer)->postJson("/api/orders/{$processing->id}/return-request", ['reason_category' => 'other', 'reason' => 'Đơn hàng chưa được giao thành công.'])->assertStatus(409);
+        $this->actingAs($customer)->postJson("/api/orders/{$expired->id}/return-request", ['reason_category' => 'other', 'reason' => 'Đơn hàng đã quá thời hạn đổi trả.'])->assertStatus(409);
 
         $this->actingAs($customer)->getJson("/api/orders/{$expired->id}")
             ->assertOk()
@@ -67,7 +82,7 @@ class ReturnRequestTest extends TestCase
     {
         $customer = User::factory()->verified()->create();
         $order = Order::factory()->delivered()->create(['user_id' => $customer->id, 'delivered_at' => now()]);
-        $requestId = $this->actingAs($customer)->postJson("/api/orders/{$order->id}/return-request", ['reason' => 'Sản phẩm không đúng màu đã xác nhận.'])->json('data.id');
+        $requestId = $this->actingAs($customer)->postJson("/api/orders/{$order->id}/return-request", ['reason_category' => 'not_as_described', 'reason' => 'Sản phẩm không đúng màu đã xác nhận.'])->json('data.id');
         $admin = $this->makeSuperAdmin();
 
         $this->actingAs($admin)->patchJson("/api/admin/return-requests/{$requestId}", [
@@ -95,6 +110,7 @@ class ReturnRequestTest extends TestCase
         ]);
         OrderItem::factory()->for($order)->for($variant, 'variant')->create(['quantity' => 2]);
         $requestId = $this->actingAs($customer)->postJson("/api/orders/{$order->id}/return-request", [
+            'reason_category' => 'damaged',
             'reason' => 'Sản phẩm bị móp khi giao tới nhà.',
         ])->json('data.id');
         $admin = $this->makeSuperAdmin();
@@ -134,6 +150,38 @@ class ReturnRequestTest extends TestCase
         $this->assertSame('PAYOS-RETURN-001', Payment::where('order_id', $order->id)->first()->manual_refund_reference);
         $this->assertDatabaseHas('stock_movements', ['idempotency_key' => "return:{$requestId}:restock:{$variant->id}"]);
         $this->assertDatabaseHas('audit_logs', ['action' => 'return_request.receive', 'entity_id' => $requestId]);
+    }
+
+    public function test_owner_can_save_return_carrier_before_tracking_is_available(): void
+    {
+        $customer = User::factory()->verified()->create();
+        $order = Order::factory()->delivered()->create(['user_id' => $customer->id, 'delivered_at' => now()]);
+        $return = ReturnRequest::create([
+            'order_id' => $order->id,
+            'user_id' => $customer->id,
+            'status' => 'approved',
+            'reason_category' => 'other',
+            'reason' => 'Khách đã thống nhất gửi lại sản phẩm.',
+        ]);
+
+        $this->actingAs($customer)->patchJson("/api/return-requests/{$return->id}/ship", [
+            'return_carrier' => 'GHTK',
+        ])->assertOk()
+            ->assertJsonPath('data.status', 'approved')
+            ->assertJsonPath('data.return_carrier', 'GHTK')
+            ->assertJsonPath('data.return_tracking_number', null)
+            ->assertJsonPath('data.shipped_at', null);
+
+        $this->actingAs($customer)->patchJson("/api/return-requests/{$return->id}/ship", [
+            'return_carrier' => 'GHTK',
+            'return_tracking_number' => 'RTN-002',
+        ])->assertOk()
+            ->assertJsonPath('data.status', 'in_transit')
+            ->assertJsonPath('data.return_tracking_number', 'RTN-002');
+
+        $return->refresh();
+        $this->assertNotNull($return->shipped_at);
+        $this->assertSame('GHTK', $return->return_carrier);
     }
 
     public function test_cod_return_refund_requires_traceable_manual_payout_reference(): void

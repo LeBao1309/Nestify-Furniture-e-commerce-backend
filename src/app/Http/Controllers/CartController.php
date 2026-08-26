@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers;
 
+use App\Exceptions\CartRestoreException;
 use App\Exceptions\InsufficientStockException;
 use App\Exceptions\VoucherExhaustedException;
 use App\Exceptions\VoucherNotApplicableException;
@@ -45,7 +46,7 @@ class CartController extends Controller
         } catch (InsufficientStockException $e) {
             return response()->json([
                 'error' => [
-                    'code'    => 'INSUFFICIENT_STOCK',
+                    'code' => 'INSUFFICIENT_STOCK',
                     'message' => $e->getMessage(),
                     'details' => $e->details(),
                 ],
@@ -70,7 +71,7 @@ class CartController extends Controller
         } catch (InsufficientStockException $e) {
             return response()->json([
                 'error' => [
-                    'code'    => 'INSUFFICIENT_STOCK',
+                    'code' => 'INSUFFICIENT_STOCK',
                     'message' => $e->getMessage(),
                     'details' => $e->details(),
                 ],
@@ -91,6 +92,52 @@ class CartController extends Controller
         } catch (ModelNotFoundException) {
             return response()->json([
                 'error' => ['code' => 'NOT_FOUND', 'message' => 'Mục trong giỏ hàng không tồn tại.'],
+            ], 404);
+        }
+    }
+
+    public function removeItemWithRestore(Request $request, int $id): JsonResponse
+    {
+        try {
+            $result = $this->service->removeItemWithRestore($id, $request->user());
+
+            return response()->json([
+                'data' => new CartResource($result['cart']),
+                'meta' => ['removal' => [
+                    'restore_token' => $result['token'],
+                    'expires_at' => $result['expires_at']->toISOString(),
+                ]],
+            ], 200, [], JSON_PRESERVE_ZERO_FRACTION | JSON_UNESCAPED_SLASHES);
+        } catch (ModelNotFoundException) {
+            return response()->json([
+                'error' => ['code' => 'NOT_FOUND', 'message' => 'Mục trong giỏ hàng không tồn tại.'],
+            ], 404);
+        }
+    }
+
+    public function restoreRemovedItem(Request $request, string $token): JsonResponse
+    {
+        if (! preg_match('/^[A-Za-z0-9]{64}$/', $token)) {
+            return response()->json([
+                'error' => ['code' => 'CART_RESTORE_NOT_FOUND', 'message' => 'Không tìm thấy lựa chọn có thể khôi phục.'],
+            ], 404);
+        }
+
+        try {
+            $cart = $this->service->restoreRemovedItem($token, $request->user());
+
+            return response()->json(['data' => new CartResource($cart)], 200, [], JSON_PRESERVE_ZERO_FRACTION | JSON_UNESCAPED_SLASHES);
+        } catch (CartRestoreException $e) {
+            return response()->json([
+                'error' => ['code' => $e->errorCode, 'message' => $e->getMessage()],
+            ], $e->status);
+        } catch (InsufficientStockException $e) {
+            return response()->json([
+                'error' => ['code' => 'INSUFFICIENT_STOCK', 'message' => $e->getMessage(), 'details' => $e->details()],
+            ], 409);
+        } catch (ModelNotFoundException) {
+            return response()->json([
+                'error' => ['code' => 'NOT_FOUND', 'message' => 'Sản phẩm không tồn tại hoặc đã ngừng bán.'],
             ], 404);
         }
     }

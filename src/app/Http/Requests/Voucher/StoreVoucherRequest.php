@@ -36,10 +36,10 @@ class StoreVoucherRequest extends FormRequest
             'value' => ['required', 'numeric', 'min:0', Rule::when(
                 $this->input('type') === 'percentage',
                 ['max:100'],
-                ['max:9999999999.99'],
+                ['decimal:0', 'max:9999999999'],
             )],
-            'max_discount' => ['nullable', 'numeric', 'min:0', 'max:9999999999.99'],
-            'min_order_value' => ['nullable', 'numeric', 'min:0'],
+            'max_discount' => ['nullable', 'numeric', 'decimal:0', 'min:0', 'max:9999999999'],
+            'min_order_value' => ['nullable', 'numeric', 'decimal:0', 'min:0'],
             'max_usage_total' => ['required', 'integer', 'min:1'],
             'max_usage_per_user' => ['required', 'integer', 'min:1'],
             'starts_at' => ['nullable', 'date'],

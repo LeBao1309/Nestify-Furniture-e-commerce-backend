@@ -10,6 +10,7 @@ use App\Http\Requests\Admin\CollectCodRequest;
 use App\Http\Requests\Admin\CompleteManualRefundRequest;
 use App\Http\Requests\Admin\RefundRequest;
 use App\Http\Requests\Admin\UpdateOrderStatusRequest;
+use App\Http\Requests\Admin\UpdateShipmentMetadataRequest;
 use App\Http\Resources\Admin\OrderResource;
 use App\Http\Resources\Admin\RefundResource;
 use App\Models\Order;
@@ -28,7 +29,18 @@ class OrderController extends Controller
 
     public function index(Request $request): JsonResponse
     {
+        $validated = $request->validate([
+            'q' => ['nullable', 'string', 'max:100'],
+        ]);
+        $search = trim($validated['q'] ?? '');
+
         $orders = Order::with(['user:id,name,email', 'items', 'latestPayment', 'returnRequest', 'cancellationAudit', 'deliveryFailureAudit'])
+            ->when($search !== '', fn ($q) => $q->where(fn ($searchQuery) => $searchQuery
+                ->whereLike('order_number', "%{$search}%", caseSensitive: false)
+                ->orWhereLike('tracking_number', "%{$search}%", caseSensitive: false)
+                ->orWhereHas('user', fn ($user) => $user
+                    ->whereLike('name', "%{$search}%", caseSensitive: false)
+                    ->orWhereLike('email', "%{$search}%", caseSensitive: false))))
             ->when($request->query('status'), fn ($q, $status) => $q->where('status', $status))
             ->when($request->query('status_group') === 'closed', fn ($q) => $q->whereIn('status', ['delivery_failed', 'returned_to_store', 'cancelled']))
             ->when($request->query('payment_method'), fn ($q, $method) => $q->where('payment_method', $method))
@@ -43,6 +55,17 @@ class OrderController extends Controller
             ->when($request->query('payment_queue') === 'legacy_cancelled_pending', fn ($q) => $q
                 ->where('status', 'cancelled')
                 ->where('payment_method', 'payos')
+                ->whereHas('latestPayment', fn ($payment) => $payment->where('status', 'pending')))
+            ->when($request->query('confirmation_queue') === 'awaiting_online_payment', fn ($q) => $q
+                ->where('status', 'pending_confirmation')->where('payment_method', 'payos')
+                ->whereHas('latestPayment', fn ($payment) => $payment->whereIn('status', ['pending', 'failed'])))
+            ->when($request->query('confirmation_queue') === 'ready_for_confirmation', fn ($q) => $q
+                ->where('status', 'pending_confirmation')->whereHas('latestPayment', fn ($payment) => $payment
+                ->where(fn ($payment) => $payment->where('status', 'waived')
+                    ->orWhere(fn ($payment) => $payment->where('gateway', 'payos')->where('status', 'paid'))
+                    ->orWhere(fn ($payment) => $payment->where('gateway', 'cod')->where('status', 'pending')))))
+            ->when($request->query('confirmation_queue') === 'cod_to_confirm', fn ($q) => $q
+                ->where('status', 'pending_confirmation')->where('payment_method', 'cod')
                 ->whereHas('latestPayment', fn ($payment) => $payment->where('status', 'pending')))
             ->when($request->query('return_status'), fn ($q, $status) => $q
                 ->whereHas('returnRequest', fn ($returnRequest) => $returnRequest->where('status', $status)))
@@ -79,6 +102,17 @@ class OrderController extends Controller
             $order,
             $request->validated('status'),
             $request->safe()->except('status'),
+        );
+
+        return response()->json(['data' => new OrderResource($order)]);
+    }
+
+    public function updateShipmentMetadata(UpdateShipmentMetadataRequest $request, int $id): JsonResponse
+    {
+        $order = $this->orderService->updateShipmentMetadata(
+            Order::findOrFail($id),
+            $request->validated('carrier_name'),
+            $request->validated('tracking_number'),
         );
 
         return response()->json(['data' => new OrderResource($order)]);

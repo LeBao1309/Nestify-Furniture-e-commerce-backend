@@ -33,10 +33,10 @@ class ProductVariantController extends Controller
         $data = $request->validate([
             'sku' => ['nullable', 'string', 'max:100', 'unique:product_variants,sku'],
             'name' => ['nullable', 'string', 'max:255'],
-            'price' => ['required', 'numeric', 'min:0'],
+            'price' => ['required', 'numeric', 'decimal:0', 'min:0'],
             'stock_quantity' => ['required', 'integer', 'min:0'],
             'attributes' => ['nullable', 'array'],
-            'sale_price' => ['nullable', 'numeric', 'min:0', 'lt:price'],
+            'sale_price' => ['nullable', 'numeric', 'decimal:0', 'min:0', 'lt:price'],
             'sale_starts_at' => ['nullable', 'date'],
             'sale_ends_at' => ['nullable', 'date', 'after:sale_starts_at'],
             'flash_sale_enabled' => ['sometimes', 'boolean'],
@@ -85,7 +85,7 @@ class ProductVariantController extends Controller
         $data = $request->validate([
             'variants' => ['required', 'array', 'min:1'],
             'variants.*.attributes' => ['required', 'array'],
-            'variants.*.price' => ['required', 'numeric', 'min:0'],
+            'variants.*.price' => ['required', 'numeric', 'decimal:0', 'min:0'],
             'variants.*.stock_quantity' => ['required', 'integer', 'min:0'],
             'variants.*.sku' => ['nullable', 'string', 'max:100'],
         ]);
@@ -111,9 +111,9 @@ class ProductVariantController extends Controller
     {
         $data = $request->validate([
             'name' => ['sometimes', 'string', 'max:255'],
-            'price' => ['sometimes', 'numeric', 'min:0'],
+            'price' => ['sometimes', 'numeric', 'decimal:0', 'min:0'],
             'attributes' => ['nullable', 'array'],
-            'sale_price' => ['nullable', 'numeric', 'min:0'],
+            'sale_price' => ['nullable', 'numeric', 'decimal:0', 'min:0'],
             'sale_starts_at' => ['nullable', 'date'],
             'sale_ends_at' => ['nullable', 'date'],
             'flash_sale_enabled' => ['sometimes', 'boolean'],

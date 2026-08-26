@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Models;
 
 use App\Enums\PaymentStatus;
+use App\Enums\RefundStatus;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -42,5 +43,18 @@ class Payment extends Model
     public function refunds(): HasMany
     {
         return $this->hasMany(Refund::class);
+    }
+
+    public function refundPendingAmount(): string
+    {
+        $statuses = array_map(fn (RefundStatus $status) => $status->value, RefundStatus::openObligation());
+        $total = $this->refunds()->whereIn('status', $statuses)->sum('amount');
+        return bcadd((string) $total, '0', 2);
+    }
+
+    public function refundableAmount(): string
+    {
+        $remaining = bcsub(bcsub((string) $this->paid_amount, (string) $this->refunded_amount, 2), $this->refundPendingAmount(), 2);
+        return bccomp($remaining, '0', 2) < 0 ? '0.00' : $remaining;
     }
 }
