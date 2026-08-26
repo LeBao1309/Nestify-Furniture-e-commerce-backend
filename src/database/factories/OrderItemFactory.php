@@ -16,7 +16,7 @@ class OrderItemFactory extends Factory
 
     public function definition(): array
     {
-        $unitPrice = fake()->randomFloat(2, 100000, 10000000);
+        $unitPrice = fake()->numberBetween(100000, 10000000);
 
         return [
             'order_id'         => Order::factory(),

@@ -109,6 +109,64 @@ class AdminOrderTest extends TestCase
             ->assertJsonPath('meta.pagination.last_page', 2);
     }
 
+    public function test_admin_can_search_orders_by_number_customer_or_tracking_while_preserving_filters(): void
+    {
+        $namedCustomer = User::factory()->create([
+            'name' => 'Nguyễn Minh An',
+            'email' => 'minh.an@example.com',
+        ]);
+        $byNumber = Order::factory()->processing()->create([
+            'order_number' => 'NES-SEARCH-1001',
+            'user_id' => $this->customer->id,
+        ]);
+        $byCustomer = Order::factory()->paid()->create([
+            'order_number' => 'NES-OTHER-1002',
+            'user_id' => $namedCustomer->id,
+        ]);
+        $byTracking = Order::factory()->shipped()->create([
+            'order_number' => 'NES-OTHER-1003',
+            'user_id' => $this->customer->id,
+            'tracking_number' => 'GHN-TRACK-7788',
+        ]);
+        Order::factory()->create([
+            'order_number' => 'NES-UNRELATED-1004',
+            'user_id' => $this->customer->id,
+        ]);
+
+        $this->actingAs($this->admin)
+            ->getJson('/api/admin/orders?q=search-1001')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $byNumber->id);
+
+        $this->actingAs($this->admin)
+            ->getJson('/api/admin/orders?q=minh.an%40example.com')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $byCustomer->id);
+
+        $this->actingAs($this->admin)
+            ->getJson('/api/admin/orders?q=ghn-track-7788')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $byTracking->id);
+
+        $this->actingAs($this->admin)
+            ->getJson('/api/admin/orders?q=nguy%E1%BB%85n&status=processing')
+            ->assertOk()
+            ->assertJsonCount(0, 'data')
+            ->assertJsonPath('meta.pagination.page', 1);
+    }
+
+    public function test_admin_order_search_rejects_an_excessively_long_query(): void
+    {
+        $this->actingAs($this->admin)
+            ->getJson('/api/admin/orders?q='.str_repeat('a', 101))
+            ->assertUnprocessable()
+            ->assertJsonPath('error.code', 'VALIDATION_FAILED')
+            ->assertJsonStructure(['error' => ['details' => ['fields' => ['q']]]]);
+    }
+
     public function test_admin_order_resource_exposes_the_order_time_voucher_code_snapshot(): void
     {
         $order = Order::factory()->create([
@@ -336,6 +394,74 @@ class AdminOrderTest extends TestCase
         $this->assertDatabaseHas('audit_logs', ['entity_type' => 'order', 'entity_id' => $order->id, 'action' => 'order.status_transition']);
     }
 
+    public function test_admin_can_add_shipment_metadata_without_changing_order_status(): void
+    {
+        $shippedAt = now()->subDay()->startOfSecond();
+        $order = Order::factory()->shipped()->create([
+            'carrier_name' => 'GHN',
+            'tracking_number' => null,
+            'shipped_at' => $shippedAt,
+        ]);
+
+        $this->actingAs($this->admin)
+            ->patchJson("/api/admin/orders/{$order->id}/shipment", [
+                'carrier_name' => 'Giao Hàng Nhanh',
+                'tracking_number' => 'GHN-101',
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.status', 'shipped')
+            ->assertJsonPath('data.fulfillment.carrier_name', 'Giao Hàng Nhanh')
+            ->assertJsonPath('data.fulfillment.tracking_number', 'GHN-101');
+
+        $order->refresh();
+        $this->assertSame(OrderStatus::Shipped, $order->status);
+        $this->assertTrue($order->shipped_at->equalTo($shippedAt));
+        $this->assertDatabaseHas('audit_logs', [
+            'entity_type' => 'order',
+            'entity_id' => $order->id,
+            'action' => 'order.shipment_metadata_updated',
+        ]);
+    }
+
+    public function test_shipment_metadata_update_is_idempotent_for_an_identical_retry(): void
+    {
+        $order = Order::factory()->shipped()->create([
+            'carrier_name' => 'GHN',
+            'tracking_number' => null,
+        ]);
+        $payload = ['carrier_name' => 'GHN', 'tracking_number' => 'GHN-101'];
+
+        $this->actingAs($this->admin)->patchJson("/api/admin/orders/{$order->id}/shipment", $payload)->assertOk();
+        $this->actingAs($this->admin)->patchJson("/api/admin/orders/{$order->id}/shipment", $payload)->assertOk();
+
+        $this->assertSame(1, AuditLog::query()
+            ->where('entity_type', 'order')
+            ->where('entity_id', $order->id)
+            ->where('action', 'order.shipment_metadata_updated')
+            ->count());
+    }
+
+    public function test_shipment_metadata_update_rejects_non_shipped_orders_and_missing_tracking(): void
+    {
+        $processing = Order::factory()->processing()->create();
+
+        $this->actingAs($this->admin)
+            ->patchJson("/api/admin/orders/{$processing->id}/shipment", [
+                'carrier_name' => 'GHN',
+                'tracking_number' => 'GHN-101',
+            ])
+            ->assertConflict();
+
+        $shipped = Order::factory()->shipped()->create(['tracking_number' => null]);
+        $this->actingAs($this->admin)
+            ->patchJson("/api/admin/orders/{$shipped->id}/shipment", ['carrier_name' => 'GHN'])
+            ->assertUnprocessable()
+            ->assertJsonStructure(['error' => ['details' => ['fields' => ['tracking_number']]]]);
+
+        $this->assertNull($processing->fresh()->tracking_number);
+        $this->assertNull($shipped->fresh()->tracking_number);
+    }
+
     public function test_admin_partial_refund_is_rejected_for_current_whole_order_scope(): void
     {
         // Real path: no gateway mock. A PARTIAL refund records money, order stays paid, no restock.
@@ -388,7 +514,8 @@ class AdminOrderTest extends TestCase
 
         $this->assertDatabaseHas('payments', [
             'id' => $payment->id,
-            'status' => 'refunded',
+            'status' => 'paid',
+            'refunded_amount' => '0.00',
         ]);
         // Order cancelled and stock returned (8 + 2 = 10).
         $this->assertDatabaseHas('orders', ['id' => $order->id, 'status' => OrderStatus::Cancelled->value]);

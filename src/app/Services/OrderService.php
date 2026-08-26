@@ -26,6 +26,7 @@ use App\Exceptions\StaffCannotPurchaseException;
 use App\Exceptions\VoucherExhaustedException;
 use App\Exceptions\VoucherNotApplicableException;
 use App\Models\AuditLog;
+use App\Models\Cart;
 use App\Models\Order;
 use App\Models\Payment;
 use App\Models\User;
@@ -98,6 +99,11 @@ class OrderService
                 }
             }
 
+            // All cart mutations lock this same durable row. Holding it until the
+            // order snapshot and clear are committed prevents another tab from
+            // adding an item that is then deleted without being included in the order.
+            $cartId = $this->cartService->getOrCreate($user)->id;
+            Cart::query()->whereKey($cartId)->lockForUpdate()->firstOrFail();
             $cart = $this->cartService->show($user);
 
             // Cart must have at least 1 item
@@ -421,6 +427,48 @@ class OrderService
                     'reason' => $metadata['reason'] ?? null,
                     'refund_recorded' => $refund !== null,
                 ] : []),
+                'ip_address' => request()->ip(),
+            ]);
+
+            return $order->fresh(['items', 'shippingAddress', 'latestPayment']);
+        }, 3);
+    }
+
+    /**
+     * Update carrier evidence for an order that is already in transit without
+     * changing its fulfillment status. Identical retries are a no-op.
+     */
+    public function updateShipmentMetadata(Order $order, string $carrierName, string $trackingNumber): Order
+    {
+        return DB::transaction(function () use ($order, $carrierName, $trackingNumber) {
+            $order = Order::query()->whereKey($order->id)->lockForUpdate()->firstOrFail();
+
+            abort_if($order->status !== OrderStatus::Shipped, 409, 'Chỉ có thể cập nhật vận đơn khi đơn hàng đang được giao.');
+
+            if ($order->carrier_name === $carrierName && $order->tracking_number === $trackingNumber) {
+                return $order->load(['items', 'shippingAddress', 'latestPayment']);
+            }
+
+            $oldValues = [
+                'carrier_name' => $order->carrier_name,
+                'tracking_number' => $order->tracking_number,
+            ];
+
+            $order->update([
+                'carrier_name' => $carrierName,
+                'tracking_number' => $trackingNumber,
+            ]);
+
+            AuditLog::create([
+                'user_id' => auth()->id(),
+                'action' => 'order.shipment_metadata_updated',
+                'entity_type' => 'order',
+                'entity_id' => $order->id,
+                'old_values' => $oldValues,
+                'new_values' => [
+                    'carrier_name' => $carrierName,
+                    'tracking_number' => $trackingNumber,
+                ],
                 'ip_address' => request()->ip(),
             ]);
 

@@ -528,6 +528,22 @@ class CreateOrderTest extends TestCase
 
     // ─── Response Shape ──────────────────────────────────────────────────────
 
+    public function test_checkout_rejects_a_variant_deactivated_after_it_was_added_and_preserves_cart(): void
+    {
+        $user = User::factory()->verified()->create();
+        $address = Address::factory()->create(['user_id' => $user->id]);
+        $variant = ProductVariant::factory()->create(['stock_quantity' => 5, 'price' => 100000, 'is_active' => false]);
+        $cart = Cart::create(['user_id' => $user->id]);
+        CartItem::create(['cart_id' => $cart->id, 'variant_id' => $variant->id, 'quantity' => 1, 'unit_price_snapshot' => 100000]);
+
+        $this->actingAs($user)->postJson('/api/orders', ['address_id' => $address->id, 'source' => 'cart'])
+            ->assertConflict()->assertJsonPath('error.code', 'INACTIVE_VARIANT');
+
+        $this->assertDatabaseCount('orders', 0);
+        $this->assertDatabaseHas('cart_items', ['cart_id' => $cart->id, 'variant_id' => $variant->id]);
+        $this->assertSame(0, $variant->fresh()->reserved_quantity);
+    }
+
     public function test_create_order_does_not_leak_internal_fields(): void
     {
         $user = User::factory()->verified()->create();

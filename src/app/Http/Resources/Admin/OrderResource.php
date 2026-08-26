@@ -37,6 +37,8 @@ class OrderResource extends JsonResource
                 'status' => $this->latestPayment->status->value,
                 'amount' => (float) $this->latestPayment->amount,
                 'refunded_amount' => (float) $this->latestPayment->refunded_amount,
+                'refund_pending_amount' => (float) $this->latestPayment->refundPendingAmount(),
+                'refundable_amount' => (float) $this->latestPayment->refundableAmount(),
                 'paid_amount' => (float) $this->latestPayment->paid_amount,
                 'paid_at' => $this->latestPayment->paid_at?->toIso8601String(),
                 'terminal_reason' => $this->latestPayment->terminal_reason,

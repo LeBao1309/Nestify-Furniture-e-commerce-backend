@@ -101,6 +101,8 @@ Route::middleware(['auth:sanctum', 'verified'])->group(function () {
 
     Route::get('cart', [CartController::class, 'show']);
     Route::post('cart/items', [CartController::class, 'addItem']);
+    Route::post('cart/items/{id}/removal', [CartController::class, 'removeItemWithRestore']);
+    Route::post('cart/removals/{token}/restore', [CartController::class, 'restoreRemovedItem']);
     Route::patch('cart/items/{id}', [CartController::class, 'updateItem']);
     Route::delete('cart/items/{id}', [CartController::class, 'removeItem']);
     Route::get('cart/available-vouchers', [CartController::class, 'availableVouchers']);
@@ -205,6 +207,7 @@ Route::prefix('admin')->middleware(['auth:sanctum'])->group(function () {
         Route::get('orders', [AdminOrderController::class, 'index']);
         Route::get('orders/{id}', [AdminOrderController::class, 'show']);
         Route::patch('orders/{id}/status', [AdminOrderController::class, 'updateStatus']);
+        Route::patch('orders/{id}/shipment', [AdminOrderController::class, 'updateShipmentMetadata']);
         Route::post('orders/{id}/collect-cod', [AdminOrderController::class, 'collectCod']);
         Route::get('return-requests', [AdminReturnRequestController::class, 'index']);
         Route::patch('return-requests/{id}', [AdminReturnRequestController::class, 'review']);

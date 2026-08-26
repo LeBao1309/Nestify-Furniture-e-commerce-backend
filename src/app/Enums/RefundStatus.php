@@ -18,4 +18,9 @@ enum RefundStatus: string
     {
         return [self::Requested, self::Processing, self::Succeeded, self::NeedsReview, self::LegacyUnknown];
     }
+
+    public static function openObligation(): array
+    {
+        return [self::Requested, self::Processing, self::NeedsReview, self::LegacyUnknown];
+    }
 }

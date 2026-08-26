@@ -13,6 +13,7 @@ class ReturnRequestResource extends JsonResource
             'id' => $this->id,
             'order_id' => $this->order_id,
             'status' => $this->status->value,
+            'reason_category' => $this->reason_category?->value,
             'reason' => $this->reason,
             'resolution_note' => $this->resolution_note,
             'reviewed_at' => $this->reviewed_at?->toIso8601String(),

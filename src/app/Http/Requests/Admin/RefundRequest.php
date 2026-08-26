@@ -16,7 +16,7 @@ class RefundRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'amount' => ['required', 'decimal:0,2', 'min:1000'],
+            'amount' => ['required', 'decimal:0', 'min:1000'],
             'reason' => ['nullable', 'string', 'max:500'],
             'idempotency_key' => ['required', 'string', 'min:16', 'max:128'],
         ];

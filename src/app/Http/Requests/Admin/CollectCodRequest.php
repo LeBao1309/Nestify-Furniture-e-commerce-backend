@@ -15,6 +15,6 @@ class CollectCodRequest extends FormRequest
 
     public function rules(): array
     {
-        return ['collected_amount' => ['required', 'numeric', 'min:0']];
+        return ['collected_amount' => ['required', 'numeric', 'decimal:0', 'min:0']];
     }
 }

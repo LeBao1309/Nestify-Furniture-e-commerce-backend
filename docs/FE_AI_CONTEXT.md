@@ -184,6 +184,11 @@ Error responses use `{ "error": { "code", "message", "details"? } }`. See
 - **Response:** `204 No Content`
 - **Errors:** `404 NOT_FOUND`
 
+#### Undoable cart removal
+- **`POST /api/cart/items/{id}/removal`** — removes the caller's line and returns `200 {data: CartResource, meta:{removal:{restore_token,expires_at}}}`. The opaque token is valid for five minutes and snapshots variant, quantity, and saved-room provenance server-side. The legacy `DELETE` endpoint remains available for clients that do not offer Undo.
+- **`POST /api/cart/removals/{restore_token}/restore`** — consumes the caller-bound token once and returns `200 {data: CartResource}`. Restore merges the removed quantity into a line re-added meanwhile, restores a non-null room tag, refreshes current price, and rechecks active product, stock, Flash Sale quota, and per-order limit.
+- **Errors:** `404 CART_RESTORE_NOT_FOUND|NOT_FOUND` · `409 CART_ALREADY_RESTORED|INSUFFICIENT_STOCK|FLASH_SALE_UNAVAILABLE` · `410 CART_RESTORE_EXPIRED`. A stock/Flash Sale conflict does not consume the token.
+
 #### `POST /api/cart/apply-voucher` — Preview voucher discount on the current cart
 - **Auth:** Sanctum + verified
 - **Request:** `code: string, required, max:50`
@@ -235,7 +240,7 @@ Error responses use `{ "error": { "code", "message", "details"? } }`. See
 #### `GET /api/orders` — List the user's own orders
 - **Auth:** Sanctum + verified
 - **Request:** pagination query params
-- **Response:** `200` `{ "data": [OrderResource], "meta": { "pagination": {...} } }` — `OrderResource`: `id, order_number, status, payment_method ("payos"|"cod"), subtotal, discount_amount, total, notes, items: [OrderItemResource], shipping_address, created_at`. `order_number` is a human-friendly code like `NES-260626-0042` auto-generated at placement (may be `null` on older orders → FE falls back to `#{id}`). PayOS still uses the numeric `id`. `status` is one of the [Order enum](#order-status) values. `OrderItemResource`: `id, variant_id, variant_snapshot, quantity, unit_price, subtotal` — `variant_snapshot` is an immutable JSON capture taken at purchase time: `{ product_name, product_slug, thumbnail, sku, name, attributes, price }` (`product_slug`/`thumbnail` may be `null` on older orders created before this field existed)
+- **Response:** `200` `{ "data": [OrderResource], "meta": { "total", "last_page" } }` — each list row includes `fulfillment.carrier_name` and `fulfillment.tracking_number` so the customer UI can show the current shipment summary without fetching every order detail. `OrderResource` also includes `id, order_number, status, payment_method ("payos"|"cod"), subtotal, discount_amount, total, notes, items: [OrderItemResource], shipping_address, created_at`. `order_number` is a human-friendly code like `NES-260626-0042` auto-generated at placement (may be `null` on older orders → FE falls back to `#{id}`). PayOS still uses the numeric `id`. `status` is one of the [Order enum](#order-status) values. `OrderItemResource`: `id, variant_id, variant_snapshot, quantity, unit_price, subtotal` — `variant_snapshot` is an immutable JSON capture taken at purchase time: `{ product_name, product_slug, thumbnail, sku, name, attributes, price }` (`product_slug`/`thumbnail` may be `null` on older orders created before this field existed)
 
 #### `POST /api/orders` — Create an order from the cart or a room scene
 - **Auth:** Sanctum + verified. Supports optional `Idempotency-Key` header (non-empty string, max 128). The key is scoped to the authenticated user and persisted atomically with the order. Same key + normalized payload returns the existing order with `201` without repeating inventory/voucher/cart effects; same key + different payload returns `409 DUPLICATE_IDEMPOTENCY_KEY` with `error.details.order_id`.
@@ -621,7 +626,7 @@ Requires `auth:sanctum` + permission `manage_orders` (refund requires `refund`).
 
 #### `GET /api/admin/orders` — List orders (12 rows/page)
 
-Optional filters are independent: `status`, `status_group=closed` (`delivery_failed|returned_to_store|cancelled`), `payment_method`, `payment_status`, `payment_queue=payos_pending_actionable|legacy_cancelled_pending`, `return_status`, and `has_return=1`. The admin SPA uses `/admin/orders` for order/payment queues and `/admin/returns` for the separate whole-order return queue. Cancelled legacy PayOS rows are never described as currently waiting for customer payment.
+Optional filters are independent: `q` (case-insensitive partial match across order number, customer name/email, or tracking number; max 100 characters), `status`, `status_group=closed` (`delivery_failed|returned_to_store|cancelled`), `payment_method`, `payment_status`, `payment_queue=payos_pending_actionable|legacy_cancelled_pending`, `return_status`, and `has_return=1`. The admin SPA uses `/admin/orders` for order/payment queues and `/admin/returns` for the separate whole-order return queue. Cancelled legacy PayOS rows are never described as currently waiting for customer payment.
 - **Response:** `200` `{ "data": [Admin OrderResource], "meta": { "pagination": { "total", "page", "last_page", "per_page" } } }` — adds `user: {id, name, email}` to the standard `OrderResource` fields
 
 #### `GET /api/admin/orders/{id}` — Show one order
@@ -633,6 +638,13 @@ Optional filters are independent: `status`, `status_group=closed` (`delivery_fai
 - **Request:** `status: string, required, in:processing,shipped,delivered,cancelled`
 - **Response:** `200` `{ "data": Admin OrderResource }`
 - **Errors:** `404 NOT_FOUND` · `409` (invalid transition) · `422 VALIDATION_FAILED`
+
+#### `PATCH /api/admin/orders/{id}/shipment` — Add or correct shipment evidence
+- **Auth:** permission `manage_orders`
+- **Request:** `{ "carrier_name": string, "tracking_number": string }`; both are required, max 100 characters.
+- **Behavior:** accepts only an order whose current status is `shipped`; updates carrier/tracking metadata while preserving `status` and `shipped_at`. An identical retry is a successful no-op and does not duplicate the `order.shipment_metadata_updated` audit.
+- **Response:** `200` `{ "data": Admin OrderResource }`
+- **Errors:** `404 NOT_FOUND` · `409` when the order is not `shipped` · `422 VALIDATION_FAILED`
 
 #### `POST /api/admin/orders/{id}/refund` — Refund (full or partial)
 - **Auth:** permission `refund`
@@ -908,21 +920,23 @@ Doc generated from commit `58b5418` on 2026-06-12.
 
 #### `POST /api/orders/{id}/return-request` — Request a whole-order return after delivery
 - **Auth:** verified customer and order owner; staff forbidden.
-- **Body:** `{ "reason": "string, 10..1000" }`.
-- **Rules:** order must be `delivered` within the last 7 days. One request per order; retry is idempotent and does not overwrite the original reason. Initial status is `requested`; creating/approving never changes `orders.status`, inventory or payment automatically.
-- **Response:** `201` on create, `200` for an existing request; `{data:{id,order_id,status,reason,resolution_note,reviewed_at,created_at}}`.
+- **Body:** `{ "reason_category": "damaged|wrong_item|not_as_described|changed_mind|other", "reason": "string, 10..1000" }`; both fields are required.
+- **Rules:** order must be `delivered` within the last 7 days. One request per order; retry is idempotent and does not overwrite the original category or description. Initial status is `requested`; creating/approving never changes `orders.status`, inventory or payment automatically.
+- **Response:** `201` on create, `200` for an existing request; `{data:{id,order_id,status,reason_category,reason,resolution_note,reviewed_at,created_at}}`. Legacy requests may return `reason_category:null`.
 - **Order read model:** order list/detail also returns `return_policy:{window_days,eligible_until,can_request,ineligible_reason}`. `can_request` is server-authoritative; reasons are `already_requested|not_delivered|missing_delivery_evidence|window_expired|null`. FE must hide the create action when false and explain the reason instead of waiting for a rejected mutation.
 
 #### Return request triage (`manage_orders`)
 - `GET /api/admin/return-requests?status=requested|approved|rejected` lists requests with order/customer context.
 - `PATCH /api/admin/return-requests/{id}` accepts `{status:"approved"|"rejected", resolution_note:"string, 5..1000"}`. Only `requested` may transition; decision stores actor/time and `return_request.review` audit. Approval is authorization to coordinate return only, not proof that goods returned and not an automatic refund/restock.
-- Owner advances an approved request with `PATCH /api/return-requests/{id}/ship` and `{return_carrier,return_tracking_number}`. Admin then calls `PATCH /api/admin/return-requests/{id}/receive` with `{inspection_note,restock}`. Receive accepts only `in_transit`; `restock=true` writes one idempotent movement per variant using `return:{request_id}:restock:{variant_id}`. It does not refund money.
+- Owner uses `PATCH /api/return-requests/{id}/ship` with required `return_carrier` and optional `return_tracking_number`. Carrier-only requests save a draft while status remains `approved` and `shipped_at` remains null; supplying a non-empty tracking number advances the request to `in_transit`. Admin then calls `PATCH /api/admin/return-requests/{id}/receive` with `{inspection_note,restock}`. Receive accepts only `in_transit`; `restock=true` writes one idempotent movement per variant using `return:{request_id}:restock:{variant_id}`. It does not refund money.
 - With permission `refund`, `POST /api/admin/return-requests/{id}/refund` accepts optional `{reason}` only from `received`, refunds the payment's remaining amount and transitions to `refund_pending`. `POST /api/admin/return-requests/{id}/complete` requires `{reference,note?}` after the external PayOS/COD payout, stores the same trace on payment and return, then transitions to `completed`. Retry cannot refund or complete twice; `orders.status` remains `delivered`.
 ## Sales Admin additive contract — 2026-08-24
 
 Treat order, payment, return, refund, and payment-exception states independently. Order detail may return multiple immutable `refunds`; do not infer customer transfer from the legacy payment `refunded_amount`. `refund_summary.pending` and `.transferred` are distinct. Refund requests reuse one client-generated `Idempotency-Key` per logical operation, and manual completion requires an external reference. Open `PAID_AFTER_CANCELLATION` exceptions are urgent operational work but never authorize the client to reopen an order.
 
 ### Refund payout destination contract
+
+> **Canonical hardening 2026-08-26:** `payment.refunded_amount` chỉ gồm Refund `succeeded`; `refund_pending_amount` là nghĩa vụ mở và `refundable_amount` là số còn có thể hoàn. Dashboard thêm `current_refund_obligation`, `refunds_requested_in_period` và các operations queue mới. `revenue`/`net_revenue` là alias deprecated một chu kỳ; FE dùng `net_collected_cash`. Admin orders nhận `confirmation_queue=awaiting_online_payment|ready_for_confirmation|cod_to_confirm`.
 
 - Customer owner: `PUT /api/refunds/{refund}/payout-details` with `{bank_name, account_holder_name, account_number}`. It creates the destination once, or replaces it only after staff requests correction. Customer responses expose a masked account number.
 - Refund staff: `POST /api/admin/refunds/{refund}/payout-details/verify` or `POST /api/admin/refunds/{refund}/payout-details/request-correction` with `{reason}`.
