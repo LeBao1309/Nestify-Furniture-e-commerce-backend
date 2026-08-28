@@ -49,11 +49,20 @@ class ReturnRequestController extends Controller
 
         $item = DB::transaction(function () use ($request, $id, $validated): ReturnRequest {
             $item = ReturnRequest::query()->whereKey($id)->where('user_id', $request->user()->id)->lockForUpdate()->firstOrFail();
-            abort_unless($item->status === ReturnRequestStatus::Approved, 409, 'Yêu cầu chưa được duyệt hoặc hàng đã được gửi.');
             $trackingNumber = trim((string) ($validated['return_tracking_number'] ?? ''));
+            $carrier = trim($validated['return_carrier']);
+
+            if ($item->status === ReturnRequestStatus::InTransit
+                && $trackingNumber !== ''
+                && $item->return_carrier === $carrier
+                && $item->return_tracking_number === $trackingNumber) {
+                return $item;
+            }
+
+            abort_unless($item->status === ReturnRequestStatus::Approved, 409, 'Yêu cầu chưa được duyệt hoặc hàng đã được gửi.');
             if ($trackingNumber === '') {
                 $item->update([
-                    'return_carrier' => $validated['return_carrier'],
+                    'return_carrier' => $carrier,
                     'return_tracking_number' => null,
                 ]);
 
@@ -61,7 +70,7 @@ class ReturnRequestController extends Controller
             }
 
             $item->update([
-                'return_carrier' => $validated['return_carrier'],
+                'return_carrier' => $carrier,
                 'return_tracking_number' => $trackingNumber,
                 'status' => ReturnRequestStatus::InTransit,
                 'shipped_at' => now(),

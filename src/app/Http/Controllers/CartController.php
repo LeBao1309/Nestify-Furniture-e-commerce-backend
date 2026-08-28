@@ -124,9 +124,12 @@ class CartController extends Controller
         }
 
         try {
-            $cart = $this->service->restoreRemovedItem($token, $request->user());
+            $result = $this->service->restoreRemovedItem($token, $request->user());
 
-            return response()->json(['data' => new CartResource($cart)], 200, [], JSON_PRESERVE_ZERO_FRACTION | JSON_UNESCAPED_SLASHES);
+            return response()->json([
+                'data' => new CartResource($result['cart']),
+                'meta' => ['already_restored' => $result['already_restored']],
+            ], 200, [], JSON_PRESERVE_ZERO_FRACTION | JSON_UNESCAPED_SLASHES);
         } catch (CartRestoreException $e) {
             return response()->json([
                 'error' => ['code' => $e->errorCode, 'message' => $e->getMessage()],
