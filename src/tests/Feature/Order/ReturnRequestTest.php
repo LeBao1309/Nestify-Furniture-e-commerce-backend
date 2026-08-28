@@ -182,6 +182,22 @@ class ReturnRequestTest extends TestCase
         $return->refresh();
         $this->assertNotNull($return->shipped_at);
         $this->assertSame('GHTK', $return->return_carrier);
+
+        $shippedAt = $return->shipped_at->copy();
+        $this->travel(1)->minute();
+        $this->actingAs($customer)->patchJson("/api/return-requests/{$return->id}/ship", [
+            'return_carrier' => 'GHTK',
+            'return_tracking_number' => 'RTN-002',
+        ])->assertOk()
+            ->assertJsonPath('data.status', 'in_transit')
+            ->assertJsonPath('data.return_tracking_number', 'RTN-002');
+        $this->assertTrue($return->fresh()->shipped_at->equalTo($shippedAt));
+
+        $this->actingAs($customer)->patchJson("/api/return-requests/{$return->id}/ship", [
+            'return_carrier' => 'GHTK',
+            'return_tracking_number' => 'RTN-DIFFERENT',
+        ])->assertConflict();
+        $this->assertSame('RTN-002', $return->fresh()->return_tracking_number);
     }
 
     public function test_cod_return_refund_requires_traceable_manual_payout_reference(): void

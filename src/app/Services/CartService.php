@@ -173,7 +173,7 @@ class CartService
         return ['cart' => $cart, 'token' => $token, 'expires_at' => $expiresAt];
     }
 
-    public function restoreRemovedItem(string $token, User $user): Cart
+    public function restoreRemovedItem(string $token, User $user): array
     {
         return DB::transaction(function () use ($token, $user) {
             $removal = CartItemRemoval::query()
@@ -186,7 +186,16 @@ class CartService
                 throw new CartRestoreException('CART_RESTORE_NOT_FOUND', 'Không tìm thấy lựa chọn có thể khôi phục.', 404);
             }
             if ($removal->restored_at) {
-                throw new CartRestoreException('CART_ALREADY_RESTORED', 'Lựa chọn này đã được khôi phục.', 409);
+                $cart = Cart::query()
+                    ->whereKey($removal->cart_id)
+                    ->where('user_id', $user->id)
+                    ->lockForUpdate()
+                    ->firstOrFail();
+
+                return [
+                    'cart' => $cart->load(['items.variant.product.media', 'items.room']),
+                    'already_restored' => true,
+                ];
             }
             if ($removal->expires_at->isPast()) {
                 throw new CartRestoreException('CART_RESTORE_EXPIRED', 'Thời gian hoàn tác đã kết thúc.', 410);
@@ -230,7 +239,10 @@ class CartService
 
             $removal->update(['restored_at' => now()]);
 
-            return $cart->load(['items.variant.product.media', 'items.room']);
+            return [
+                'cart' => $cart->load(['items.variant.product.media', 'items.room']),
+                'already_restored' => false,
+            ];
         });
     }
 

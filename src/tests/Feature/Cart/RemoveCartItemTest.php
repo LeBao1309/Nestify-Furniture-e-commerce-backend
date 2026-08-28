@@ -119,11 +119,16 @@ class RemoveCartItemTest extends TestCase
             ->assertNotFound()
             ->assertJsonPath('error.code', 'CART_RESTORE_NOT_FOUND');
 
-        $this->actingAs($user)->postJson("/api/cart/removals/{$token}/restore")->assertOk();
         $this->actingAs($user)
             ->postJson("/api/cart/removals/{$token}/restore")
-            ->assertConflict()
-            ->assertJsonPath('error.code', 'CART_ALREADY_RESTORED');
+            ->assertOk()
+            ->assertJsonPath('meta.already_restored', false);
+        $this->actingAs($user)
+            ->postJson("/api/cart/removals/{$token}/restore")
+            ->assertOk()
+            ->assertJsonPath('meta.already_restored', true)
+            ->assertJsonPath('data.items.0.quantity', 1);
+        $this->assertSame(1, $user->cart->items()->where('variant_id', $variant->id)->value('quantity'));
 
         $secondVariant = ProductVariant::factory()->create(['stock_quantity' => 10]);
         $secondItem = $this->addItemToCart($user, $secondVariant);
