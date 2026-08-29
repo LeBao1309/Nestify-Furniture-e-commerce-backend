@@ -4,7 +4,7 @@ Furniture e-commerce backend (Laravel 13 + PostgreSQL 16 + pgvector) with two di
 
 > **Target:** graduation project, solo BE implementation over a long horizon.
 > **Frontend:** separate repo (React SPA).
-> **Last updated:** 2026-07-25
+> **Index reviewed:** 2026-08-28
 
 ---
 
@@ -77,6 +77,15 @@ Read in this order — each builds on the previous:
   `docs/CURRENT-STATE-MECHANISMS.md`, `docs/FE-TEAM-WORKFLOW.md` và canonical brand corpus trong
   `docs/nestify/`; không cần spec/plan để hiểu current state).
 - **AI/maintainer context (nội bộ):** [`internal/AI_CONTEXT.md`](internal/AI_CONTEXT.md) — bài học "test xanh ≠ chạy", lệnh chạy test Docker, nợ kiến trúc còn mở, gap đã hoãn. KHÔNG dành cho teammate học hệ thống.
+
+## Document authority
+
+- Current runtime behavior: `14-workflows.md`, `FE_AI_CONTEXT.md`, then code/tests.
+- Deployment truth: `10-deployment.md` and `15-production-operations-defense.md`.
+- Logical defense model: `use-cases-and-erd.md`; it may intentionally differ from runtime schema.
+- Dated files under `docs/superpowers/` are historical design/implementation records, not current contracts.
+- `decisions-pending.md` and `internal/AI_CONTEXT.md` are maintainer working memory, not presentation sources.
+- Do not add copied audits, `*.bak`, plaintext environment files, or new one-off slide plans. Fold durable conclusions into the authorities above and delete the temporary record.
 
 ---
 

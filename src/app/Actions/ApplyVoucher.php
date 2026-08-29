@@ -50,8 +50,8 @@ class ApplyVoucher
             throw new VoucherNotApplicableException('Mã giảm giá chưa đến thời gian sử dụng.');
         }
 
-        if ($voucher->claim_required && ! $voucher->claims()->where('user_id', $userId)->exists()) {
-            throw new VoucherNotApplicableException('Hãy lưu voucher vào ví trước khi sử dụng.');
+        if (! $voucher->is_public && ! $voucher->claims()->where('user_id', $userId)->exists()) {
+            throw new VoucherNotApplicableException('Voucher này không được cấp cho tài khoản của bạn.');
         }
 
         if ($containsSaleItems && ! $voucher->stack_with_sale) {

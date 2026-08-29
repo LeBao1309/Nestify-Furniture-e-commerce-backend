@@ -198,7 +198,7 @@ Error responses use `{ "error": { "code", "message", "details"? } }`. See
 #### `GET /api/cart/available-vouchers` — List vouchers applicable to the current cart
 - **Auth:** Sanctum + verified
 - **Response:** `200` `{ "data": [{ "code", "type", "value", "discount_amount", "final_total", "remaining_usage", "expires_at", "is_best_value" }] }`
-- **Behavior:** filters by active window, cart subtotal, global/user usage, wallet claim when required, and `stack_with_sale`; ranks by the actual discount for this cart (descending), then nearest expiry, and marks only the first item `is_best_value=true`. This is decision support, not a guarantee: order creation still reprices, revalidates and consumes atomically.
+- **Behavior:** filters by active window, cart subtotal, global/user usage, public-or-assigned distribution, and `stack_with_sale`; ranks by the actual discount for this cart (descending), then nearest expiry, and marks only the first item `is_best_value=true`. This is decision support, not a guarantee: order creation still reprices, revalidates and consumes atomically.
 
 ---
 
@@ -281,10 +281,10 @@ Error responses use `{ "error": { "code", "message", "details"? } }`. See
 
 ### Vouchers
 
-Public claim campaigns are listed via `GET /api/voucher-campaigns`. A verified customer claims idempotently with `POST /api/voucher-campaigns/{voucher}/claim` and reads their wallet via `GET /api/me/vouchers`; staff cannot claim purchase vouchers. Only active public `claim_required` campaigns inside their time window are claimable. Vouchers are listed for the current cart via `GET /api/cart/available-vouchers`,
+Public campaigns are listed via `GET /api/voucher-campaigns` and require no claim. Private vouchers are granted idempotently by voucher staff with `POST /api/admin/vouchers/{voucher}/grant` (`user_id`), emailed to the recipient, and read through `GET /api/me/vouchers`. A private code is rejected for every account without a `user_vouchers` grant. Vouchers are listed for the current cart via `GET /api/cart/available-vouchers`,
 previewed via `POST /api/cart/apply-voucher`, and consumed at `POST /api/orders`
 via `voucher_code`. Full voucher data and CRUD remain admin-only.
-`VoucherResource`: `id, code, type ("percentage"|"fixed"), value, max_discount, min_order_value, max_usage_total, current_usage, max_usage_per_user, starts_at, expires_at, status, is_public, claim_required, stack_with_sale, created_at`
+`VoucherResource`: `id, code, type ("percentage"|"fixed"), value, max_discount, min_order_value, max_usage_total, current_usage, max_usage_per_user, starts_at, expires_at, status, is_public, stack_with_sale, created_at` (`claim_required` may still be serialized as a deprecated compatibility field but has no distribution effect).
 
 ---
 
@@ -679,7 +679,7 @@ Requires `auth:sanctum` + permission `manage_vouchers`.
 - **Response:** `200` `{ "data": [VoucherResource], "meta": { "pagination": { "total", "page", "last_page", "per_page" } } }`
 
 #### `POST /api/admin/vouchers` — Create a voucher
-- **Request:** `code: string, required, max:50, unique` · `type: string, required, in:fixed,percentage` · `value: numeric, required, min:0` (`percentage` max `100`; `fixed` max `9,999,999,999.99`) · `max_discount: numeric, optional, min:0, max:9,999,999,999.99` · `min_order_value: numeric, optional, min:0` · `max_usage_total: integer, required, min:1` · `max_usage_per_user: integer, required, min:1` · `starts_at: date, optional` · `expires_at: date, optional, after_or_equal:starts_at` · `status: string, optional, in:active,inactive` · `is_public`, `claim_required`, `stack_with_sale`: boolean, optional, default false.
+- **Request:** `code: string, required, max:50, unique` · `type: string, required, in:fixed,percentage` · `value: numeric, required, min:0` (`percentage` max `100`; `fixed` max `9,999,999,999.99`) · `max_discount: numeric, optional, min:0, max:9,999,999,999.99` · `min_order_value: numeric, optional, min:0` · `max_usage_total: integer, required, min:1` · `max_usage_per_user: integer, required, min:1` · `starts_at: date, optional` · `expires_at: date, optional, after_or_equal:starts_at` · `status: string, optional, in:active,inactive` · `is_public`, `stack_with_sale`: boolean, optional, default false. `claim_required` is deprecated and should be sent as false or omitted.
 - **Response:** `201` `{ "data": VoucherResource }`
 - **Errors:** `422 VALIDATION_FAILED`
 

@@ -269,7 +269,7 @@ class CartService
 
         return Voucher::query()
             ->active()
-            ->where(fn ($query) => $query->where('claim_required', false)
+            ->where(fn ($query) => $query->where('is_public', true)
                 ->orWhereHas('claims', fn ($claim) => $claim->where('user_id', $user->id)))
             ->where(fn ($query) => $query->whereNull('starts_at')->orWhere('starts_at', '<=', now()))
             ->where(fn ($query) => $query->whereNull('expires_at')->orWhere('expires_at', '>', now()))

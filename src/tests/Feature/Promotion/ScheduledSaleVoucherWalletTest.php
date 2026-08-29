@@ -53,20 +53,20 @@ class ScheduledSaleVoucherWalletTest extends TestCase
         $response->assertJsonPath('data.0.base_price', 700000);
     }
 
-    public function test_customer_claims_public_voucher_idempotently_and_sees_it_in_wallet(): void
+    public function test_public_campaign_needs_no_claim_and_private_grant_appears_in_wallet(): void
     {
         $user = User::factory()->create(['email_verified_at' => now()]);
-        $voucher = Voucher::factory()->create([
-            'is_public' => true, 'claim_required' => true, 'starts_at' => now()->subMinute(),
+        $public = Voucher::factory()->create([
+            'is_public' => true, 'claim_required' => false, 'starts_at' => now()->subMinute(),
             'expires_at' => now()->addDay(), 'max_usage_total' => 10,
         ]);
+        $private = Voucher::factory()->create(['is_public' => false, 'status' => 'active']);
 
-        $this->getJson('/api/voucher-campaigns')->assertOk()->assertJsonPath('data.0.code', $voucher->code);
-        $this->actingAs($user)->postJson("/api/voucher-campaigns/{$voucher->id}/claim")->assertOk();
-        $this->actingAs($user)->postJson("/api/voucher-campaigns/{$voucher->id}/claim")->assertOk();
+        $this->getJson('/api/voucher-campaigns')->assertOk()->assertJsonPath('data.0.code', $public->code);
+        $this->actingAs($this->makeSuperAdmin())->postJson("/api/admin/vouchers/{$private->id}/grant", ['user_id' => $user->id])->assertOk();
         $this->assertDatabaseCount('user_vouchers', 1);
         $this->actingAs($user)->getJson('/api/me/vouchers')->assertOk()
-            ->assertJsonPath('data.0.voucher.code', $voucher->code);
+            ->assertJsonPath('data.0.voucher.code', $private->code);
     }
 
     public function test_admin_can_schedule_sale_and_invalid_price_or_window_is_rejected(): void
@@ -88,7 +88,7 @@ class ScheduledSaleVoucherWalletTest extends TestCase
         ])->assertUnprocessable()->assertJsonStructure(['error' => ['details' => ['fields' => ['sale_ends_at']]]]);
     }
 
-    public function test_claim_required_voucher_must_be_in_wallet_and_sale_stacking_is_explicit(): void
+    public function test_private_voucher_must_be_assigned_and_sale_stacking_is_explicit(): void
     {
         $user = User::factory()->create(['email_verified_at' => now()]);
         $variant = ProductVariant::factory()->create([
@@ -98,23 +98,16 @@ class ScheduledSaleVoucherWalletTest extends TestCase
         $cart = Cart::create(['user_id' => $user->id]);
         CartItem::create(['cart_id' => $cart->id, 'variant_id' => $variant->id, 'quantity' => 1, 'unit_price_snapshot' => 800000]);
         $voucher = Voucher::factory()->create([
-            'value' => 50000, 'min_order_value' => 0, 'is_public' => true,
-            'claim_required' => true, 'stack_with_sale' => false,
+            'value' => 50000, 'min_order_value' => 0, 'is_public' => false,
+            'claim_required' => false, 'stack_with_sale' => false,
         ]);
 
         $this->actingAs($user)->postJson('/api/cart/apply-voucher', ['code' => $voucher->code])->assertStatus(409);
-        $this->actingAs($user)->postJson("/api/voucher-campaigns/{$voucher->id}/claim")->assertOk();
+        $this->actingAs($this->makeSuperAdmin())->postJson("/api/admin/vouchers/{$voucher->id}/grant", ['user_id' => $user->id])->assertOk();
         $this->actingAs($user)->postJson('/api/cart/apply-voucher', ['code' => $voucher->code])->assertStatus(409);
 
         $voucher->update(['stack_with_sale' => true]);
         $this->actingAs($user)->postJson('/api/cart/apply-voucher', ['code' => $voucher->code])
             ->assertOk()->assertJsonPath('data.discount_amount', 50000.0);
-    }
-
-    public function test_staff_cannot_claim_purchase_voucher(): void
-    {
-        $voucher = Voucher::factory()->create(['is_public' => true, 'claim_required' => true]);
-        $this->actingAs($this->makeSuperAdmin())
-            ->postJson("/api/voucher-campaigns/{$voucher->id}/claim")->assertForbidden();
     }
 }

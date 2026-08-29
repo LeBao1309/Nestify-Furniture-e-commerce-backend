@@ -23,6 +23,10 @@ Certbot. Vertex AI dùng service account gắn trực tiếp vào VM qua ADC, kh
 JSON key. PostgreSQL được dump hằng ngày lúc 02:00, giữ local 7 ngày và sao chép
 sang bucket GCS riêng tư; GCS giữ 30 ngày và Soft Delete thêm 7 ngày.
 
+DNS API trỏ thẳng vào IP tĩnh của VM; hiện không có Cloudflare proxy, WAF hoặc
+load balancer đứng trước. Vì vậy Nginx là biên Internet-facing và là nơi kết
+thúc TLS.
+
 ---
 
 ## 2. Sơ đồ triển khai
@@ -130,6 +134,14 @@ trực tiếp.
 **Trả lời ngắn:** Không. Thành viên docker group gần tương đương root vì có thể
 mount host filesystem. Vì vậy chỉ tài khoản `deploy` giữ quyền này, SSH dùng key
 riêng và không chia sẻ.
+
+### Redis có phải dữ liệu disposable hoàn toàn không?
+
+**Trả lời ngắn:** Không hoàn toàn. Production dùng Redis cho cache, session,
+lock/budget và token staging ngắn hạn; Redis bật AOF trên named volume. Queue
+chính dùng PostgreSQL nên mất Redis không xóa job đang chờ hoặc dữ liệu nghiệp
+vụ, nhưng có thể làm người dùng phải đăng nhập lại và mất cache/token tạm. Chưa
+có drill corrupt Redis volume; PostgreSQL vẫn là source of truth.
 
 ---
 
@@ -278,9 +290,10 @@ sử backup. Lifecycle của bucket chịu trách nhiệm retention.
 
 ### Q-OPS-32 — Backup thành công có đồng nghĩa restore chắc chắn thành công?
 
-**Trả lời ngắn:** Chưa tuyệt đối. `pg_restore --list` và checksum chứng minh
-archive đọc được và truyền nguyên vẹn. Mức đảm bảo cao hơn là định kỳ restore vào
-database tạm cô lập rồi chạy smoke test. Không thử restore trực tiếp lên prod.
+**Trả lời ngắn:** Không. `pg_restore --list` và checksum chỉ chứng minh archive
+đọc được ở mức danh mục và truyền nguyên vẹn. Nhóm chưa restore vào database tạm
+cô lập rồi chạy smoke test, nên chưa chứng minh recovery end-to-end hoặc RTO/RPO.
+Không thử restore trực tiếp lên production.
 
 ### Q-OPS-33 — Nếu migration làm hỏng schema thì xử lý thế nào?
 
@@ -300,8 +313,8 @@ deep health khi cần, certbot timer, cron log và danh sách GCS object.
 ### Q-OPS-35 — Những single point of failure còn lại?
 
 **Trả lời ngắn:** Một VM, một PostgreSQL container, một Redis container, một
-queue worker và một scheduler. Backup giải quyết durability/recovery, không giải
-quyết high availability.
+queue worker và một scheduler. Backup tạo bản sao dữ liệu nhưng chưa được chứng
+minh bằng restore drill; dù restore thành công cũng không tạo high availability.
 
 ### Q-OPS-36 — Hướng nâng cấp khi có tải thật?
 

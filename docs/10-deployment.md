@@ -32,6 +32,11 @@
 Only ports 22, 80 and 443 are reachable at the VM boundary. PostgreSQL 5432 and
 Redis 6379 are not published by the production Compose override.
 
+`api.nestify.asia` resolves directly to the VM static public IP. There is no
+Cloudflare proxy, WAF, load balancer, or additional reverse proxy in front of
+the VM. nginx is therefore the Internet-facing boundary and the actual TLS
+termination point.
+
 ### Containers
 
 | Service | Responsibility |
@@ -250,7 +255,11 @@ sudo /snap/bin/gcloud storage cat \
 ```
 
 The two hashes must match. On 2026-07-25, an actual dump was successfully
-listed by `pg_restore` and its local/GCS SHA-256 values matched.
+listed by `pg_restore` and its local/GCS SHA-256 values matched. This proves the
+archive is present, readable at catalogue level, and transferred intact; it
+does **not** prove recovery. No isolated-database restore plus application smoke
+test has been completed yet, so end-to-end recovery and RTO/RPO remain
+unverified.
 
 ---
 
