@@ -109,6 +109,43 @@ class ReviewService
         return $review->load(['user', 'product', 'order.items.variant']);
     }
 
+    /** Return the authoritative form state for one user/product pair. */
+    public function eligibility(int $productId, int $userId): array
+    {
+        Product::findOrFail($productId);
+
+        $review = Review::query()
+            ->where('product_id', $productId)
+            ->where('user_id', $userId)
+            ->first();
+
+        if ($review) {
+            return [
+                'can_review' => false,
+                'reason' => 'already_reviewed',
+                'order_id' => null,
+                'review' => $review,
+            ];
+        }
+
+        $orderId = Order::query()
+            ->where('user_id', $userId)
+            ->where('status', OrderStatus::Delivered)
+            ->whereHas('items', fn ($query) => $query->whereHas(
+                'variant',
+                fn ($variantQuery) => $variantQuery->where('product_id', $productId),
+            ))
+            ->latest('id')
+            ->value('id');
+
+        return [
+            'can_review' => $orderId !== null,
+            'reason' => $orderId === null ? 'not_delivered' : null,
+            'order_id' => $orderId,
+            'review' => null,
+        ];
+    }
+
     /**
      * List all pending reviews (admin moderation queue), cursor-paginated.
      */

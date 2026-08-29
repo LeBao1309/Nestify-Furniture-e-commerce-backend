@@ -124,6 +124,7 @@ Route::middleware(['auth:sanctum', 'verified'])->group(function () {
     Route::post('wishlist/items/{id}/move-to-cart', [WishlistController::class, 'moveToCart']);
 
     Route::post('products/{id}/reviews', [ReviewController::class, 'store']);
+    Route::get('products/{id}/review-eligibility', [ReviewController::class, 'eligibility']);
 
     Route::apiResource('room-scenes', RoomSceneController::class)->except(['index', 'show']);
     Route::get('room-scenes', [RoomSceneController::class, 'index']);

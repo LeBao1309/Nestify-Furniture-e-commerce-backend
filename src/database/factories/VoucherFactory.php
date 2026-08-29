@@ -29,6 +29,7 @@ class VoucherFactory extends Factory
             'starts_at'          => null,
             'expires_at'         => null,
             'status'             => 'active',
+            'is_public'          => true,
         ];
     }
 

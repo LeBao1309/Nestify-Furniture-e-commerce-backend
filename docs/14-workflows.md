@@ -433,10 +433,11 @@ Khi variant chuyển `available ≤ 0 → > 0` qua **Eloquent save** (admin sử
 
 > **Liên kết bảo vệ `J11`:** [Kịch bản Chương 2](KICH_BAN_THUYET_TRINH_NESTIFY_THEO_SLIDE_MOI.md) · [FE §8](../../Nestify-Furniture-e-commerce-frontend/docs/FE-TEAM-WORKFLOW.md#8-đánh-giá-review) · Tài/BE2 ↔ FE2/FE4.
 
-**Actor:** Customer (đã mua) + Admin. **Entry:** `POST /products/{id}/reviews`, admin `PATCH /admin/reviews/{id}/approve|reject`.
+**Actor:** Customer (đã mua) + Admin. **Entry:** `GET /products/{id}/review-eligibility`, `POST /products/{id}/reviews`, admin `PATCH /admin/reviews/{id}/approve|reject`.
 
 - **Verified Purchase (logic INLINE trong `ReviewService::create`, không phải Rule riêng):** request **bắt buộc gửi `order_id`**; review chỉ qua khi tồn tại order thoả **cả 3**: `id = order_id` **AND** `user_id = người gửi` **AND** `status = Delivered` **AND** order có item mà variant thuộc `product_id`. Sai bất kỳ điều nào → `NotVerifiedPurchaseException`. Nghĩa là **phải mua VÀ đã nhận hàng (Delivered)** mới review được — chưa giao thì chưa review.
 - **1 review/user/sản phẩm:** kiểm `Review::where(product_id,user_id)->exists()` → `DuplicateReviewException`, backup bằng **unique DB** `(product_id, user_id)`.
+- **Eligibility trước khi mở form:** endpoint authenticated trả review hiện có trước; nếu chưa có thì chọn đơn `Delivered` mới nhất chứa sản phẩm và trả `order_id`. Chi tiết đơn cũng gắn `review` vào từng item theo product trên toàn bộ lịch sử mua của user, nên đơn mua lại hiện “Đã đánh giá” thay vì CTA chắc chắn nhận 409. Đây là UX guard; unique DB và `ReviewService::create` vẫn là enforcement cuối.
 - **Risk-based moderation:** review sạch từ đơn đã giao được tạo thẳng `approved`; URL hoặc thông tin liên hệ tạo `moderation_flags` và giữ ở `pending`. Điểm thấp không bao giờ là tín hiệu kiểm duyệt. Admin chỉ xử lý hàng chờ ngoại lệ `pending` → `approved`/`rejected`.
 - Ngoài `rating/title/body`, khách có thể gửi bằng chứng sở hữu có cấu trúc: độ chính xác màu, độ vừa kích thước, chất lượng vật liệu, giao nhận và thời gian sử dụng. Không có luồng bình luận/đối đáp dưới review.
 - Chỉ review có cờ mới phát `ReviewSubmitted` → `NotifyAdminNewReview`. `ReviewObserver` ghi outbox ngay khi review sạch được tạo `approved`, hoặc khi admin đổi một review pending sang `approved`; nội dung pending/rejected không vào RAG.

@@ -29,6 +29,7 @@ use App\Models\AuditLog;
 use App\Models\Cart;
 use App\Models\Order;
 use App\Models\Payment;
+use App\Models\Review;
 use App\Models\User;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
@@ -310,9 +311,19 @@ class OrderService
      */
     public function show(int $orderId, User $user): Order
     {
-        $order = Order::with(['items', 'shippingAddress', 'latestPayment', 'returnRequest', 'refunds.payoutDetail'])->findOrFail($orderId);
+        $order = Order::with(['items.variant', 'shippingAddress', 'latestPayment', 'returnRequest', 'refunds.payoutDetail'])->findOrFail($orderId);
 
         abort_unless($user->id === $order->user_id, 403, 'Không có quyền xem đơn hàng này.');
+
+        $reviewsByProduct = Review::query()
+            ->where('user_id', $user->id)
+            ->whereIn('product_id', $order->items->pluck('variant.product_id')->filter()->unique())
+            ->get()
+            ->keyBy('product_id');
+
+        foreach ($order->items as $item) {
+            $item->setRelation('customerReview', $reviewsByProduct->get($item->variant?->product_id));
+        }
 
         return $order;
     }
