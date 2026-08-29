@@ -1,7 +1,7 @@
 # 14 — Workflow các chức năng (tài liệu học & phản biện)
 
 > **Cách nối khi bảo vệ:** thứ tự nói/demo nằm trong
-> [Kịch bản 6 thành viên](KICH-BAN-BAO-VE-NESTIFY-6-THANH-VIEN.md); thao tác UI, query key và client state nằm
+> [Kịch bản 6 thành viên](KICH_BAN_THUYET_TRINH_NESTIFY_THEO_SLIDE_MOI.md); thao tác UI, query key và client state nằm
 > trong [FE workflow](../../Nestify-Furniture-e-commerce-frontend/docs/FE-TEAM-WORKFLOW.md). Tài liệu này giải thích
 > phần server thực sự enforce: route/middleware → controller → service/action → transaction/DB.
 
@@ -53,7 +53,7 @@ HTTP → Controller → Service → Action → Model/DB
 
 ## 1. Tài khoản & xác thực — CHI TIẾT
 
-> **Liên kết bảo vệ `J1`:** [Kịch bản Chương 2](KICH-BAN-BAO-VE-NESTIFY-6-THANH-VIEN.md#chương-2--ai-tham-gia-và-hệ-thống-ghi-nhớ-gì) · [FE §1, §10–§11](../../Nestify-Furniture-e-commerce-frontend/docs/FE-TEAM-WORKFLOW.md#1-tài-khoản--xác-thực) · Tài/BE2 ↔ FE3/FE4.
+> **Liên kết bảo vệ `J1`:** [Kịch bản Chương 2](KICH_BAN_THUYET_TRINH_NESTIFY_THEO_SLIDE_MOI.md) · [FE §1, §10–§11](../../Nestify-Furniture-e-commerce-frontend/docs/FE-TEAM-WORKFLOW.md#1-tài-khoản--xác-thực) · Tài/BE2 ↔ FE3/FE4.
 
 **Actor:** Guest → Customer. Sanctum personal access token (không dùng session cookie — SPA gọi API bằng Bearer token).
 
@@ -136,7 +136,7 @@ sequenceDiagram
 
 ## 2. Catalog (duyệt sản phẩm) — CHI TIẾT TỪNG OPERATION
 
-> **Liên kết bảo vệ `J2`:** [Kịch bản Chương 2, 4A](KICH-BAN-BAO-VE-NESTIFY-6-THANH-VIEN.md#chương-4a--an-khám-phá) · [FE §2–§3](../../Nestify-Furniture-e-commerce-frontend/docs/FE-TEAM-WORKFLOW.md#2-catalog-trang-chủ--danh-mục--breadcrumb--chi-tiết) · Tài/BE2 ↔ FE1.
+> **Liên kết bảo vệ `J2`:** [Kịch bản Chương 2, 4A](KICH_BAN_THUYET_TRINH_NESTIFY_THEO_SLIDE_MOI.md) · [FE §2–§3](../../Nestify-Furniture-e-commerce-frontend/docs/FE-TEAM-WORKFLOW.md#2-catalog-trang-chủ--danh-mục--breadcrumb--chi-tiết) · Tài/BE2 ↔ FE1.
 
 **Actor:** Guest+. **Entry:** `GET /products`, `GET /products/{slug}`, `GET /categories`.
 
@@ -286,7 +286,7 @@ Category::root()->with(['asset', 'children.asset'])->get();
 
 ## 3. Giỏ hàng & Voucher
 
-> **Liên kết bảo vệ `J7`:** [Kịch bản Chương 6](KICH-BAN-BAO-VE-NESTIFY-6-THANH-VIEN.md#chương-6--từ-căn-phòng-đến-đơn-hàng) · [FE §4](../../Nestify-Furniture-e-commerce-frontend/docs/FE-TEAM-WORKFLOW.md#4-giỏ-hàng--voucher) · Tài/BE2 ↔ FE2.
+> **Liên kết bảo vệ `J7`:** [Kịch bản Chương 6](KICH_BAN_THUYET_TRINH_NESTIFY_THEO_SLIDE_MOI.md) · [FE §4](../../Nestify-Furniture-e-commerce-frontend/docs/FE-TEAM-WORKFLOW.md#4-giỏ-hàng--voucher) · Tài/BE2 ↔ FE2.
 
 **Actor:** Customer. **Entry:** `POST /cart/items`, `PATCH/DELETE /cart/items/{id}`, `POST /cart/items/{id}/removal`, `POST /cart/removals/{token}/restore`, `GET /cart/available-vouchers`, `POST /cart/apply-voucher`.
 
@@ -312,7 +312,7 @@ Category::root()->with(['asset', 'children.asset'])->get();
 
 ## 4. Đặt hàng (Order)
 
-> **Liên kết bảo vệ `J8`, `J10`:** [Kịch bản Chương 5–6](KICH-BAN-BAO-VE-NESTIFY-6-THANH-VIEN.md#chương-5--quyết-định-được-bảo-vệ) · [FE §6–§7](../../Nestify-Furniture-e-commerce-frontend/docs/FE-TEAM-WORKFLOW.md#6-thanh-toán-checkout--trang-trả-về) · Bảo/BE1 ↔ FE2.
+> **Liên kết bảo vệ `J8`, `J10`:** [Kịch bản Chương 5–6](KICH_BAN_THUYET_TRINH_NESTIFY_THEO_SLIDE_MOI.md) · [FE §6–§7](../../Nestify-Furniture-e-commerce-frontend/docs/FE-TEAM-WORKFLOW.md#6-thanh-toán-checkout--trang-trả-về) · Bảo/BE1 ↔ FE2.
 
 Đơn PayOS chỉ mở phiên thanh toán khi tổng tiền sau voucher lớn hơn 0. Nếu voucher giảm toàn bộ giá trị đơn, đơn được chuyển thẳng sang `processing`, tồn kho được commit trong giao dịch tạo đơn và FE không gọi PayOS; quy tắc này tránh gửi `amount=0` khiến PayOS từ chối yêu cầu.
 
@@ -356,7 +356,7 @@ Luồng:
 
 ## 5. Thanh toán (PayOS) & callback
 
-> **Liên kết bảo vệ `J9`:** [Kịch bản Chương 5–6](KICH-BAN-BAO-VE-NESTIFY-6-THANH-VIEN.md#chương-5--quyết-định-được-bảo-vệ) · [FE §6.3–§6.5](../../Nestify-Furniture-e-commerce-frontend/docs/FE-TEAM-WORKFLOW.md#63-tạo-payment-session--post-ordersidpayment-session) · Bảo/BE1 ↔ FE2.
+> **Liên kết bảo vệ `J9`:** [Kịch bản Chương 5–6](KICH_BAN_THUYET_TRINH_NESTIFY_THEO_SLIDE_MOI.md) · [FE §6.3–§6.5](../../Nestify-Furniture-e-commerce-frontend/docs/FE-TEAM-WORKFLOW.md#63-tạo-payment-session--post-ordersidpayment-session) · Bảo/BE1 ↔ FE2.
 
 **Actor:** Customer + cổng PayOS (webhook).
 
@@ -431,7 +431,7 @@ Khi variant chuyển `available ≤ 0 → > 0` qua **Eloquent save** (admin sử
 
 ## 8. Review & moderation
 
-> **Liên kết bảo vệ `J11`:** [Kịch bản Chương 2](KICH-BAN-BAO-VE-NESTIFY-6-THANH-VIEN.md#chương-2--ai-tham-gia-và-hệ-thống-ghi-nhớ-gì) · [FE §8](../../Nestify-Furniture-e-commerce-frontend/docs/FE-TEAM-WORKFLOW.md#8-đánh-giá-review) · Tài/BE2 ↔ FE2/FE4.
+> **Liên kết bảo vệ `J11`:** [Kịch bản Chương 2](KICH_BAN_THUYET_TRINH_NESTIFY_THEO_SLIDE_MOI.md) · [FE §8](../../Nestify-Furniture-e-commerce-frontend/docs/FE-TEAM-WORKFLOW.md#8-đánh-giá-review) · Tài/BE2 ↔ FE2/FE4.
 
 **Actor:** Customer (đã mua) + Admin. **Entry:** `POST /products/{id}/reviews`, admin `PATCH /admin/reviews/{id}/approve|reject`.
 
@@ -447,7 +447,7 @@ Khi variant chuyển `available ≤ 0 → > 0` qua **Eloquent save** (admin sử
 
 ## 9. 3D Room Planner (BE persistence/order bridge) — CHI TIẾT TỪNG OPERATION
 
-> **Liên kết bảo vệ `J5`:** [Kịch bản Chương 3–5](KICH-BAN-BAO-VE-NESTIFY-6-THANH-VIEN.md#chương-4b--an-tìm-hiểu-và-thử-nghiệm) · [FE §10b](../../Nestify-Furniture-e-commerce-frontend/docs/FE-TEAM-WORKFLOW.md#10b-thiết-kế-phòng-3d-room-planner--chức-năng-nâng-cao) · Bảo/BE1 ↔ FE3/FE4.
+> **Liên kết bảo vệ `J5`:** [Kịch bản Chương 3–5](KICH_BAN_THUYET_TRINH_NESTIFY_THEO_SLIDE_MOI.md) · [FE §10b](../../Nestify-Furniture-e-commerce-frontend/docs/FE-TEAM-WORKFLOW.md#10b-thiết-kế-phòng-3d-room-planner--chức-năng-nâng-cao) · Bảo/BE1 ↔ FE3/FE4.
 
 **Actor:** Customer (auth:sanctum+verified). **Service:** `RoomSceneService`. **Entry:** `room-scenes` prefix.
 
@@ -527,7 +527,7 @@ Sau khi xác nhận, `ProductVariantResource` công khai `model_scale_confirmed`
 
 #### Presign → measure → confirm, chi tiết theo failure boundary
 
-- `presign` tạo token cache gắn với `variant_id`, staging key và expiry, rồi mới xin temporary PUT URL từ R2. Nếu presign lỗi token bị quên ngay; browser PUT trực tiếp vào R2 bằng đúng URL/headers, nên CORS, clock skew, URL hết hạn hoặc mạng lỗi xảy ra ngoài Laravel và không tạo model DB.
+- `presign` tạo token cache gắn với `variant_id`, staging key `models/staging/{variant_id}/{uuid}.glb` và expiry 30 phút, rồi mới xin temporary PUT URL từ R2 với `Content-Type: model/gltf-binary`. Nếu presign lỗi token bị quên ngay; browser PUT trực tiếp vào R2 bằng đúng URL/headers, nên CORS, clock skew, URL hết hạn hoặc mạng lỗi xảy ra ngoài Laravel và không tạo model DB. Presigned PUT hiện **chưa ký/khóa `Content-Length`**, vì vậy giới hạn dung lượng tại biên upload còn thiếu; hậu kiểm GLB/timeout không ngăn file lớn tiêu tốn bandwidth hoặc staging storage trước khi bị từ chối.
 - `measure` xác nhận token còn hạn/đúng variant, copy object về file tạm, kiểm magic/header GLB rồi chạy Node tối đa 120 giây. Processor yêu cầu có mesh, scene và bounding box X/Y/Z dương, hữu hạn; mọi đường ra đều xoá file tạm. Bounds được ghi lại vào token; confirm thật bắt `mustBeMeasured`, nên không thể bỏ qua bước này bằng gọi API trực tiếp.
 - `confirm(false)` chỉ tính preview: admin map semantic width/height/depth sang trục X/Y/Z, chọn một reference dimension và nhập cm; factor là `(reference_cm/100)/source_axis`. Category range sinh warning chứ không chặn. Khi commit, rollout guard yêu cầu product thuộc **leaf category**; category cha không đủ cụ thể để chọn range đáng tin cậy.
 - `confirm(true)` mở transaction, đọc lại variant bằng `lockForUpdate`, rồi mới đọc lại token. Hai request cùng token sẽ xếp hàng: request đầu bake/update/consume token trước khi thả lock; request sau thức dậy và thấy token mất nên 422, không ghi đè model. Output được mở lại từ bytes trên disk và đo; mỗi trục phải khớp `source × factor` trong `max(0.1%, 1 mm)`, nếu không toàn bộ DB commit bị huỷ.
@@ -541,7 +541,7 @@ Sau khi xác nhận, `ProductVariantResource` công khai `model_scale_confirmed`
 
 ## 10. AI Chatbot RAG (tính năng phân biệt #2)
 
-> **Liên kết bảo vệ `J4`:** [Kịch bản Chương 4B–5](KICH-BAN-BAO-VE-NESTIFY-6-THANH-VIEN.md#chương-4b--an-tìm-hiểu-và-thử-nghiệm) · [FE §9](../../Nestify-Furniture-e-commerce-frontend/docs/FE-TEAM-WORKFLOW.md#9-ai-chatbot-rag--phía-fe) · Bảo/BE1 ↔ FE3.
+> **Liên kết bảo vệ `J4`:** [Kịch bản Chương 4B–5](KICH_BAN_THUYET_TRINH_NESTIFY_THEO_SLIDE_MOI.md) · [FE §9](../../Nestify-Furniture-e-commerce-frontend/docs/FE-TEAM-WORKFLOW.md#9-ai-chatbot-rag--phía-fe) · Bảo/BE1 ↔ FE3.
 
 **Hai pipeline tách rời:**
 
@@ -593,7 +593,7 @@ docker exec nestify_app php artisan ai:embeddings-sync --drain-only
 
 ## 10b. Personalization / Recently Viewed (tính năng cá nhân hoá)
 
-> **Liên kết bảo vệ `J3`:** [Kịch bản Chương 4A](KICH-BAN-BAO-VE-NESTIFY-6-THANH-VIEN.md#chương-4a--an-khám-phá) · [FE §9b](../../Nestify-Furniture-e-commerce-frontend/docs/FE-TEAM-WORKFLOW.md#9b-personalization-cá-nhân-hoá--recently-viewed--suggestions) · Tài/BE2 ↔ FE1.
+> **Liên kết bảo vệ `J3`:** [Kịch bản Chương 4A](KICH_BAN_THUYET_TRINH_NESTIFY_THEO_SLIDE_MOI.md) · [FE §9b](../../Nestify-Furniture-e-commerce-frontend/docs/FE-TEAM-WORKFLOW.md#9b-personalization-cá-nhân-hoá--recently-viewed--suggestions) · Tài/BE2 ↔ FE1.
 
 **Actor:** Customer đã đăng nhập và xác thực. **Entry:** ProductPage fire `POST /products/{slug}/view`; các surface gọi một cache `GET /me/journey-context` dùng chung.
 
@@ -814,7 +814,7 @@ Ownership: `$user->addresses()->findOrFail($addressId)`. Invariant: partial uniq
 
 ## 11. Khu vực Admin
 
-> **Liên kết bảo vệ `J6`, `J12`:** [Kịch bản Chương 2–3](KICH-BAN-BAO-VE-NESTIFY-6-THANH-VIEN.md#chương-3--một-khả-năng-được-chuẩn-bị) · [FE §10–§10c](../../Nestify-Furniture-e-commerce-frontend/docs/FE-TEAM-WORKFLOW.md#10-khu-vực-admin-back-office) · Tài/BE2 phụ trách Admin–audit; Bảo/BE1 phụ trách RBAC ↔ FE4.
+> **Liên kết bảo vệ `J6`, `J12`:** [Kịch bản Chương 2–3](KICH_BAN_THUYET_TRINH_NESTIFY_THEO_SLIDE_MOI.md) · [FE §10–§10c](../../Nestify-Furniture-e-commerce-frontend/docs/FE-TEAM-WORKFLOW.md#10-khu-vực-admin-back-office) · Tài/BE2 phụ trách Admin–audit; Bảo/BE1 phụ trách RBAC ↔ FE4.
 
 **Actor:** Admin (mỗi nhóm 1 permission). **Entry:** prefix `/admin/*`.
 
@@ -972,7 +972,7 @@ PayOS pending được chia thành hàng đợi còn thao tác (`payment_queue=p
 
 ## 12. RBAC (phân quyền 3 lớp) — CHI TIẾT TỪNG OPERATION
 
-> **Liên kết bảo vệ `J1`, `J12`:** [Kịch bản Chương 2–3](KICH-BAN-BAO-VE-NESTIFY-6-THANH-VIEN.md#chương-2--ai-tham-gia-và-hệ-thống-ghi-nhớ-gì) · [FE §10a–§11](../../Nestify-Furniture-e-commerce-frontend/docs/FE-TEAM-WORKFLOW.md#10a-i-quản-lý-role-động-rbac-sub-project-2) · Tài/BE2 phụ trách xác thực và quản trị tài khoản; Bảo/BE1 phụ trách RBAC ↔ FE4.
+> **Liên kết bảo vệ `J1`, `J12`:** [Kịch bản Chương 2–3](KICH_BAN_THUYET_TRINH_NESTIFY_THEO_SLIDE_MOI.md) · [FE §10a–§11](../../Nestify-Furniture-e-commerce-frontend/docs/FE-TEAM-WORKFLOW.md#10a-i-quản-lý-role-động-rbac-sub-project-2) · Tài/BE2 phụ trách xác thực và quản trị tài khoản; Bảo/BE1 phụ trách RBAC ↔ FE4.
 
 ### 12.0 Permission middleware — cách hoạt động
 `CheckPermission::handle` (alias `check.permission:<slug>`):
@@ -1127,7 +1127,7 @@ admin **tạo/sửa/xoá role và tinh chỉnh tập permission ngay trên UI**,
 
 ## 13. Tồn kho & chống oversell (xuyên suốt) — CHI TIẾT
 
-> **Liên kết bảo vệ `J8–J10`:** [Kịch bản Chương 5–6](KICH-BAN-BAO-VE-NESTIFY-6-THANH-VIEN.md#chương-5--quyết-định-được-bảo-vệ) · [FE §4, §6–§7](../../Nestify-Furniture-e-commerce-frontend/docs/FE-TEAM-WORKFLOW.md#4-giỏ-hàng--voucher) · Bảo/BE1 ↔ FE2.
+> **Liên kết bảo vệ `J8–J10`:** [Kịch bản Chương 5–6](KICH_BAN_THUYET_TRINH_NESTIFY_THEO_SLIDE_MOI.md) · [FE §4, §6–§7](../../Nestify-Furniture-e-commerce-frontend/docs/FE-TEAM-WORKFLOW.md#4-giỏ-hàng--voucher) · Bảo/BE1 ↔ FE2.
 
 Đây là mục phản biện nặng ký nhất. Trình bày đủ 3 tầng: **mô hình dữ liệu → 4 Action nguyên tử → mọi điểm chạm kho trong hệ thống → vòng đời huỷ/hoàn**.
 

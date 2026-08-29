@@ -92,7 +92,6 @@ Route::post('webhooks/payment/payos', [PaymentWebhookController::class, 'payos']
 // ─── Authed Customer ───────────────────────────────────────────────────────
 Route::middleware(['auth:sanctum', 'verified'])->group(function () {
     Route::get('me/vouchers', [VoucherWalletController::class, 'wallet']);
-    Route::post('voucher-campaigns/{voucher}/claim', [VoucherWalletController::class, 'claim']);
     Route::patch('auth/profile', [ProfileController::class, 'update']);
 
     Route::apiResource('addresses', AddressController::class)->except(['index', 'show']);
@@ -234,6 +233,8 @@ Route::prefix('admin')->middleware(['auth:sanctum'])->group(function () {
         Route::patch('reviews/{id}/reject', [ReviewModerationController::class, 'reject']);
     });
     Route::middleware('check.permission:manage_vouchers')->group(function () {
+        Route::get('vouchers/assignable', [AdminVoucherController::class, 'assignable']);
+        Route::post('vouchers/{voucher}/grant', [AdminVoucherController::class, 'grant']);
         Route::apiResource('vouchers', AdminVoucherController::class);
     });
     Route::middleware('check.permission:manage_users')->group(function () {

@@ -1,7 +1,8 @@
 # Use Cases & ERD Chi Tiết — Nestify
 
-> **Last updated:** 2026-05
-> **Actors:** Guest · Customer · Admin
+> **Defense model updated:** 2026-08-29
+> **Actors used in presentation:** Customer · Admin
+> **Scope:** ERD bảo vệ có 14 bảng, gồm `user_vouchers` cho voucher tặng riêng. Runtime tables not shown in that ERD are implementation detail only.
 
 ---
 
@@ -12,7 +13,7 @@
   - [1.2 Customer](#12-customer)
   - [1.3 Admin](#13-admin)
 - [2. ERD theo Module](#2-erd-theo-module)
-  - [2.1 Auth & RBAC](#21-auth--rbac)
+  - [2.1 User & Role](#21-auth--rbac)
   - [2.2 Address](#22-address)
   - [2.3 Catalog](#23-catalog)
   - [2.4 Cart & Wishlist](#24-cart--wishlist)
@@ -20,9 +21,7 @@
   - [2.6 Payment](#26-payment)
   - [2.7 Voucher](#27-voucher)
   - [2.8 Review](#28-review)
-  - [2.9 3D Room Planner](#29-3d-room-planner)
-  - [2.10 AI / RAG](#210-ai--rag)
-  - [2.11 Audit Log](#211-audit-log)
+  - [2.9–2.11 Runtime appendices](#29-3d-room-planner)
 
 ---
 
@@ -502,9 +501,9 @@
 | **Tên** | Quản lý mã giảm giá (Voucher) |
 | **Tác nhân** | Admin (permission: `manage_vouchers`) |
 | **Điều kiện trước** | Đã đăng nhập với quyền manage_vouchers |
-| **Luồng chính** | 1. Admin tạo voucher: code (unique), loại (percentage/fixed), giá trị, giảm tối đa (nếu percentage), giá trị đơn tối thiểu, tổng lượt dùng, tối đa/user, ngày hiệu lực.<br>2. Admin có thể sửa voucher (trừ các đơn đã dùng không bị ảnh hưởng).<br>3. Admin ẩn voucher (status = 'archived') khi không muốn dùng nữa. |
-| **Luồng ngoại lệ** | E1. Code trùng → 422.<br>E2. Xóa voucher đang được dùng trong đơn hàng active → không cho xóa (ON DELETE SET NULL bảo vệ). |
-| **Điều kiện sau** | Voucher được tạo/cập nhật và có thể sử dụng theo cấu hình. |
+| **Luồng chính** | 1. Admin tạo voucher và chọn phạm vi công khai hoặc riêng.<br>2. Voucher công khai tự xuất hiện cho mọi khách đủ điều kiện, không cần claim.<br>3. Với voucher riêng, admin mở hồ sơ khách và chọn voucher để tặng; hệ thống ghi `user_vouchers` và gửi email thông báo.<br>4. Admin có thể sửa hoặc tắt voucher. |
+| **Luồng ngoại lệ** | E1. Code trùng → 422.<br>E2. Không được cấp voucher công khai như voucher riêng.<br>E3. Không được cấp voucher mua hàng cho tài khoản nhân viên. |
+| **Điều kiện sau** | Voucher công khai dùng chung; voucher riêng chỉ tài khoản được cấp mới dùng được. Thao tác cấp lặp lại không tạo bản ghi hoặc email trùng. |
 
 ---
 
@@ -543,9 +542,9 @@
 
 ---
 
-## 2.1 Auth & RBAC
+## 2.1 User & Role
 
-Quản lý tài khoản, vai trò và phân quyền theo mô hình RBAC tự xây dựng (không dùng package spatie/laravel-permission).
+Trong ERD bảo vệ, một field `users.role` đủ để giải thích hai phạm vi `customer` và `admin`. Không vẽ các bảng role/permission trung gian; cơ chế authorization chi tiết của runtime chỉ dùng khi trả lời Q&A kỹ thuật.
 
 ```mermaid
 erDiagram
@@ -554,47 +553,16 @@ erDiagram
         varchar name
         varchar email UK
         varchar password
-        varchar status
+        varchar role
+        boolean personalization_enabled
         timestamp email_verified_at
-        timestamp created_at
-        timestamp updated_at
     }
-
-    roles {
-        bigint id PK
-        varchar name UK
-        timestamp created_at
-    }
-
-    permissions {
-        bigint id PK
-        varchar slug UK
-        varchar description
-    }
-
-    user_role {
-        bigint id PK
-        bigint user_id FK
-        bigint role_id FK
-    }
-
-    role_permission {
-        bigint id PK
-        bigint role_id FK
-        bigint permission_id FK
-    }
-
-    users ||--o{ user_role : "được gán"
-    roles ||--o{ user_role : "gán cho"
-    roles ||--o{ role_permission : "có"
-    permissions ||--o{ role_permission : "thuộc về"
 ```
 
 **Lưu ý thiết kế:**
-- 1 user có thể có nhiều role (ví dụ super_admin có thể kiêm store_manager).
-- 1 role có nhiều permission.
-- Kiểm tra quyền tại runtime: `user → user_role → role → role_permission → permission.slug`.
-- Không lưu cache permission trong token → permission thay đổi có hiệu lực ngay.
+- `customer` sử dụng storefront và là loại tài khoản duy nhất được mua hàng.
+- `admin` truy cập khu vực quản trị.
+- Đây là abstraction của mô hình bảo vệ, không khẳng định database runtime chỉ có đúng một cột role.
 
 ---
 
@@ -911,7 +879,7 @@ erDiagram
 ```
 
 **Lưu ý thiết kế:**
-- `gateway_transaction_id` UNIQUE: idempotency key — cùng 1 callback gửi nhiều lần chỉ xử lý 1 lần.
+- `payment_events` có UNIQUE `(gateway, gateway_transaction_id)` và `(gateway, gateway_transaction_reference)`: webhook/reconcile cùng một giao dịch chỉ được ghi một lần. Application còn xác minh HMAC và khóa Order → Payment trước khi chuyển trạng thái, nên callback retry hoặc race với client reconcile không commit tồn kho hai lần.
 - `status`: pending → success / failed. failed → pending (khi retry).
 - Webhook luôn trả 200 nếu chữ ký hợp lệ dù đã xử lý, để cổng thanh toán không retry vô tận.
 - Cron job mỗi 5 phút: hủy đơn `pending_payment` quá 30 phút.
@@ -929,14 +897,16 @@ erDiagram
         varchar code UK
         varchar type
         decimal value
-        decimal max_discount
         decimal min_order_total
-        int max_usage_total
-        int current_usage
-        int max_usage_per_user
-        timestamp starts_at
-        timestamp ends_at
+        timestamp expires_at
         varchar status
+        boolean is_public
+    }
+
+    user_vouchers {
+        bigint user_id PK, FK
+        bigint voucher_id PK, FK
+        timestamp granted_at
     }
 
     voucher_usages {
@@ -958,11 +928,16 @@ erDiagram
     }
 
     vouchers ||--o{ voucher_usages : "được theo dõi qua"
+    vouchers ||--o{ user_vouchers : "được tặng riêng"
+    users ||--o{ user_vouchers : "được nhận"
     users ||--o{ voucher_usages : "đã dùng"
     orders ||--o{ voucher_usages : "sử dụng voucher"
 ```
 
 **Lưu ý thiết kế:**
+- `is_public = true`: mọi customer đủ điều kiện có thể dùng, không cần claim.
+- `is_public = false`: chỉ user có cặp `(user_id, voucher_id)` trong `user_vouchers` được dùng; email chỉ là thông báo.
+- `user_vouchers` dùng khóa chính ghép để thao tác cấp có tính lũy đẳng.
 - Chống race condition: `UPDATE vouchers SET current_usage = current_usage + 1 WHERE id = ? AND current_usage < max_usage_total` — atomic, không cần SELECT FOR UPDATE.
 - `voucher_usages` UNIQUE(voucher_id, order_id): mỗi đơn chỉ dùng 1 voucher 1 lần.
 - Kiểm tra per-user: `COUNT(*) FROM voucher_usages WHERE voucher_id=? AND user_id=?` so với `max_usage_per_user`.
