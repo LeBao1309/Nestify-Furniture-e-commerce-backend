@@ -5,6 +5,10 @@ declare(strict_types=1);
 namespace Tests\Feature\Order;
 
 use App\Models\Order;
+use App\Models\OrderItem;
+use App\Models\Product;
+use App\Models\ProductVariant;
+use App\Models\Review;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -25,7 +29,7 @@ class ShowOrderTest extends TestCase
 
     public function test_user_can_view_own_order(): void
     {
-        $user  = User::factory()->verified()->create();
+        $user = User::factory()->verified()->create();
         $order = Order::factory()->create(['user_id' => $user->id]);
 
         $this->actingAs($user)
@@ -37,13 +41,34 @@ class ShowOrderTest extends TestCase
             ->assertJsonPath('data.id', $order->id);
     }
 
+    public function test_delivered_order_item_reports_a_review_from_any_purchase_of_the_product(): void
+    {
+        $user = User::factory()->verified()->create();
+        $product = Product::factory()->create();
+        $variant = ProductVariant::factory()->create(['product_id' => $product->id]);
+        $reviewedOrder = Order::factory()->delivered()->create(['user_id' => $user->id]);
+        $currentOrder = Order::factory()->delivered()->create(['user_id' => $user->id]);
+        OrderItem::factory()->create(['order_id' => $currentOrder->id, 'variant_id' => $variant->id]);
+        $review = Review::factory()->create([
+            'product_id' => $product->id,
+            'user_id' => $user->id,
+            'order_id' => $reviewedOrder->id,
+        ]);
+
+        $this->actingAs($user)
+            ->getJson("/api/orders/{$currentOrder->id}")
+            ->assertOk()
+            ->assertJsonPath('data.items.0.product_id', $product->id)
+            ->assertJsonPath('data.items.0.review.id', $review->id);
+    }
+
     // ─── Authorization ───────────────────────────────────────────────────────
 
     public function test_user_cannot_view_another_users_order(): void
     {
-        $user      = User::factory()->verified()->create();
+        $user = User::factory()->verified()->create();
         $otherUser = User::factory()->verified()->create();
-        $order     = Order::factory()->create(['user_id' => $otherUser->id]);
+        $order = Order::factory()->create(['user_id' => $otherUser->id]);
 
         $this->actingAs($user)
             ->getJson("/api/orders/{$order->id}")
@@ -65,11 +90,11 @@ class ShowOrderTest extends TestCase
 
     public function test_show_returns_correct_response_structure(): void
     {
-        $user  = User::factory()->verified()->create();
+        $user = User::factory()->verified()->create();
         $order = Order::factory()->create([
-            'user_id'  => $user->id,
+            'user_id' => $user->id,
             'subtotal' => 500000,
-            'total'    => 500000,
+            'total' => 500000,
         ]);
 
         $this->actingAs($user)

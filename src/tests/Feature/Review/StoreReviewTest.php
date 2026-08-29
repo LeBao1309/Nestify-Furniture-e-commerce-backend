@@ -128,6 +128,56 @@ class StoreReviewTest extends TestCase
 
     // ── Business rules ────────────────────────────────────────────────────────
 
+    public function test_review_eligibility_returns_the_delivered_order_to_use(): void
+    {
+        $user = User::factory()->verified()->create();
+        $product = Product::factory()->create();
+        $order = $this->createDeliveredOrder($user, $product);
+
+        $this->actingAs($user)
+            ->getJson("/api/products/{$product->id}/review-eligibility")
+            ->assertOk()
+            ->assertJsonPath('data.can_review', true)
+            ->assertJsonPath('data.reason', null)
+            ->assertJsonPath('data.order_id', $order->id)
+            ->assertJsonPath('data.review', null);
+    }
+
+    public function test_review_eligibility_exposes_an_existing_review_before_the_form_is_shown(): void
+    {
+        $user = User::factory()->verified()->create();
+        $product = Product::factory()->create();
+        $order = $this->createDeliveredOrder($user, $product);
+        $review = Review::factory()->create([
+            'product_id' => $product->id,
+            'user_id' => $user->id,
+            'order_id' => $order->id,
+            'status' => 'approved',
+        ]);
+
+        $this->actingAs($user)
+            ->getJson("/api/products/{$product->id}/review-eligibility")
+            ->assertOk()
+            ->assertJsonPath('data.can_review', false)
+            ->assertJsonPath('data.reason', 'already_reviewed')
+            ->assertJsonPath('data.order_id', null)
+            ->assertJsonPath('data.review.id', $review->id)
+            ->assertJsonPath('data.review.status', 'approved');
+    }
+
+    public function test_review_eligibility_is_closed_without_a_delivered_purchase(): void
+    {
+        $user = User::factory()->verified()->create();
+        $product = Product::factory()->create();
+
+        $this->actingAs($user)
+            ->getJson("/api/products/{$product->id}/review-eligibility")
+            ->assertOk()
+            ->assertJsonPath('data.can_review', false)
+            ->assertJsonPath('data.reason', 'not_delivered')
+            ->assertJsonPath('data.review', null);
+    }
+
     public function test_create_review_fails_without_verified_purchase(): void
     {
         $user = User::factory()->verified()->create();

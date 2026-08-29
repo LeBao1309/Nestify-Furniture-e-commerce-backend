@@ -323,11 +323,16 @@ via `voucher_code`. Full voucher data and CRUD remain admin-only.
 
 ### Reviews
 
+#### `GET /api/products/{id}/review-eligibility` — Resolve the authenticated customer's review form state
+- **Auth:** Sanctum + verified
+- **Response:** `200` `{ "data": { "can_review": boolean, "reason": null|"already_reviewed"|"not_delivered", "order_id": integer|null, "review": ReviewResource|null } }`. `order_id` is the newest delivered purchase eligible for submission. An existing review wins across all purchases of the product, including `pending` and `rejected` reviews.
+- **Errors:** `404 NOT_FOUND`
+
 #### `POST /api/products/{id}/reviews` — Submit a review for a purchased product
 - **Auth:** Sanctum + verified (must have a `delivered` order containing this product — "verified_purchase")
 - **Request:** `order_id: integer, required, exists:orders,id` · `rating: integer, required, min:1, max:5` · `title: string, optional, max:200` · `body: string, required, max:5000` · optional evidence: `color_accuracy: accurate|slightly_different|very_different`, `size_fit: as_expected|larger|smaller`, `material_quality: 1..5`, `delivery_experience: 1..5`, `usage_duration: under_month|one_to_six_months|over_six_months`
 - **Response:** `201` `{ "data": ReviewResource }` — clean verified reviews return `status: "approved"` and publish immediately; high-confidence risk signals (currently external links or contact information) return `status: "pending"`. Rating value is never a moderation signal.
-- **Errors:** `403 FORBIDDEN` (not a verified purchase) · `422 VALIDATION_FAILED`
+- **Errors:** `403 FORBIDDEN` (not a verified purchase) · `409 DUPLICATE_REVIEW` · `422 VALIDATION_FAILED`
 
 ### Personalization
 
