@@ -156,6 +156,27 @@ class AdminCatalogTest extends TestCase
             ->assertJsonStructure(['data' => ['id', 'name', 'slug', 'variants', 'media']]);
     }
 
+    public function test_admin_searches_products_by_name_or_slug(): void
+    {
+        $admin = $this->createAdminUser();
+        $category = $this->createCategory();
+        $matchingName = $this->createProduct($category, ['name' => 'Bàn học Mầm Xanh']);
+        $matchingSlug = $this->createProduct($category, ['name' => 'Sản phẩm khác', 'slug' => 'ghe-thu-gian-hien-may']);
+        $this->createProduct($category, ['name' => 'Tủ bếp Lam Giang']);
+
+        $this->actingAs($admin)
+            ->getJson('/api/admin/products?search=m%E1%BA%A7m+xanh')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $matchingName->id);
+
+        $this->actingAs($admin)
+            ->getJson('/api/admin/products?search=hien-may')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $matchingSlug->id);
+    }
+
     public function test_admin_show_missing_product_returns_404(): void
     {
         $admin = $this->createAdminUser();
