@@ -42,8 +42,6 @@ services:
       POSTGRES_PASSWORD: ${DB_PASSWORD:-secret}
     volumes:
       - pgdata:/var/lib/postgresql/data
-    ports:
-      - "${DB_PORT:-5432}:5432"
     networks:
       - nestify
     healthcheck:
@@ -56,8 +54,6 @@ services:
   redis:
     image: redis:7-alpine
     container_name: nestify_redis
-    ports:
-      - "${REDIS_PORT:-6379}:6379"
     networks:
       - nestify
     healthcheck:

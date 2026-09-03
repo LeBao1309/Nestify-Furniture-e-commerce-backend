@@ -1,7 +1,7 @@
 # 05 — Setup
 
 > **Status:** Reconciled local-development guide.
-> **Last verified:** 2026-07-17
+> **Last verified:** 2026-09-03
 > **Target:** Local development only. Production setup chưa scope.
 
 ---
@@ -115,6 +115,7 @@ Mailpit UI: http://localhost:8025
 
 ```bash
 make up              # Start containers
+make backup          # Export database local vào backups/
 make logs            # Tail logs
 make shell           # Bash trong app container
 make migrate         # Chạy migration mới
@@ -239,6 +240,29 @@ Seeder order:
 ```bash
 make seed
 ```
+
+## Backup local trước khi demo
+
+Tạo một PostgreSQL custom-format dump (thư mục `backups/` được git-ignore):
+
+```bash
+make up
+make backup
+```
+
+Lệnh in ra đúng tên file vừa tạo. Kiểm tra restore bằng một database tạm trước ngày demo;
+không đợi tới lúc cần phục hồi thật. Khi buộc phải thay toàn bộ database local bằng dump:
+
+```bash
+make restore FILE=backups/nestify-local-YYYYMMDD-HHMMSS.dump
+```
+
+Restore yêu cầu gõ chính xác `RESTORE` vì thao tác này xóa và tạo lại database local.
+
+> Database dump chỉ chứa dữ liệu PostgreSQL. URL ảnh/video Cloudinary và model GLB trên R2 vẫn cần
+> Internet. Muốn demo hoàn toàn offline phải tải trước các media dùng trong kịch bản về máy và đổi URL
+> của bản database demo sang một HTTP server local. Chatbot Vertex AI, upload Cloudinary và thanh toán
+> PayOS cũng không hoạt động khi mất mạng; không đưa các bước đó vào kịch bản offline.
 
 ---
 

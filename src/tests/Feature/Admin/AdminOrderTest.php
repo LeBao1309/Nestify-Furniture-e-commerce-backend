@@ -17,6 +17,7 @@ use App\Models\Refund;
 use App\Models\RefundPayoutDetail;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
 class AdminOrderTest extends TestCase
@@ -392,6 +393,97 @@ class AdminOrderTest extends TestCase
 
         $this->assertDatabaseHas('orders', ['id' => $order->id, 'status' => 'processing']);
         $this->assertDatabaseHas('audit_logs', ['entity_type' => 'order', 'entity_id' => $order->id, 'action' => 'order.status_transition']);
+    }
+
+    public function test_admin_confirmation_reconciles_a_pending_payos_payment_before_processing(): void
+    {
+        $order = Order::factory()->create([
+            'user_id' => $this->customer->id,
+            'status' => OrderStatus::PendingConfirmation,
+            'payment_method' => 'payos',
+            'total' => '10000.00',
+        ]);
+        Payment::create([
+            'order_id' => $order->id,
+            'gateway' => 'payos',
+            'status' => PaymentStatus::Pending,
+            'amount' => '10000.00',
+        ]);
+        Http::fake([
+            'https://api-merchant.payos.vn/v2/payment-requests/*' => Http::response([
+                'code' => '00',
+                'data' => [
+                    'id' => 'payos-link-admin-confirm',
+                    'orderCode' => $order->id,
+                    'amount' => 10000,
+                    'amountPaid' => 10000,
+                    'status' => 'PAID',
+                    'transactions' => [[
+                        'reference' => 'PAYOS-ADMIN-CONFIRM-001',
+                        'code' => '00',
+                    ]],
+                ],
+            ]),
+        ]);
+
+        $this->actingAs($this->admin)
+            ->patchJson("/api/admin/orders/{$order->id}/status", ['status' => 'processing'])
+            ->assertOk()
+            ->assertJsonPath('data.status', OrderStatus::Processing->value);
+
+        $this->assertDatabaseHas('payments', [
+            'order_id' => $order->id,
+            'status' => PaymentStatus::Paid->value,
+            'gateway_transaction_id' => 'PAYOS-ADMIN-CONFIRM-001',
+        ]);
+        $this->assertDatabaseHas('payment_events', [
+            'order_id' => $order->id,
+            'gateway_transaction_reference' => 'PAYOS-ADMIN-CONFIRM-001',
+        ]);
+        Http::assertSentCount(1);
+    }
+
+    public function test_admin_confirmation_stays_blocked_when_payos_still_reports_pending(): void
+    {
+        $order = Order::factory()->create([
+            'user_id' => $this->customer->id,
+            'status' => OrderStatus::PendingConfirmation,
+            'payment_method' => 'payos',
+            'total' => '10000.00',
+        ]);
+        Payment::create([
+            'order_id' => $order->id,
+            'gateway' => 'payos',
+            'status' => PaymentStatus::Pending,
+            'amount' => '10000.00',
+        ]);
+        Http::fake([
+            'https://api-merchant.payos.vn/v2/payment-requests/*' => Http::response([
+                'code' => '00',
+                'data' => [
+                    'id' => 'payos-link-still-pending',
+                    'orderCode' => $order->id,
+                    'amount' => 10000,
+                    'amountPaid' => 0,
+                    'status' => 'PENDING',
+                    'transactions' => [],
+                ],
+            ]),
+        ]);
+
+        $this->actingAs($this->admin)
+            ->patchJson("/api/admin/orders/{$order->id}/status", ['status' => 'processing'])
+            ->assertUnprocessable();
+
+        $this->assertDatabaseHas('orders', [
+            'id' => $order->id,
+            'status' => OrderStatus::PendingConfirmation->value,
+        ]);
+        $this->assertDatabaseHas('payments', [
+            'order_id' => $order->id,
+            'status' => PaymentStatus::Pending->value,
+        ]);
+        Http::assertSentCount(1);
     }
 
     public function test_admin_can_add_shipment_metadata_without_changing_order_status(): void

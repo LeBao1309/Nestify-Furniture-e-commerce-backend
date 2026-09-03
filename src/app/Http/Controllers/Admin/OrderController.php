@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Admin;
 
+use App\Enums\OrderStatus;
+use App\Enums\PaymentStatus;
 use App\Enums\RefundStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\CollectCodRequest;
@@ -16,6 +18,7 @@ use App\Http\Resources\Admin\RefundResource;
 use App\Models\Order;
 use App\Models\Refund;
 use App\Services\OrderService;
+use App\Services\PaymentService;
 use App\Services\RefundService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -25,6 +28,7 @@ class OrderController extends Controller
     public function __construct(
         private readonly OrderService $orderService,
         private readonly RefundService $refundService,
+        private readonly PaymentService $paymentService,
     ) {}
 
     public function index(Request $request): JsonResponse
@@ -96,11 +100,25 @@ class OrderController extends Controller
 
     public function updateStatus(UpdateOrderStatusRequest $request, int $id): JsonResponse
     {
-        $order = Order::findOrFail($id);
+        $order = Order::with('latestPayment')->findOrFail($id);
+        $newStatus = $request->validated('status');
+
+        // A successful PayOS transfer may reach the merchant before its webhook reaches
+        // Nestify. Confirming the order is an explicit, safe opportunity to ask PayOS
+        // for the authoritative link status instead of making staff wait for the
+        // periodic reconciliation job. OrderService still enforces the transition and
+        // refuses fulfilment unless the payment has actually become paid.
+        if ($newStatus === OrderStatus::Processing->value
+            && $order->status === OrderStatus::PendingConfirmation
+            && $order->payment_method === 'payos'
+            && in_array($order->latestPayment?->status, [PaymentStatus::Pending, PaymentStatus::Failed], true)) {
+            $result = $this->paymentService->reconcile($order);
+            $order = $result['order']->fresh();
+        }
 
         $order = $this->orderService->transition(
             $order,
-            $request->validated('status'),
+            $newStatus,
             $request->safe()->except('status'),
         );
 

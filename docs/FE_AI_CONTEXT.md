@@ -642,8 +642,9 @@ Optional filters are independent: `q` (case-insensitive partial match across ord
 
 #### `PATCH /api/admin/orders/{id}/status` — Transition order status
 - **Request:** `status: string, required, in:processing,shipped,delivered,cancelled`
+- **Behavior:** khi xác nhận `pending_confirmation -> processing` cho PayOS có payment `pending|failed`, backend đối soát trạng thái link trực tiếp với PayOS trước. Giao dịch `PAID` được ghi nhận qua cùng canonical payment-event path rồi transition tiếp trong request hiện tại; nếu provider vẫn chưa xác nhận tiền, transition vẫn bị chặn.
 - **Response:** `200` `{ "data": Admin OrderResource }`
-- **Errors:** `404 NOT_FOUND` · `409` (invalid transition) · `422 VALIDATION_FAILED`
+- **Errors:** `404 NOT_FOUND` · `409` (invalid transition) · `422 VALIDATION_FAILED` · `503 GATEWAY_UNAVAILABLE` khi PayOS không thể được đối soát
 
 #### `PATCH /api/admin/orders/{id}/shipment` — Add or correct shipment evidence
 - **Auth:** permission `manage_orders`
