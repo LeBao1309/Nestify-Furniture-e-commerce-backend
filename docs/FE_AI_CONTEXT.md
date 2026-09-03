@@ -264,7 +264,7 @@ Error responses use `{ "error": { "code", "message", "details"? } }`. See
 #### `POST /api/orders/{id}/payment/reconcile` — Reconcile payment with PayOS
 - **Auth:** Sanctum + verified (own order only).
 - **Request:** none.
-- **Response:** `200` `{ "data": OrderResource, "meta": { "payment_status": "success"|"pending"|"failed" } }`. `failed` represents a terminal PayOS link result (`CANCELLED`/`EXPIRED`) but does not silently create or cancel another order; the existing order state remains authoritative.
+- **Response:** `200` `{ "data": OrderResource, "meta": { "payment_status": "success"|"pending"|"failed" } }`. `PAID` lookup ưu tiên bank transaction `reference`; nếu response tra cứu không có transaction (khác shape webhook), backend dùng payment-link identity duy nhất làm khóa lũy đẳng để vẫn ghi nhận tiền an toàn. `failed` represents a terminal PayOS link result (`CANCELLED`/`EXPIRED`) but does not silently create or cancel another order; the existing order state remains authoritative.
 - **Errors:** `403` (not owner) · `404 NOT_FOUND` · `503 GATEWAY_UNAVAILABLE`. Gateway outage is not returned as false `pending`.
 
 #### `POST /api/orders/{id}/cancel` — Owner cancels an order **before it ships**

@@ -103,6 +103,61 @@ class PaymentReconcileTest extends TestCase
         ]);
     }
 
+    public function test_reconcile_accepts_a_paid_lookup_transaction_without_a_webhook_code(): void
+    {
+        Http::fake([
+            self::STATUS_ENDPOINT => Http::response([
+                'code' => '00',
+                'data' => [
+                    'id' => 'link-with-code-less-transaction',
+                    'orderCode' => $this->order->id,
+                    'amount' => 500000,
+                    'amountPaid' => 500000,
+                    'status' => 'PAID',
+                    'transactions' => [[
+                        'reference' => 'FT-CODELESS-001',
+                        'amount' => 500000,
+                    ]],
+                ],
+            ]),
+        ]);
+
+        $this->reconcile()
+            ->assertOk()
+            ->assertJsonPath('meta.payment_status', 'success');
+
+        $this->assertDatabaseHas('payment_events', [
+            'order_id' => $this->order->id,
+            'gateway_transaction_reference' => 'FT-CODELESS-001',
+        ]);
+    }
+
+    public function test_reconcile_uses_the_unique_payment_link_when_a_paid_lookup_omits_transactions(): void
+    {
+        Http::fake([
+            self::STATUS_ENDPOINT => Http::response([
+                'code' => '00',
+                'data' => [
+                    'id' => '480bfc9a8ac5420d88c39c9c1f9641d8',
+                    'orderCode' => $this->order->id,
+                    'amount' => 500000,
+                    'amountPaid' => 500000,
+                    'status' => 'PAID',
+                    'transactions' => [],
+                ],
+            ]),
+        ]);
+
+        $this->reconcile()
+            ->assertOk()
+            ->assertJsonPath('meta.payment_status', 'success');
+
+        $this->assertDatabaseHas('payment_events', [
+            'order_id' => $this->order->id,
+            'gateway_transaction_reference' => 'payos-link:480bfc9a8ac5420d88c39c9c1f9641d8',
+        ]);
+    }
+
     public function test_reconcile_commits_reserved_inventory_on_paid(): void
     {
         $variant = ProductVariant::factory()->create([
