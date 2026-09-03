@@ -382,6 +382,7 @@ sequenceDiagram
   - **Success:** cập nhật `Payment` + Order → **Paid** (chỉ khi đang PendingPayment, `$updated>0`), rồi **commit tồn kho** từng item (`CommitInventory`: trừ stock thật, nhả reserved). Dispatch `OrderPaid` **sau commit**.
   - **Failed:** dispatch `PaymentFailed` nếu đơn còn PendingPayment.
 - **PayOS identity + idempotency:** `orderCode` (merchant request), `paymentLinkId` (provider link) và `reference` (transaction evidence) được lưu riêng. Webhook/reconcile hội tụ bằng unique `(gateway, gateway_transaction_reference)` trên `payment_events`; lookup thiếu bank reference dùng payment-link identity có prefix rõ ràng làm khóa hội tụ, không giả mạo mã tham chiếu ngân hàng.
+- **Webhook registration:** callback probe đã ký và cố định theo tài liệu PayOS được acknowledge `200` nhưng không ghi dữ liệu giao dịch. `payments:configure-payos-webhook` đăng ký `PAYOS_WEBHOOK_URL` (mặc định `APP_URL/api/webhooks/payment/payos`); deploy gọi lệnh sau khi app/nginx thoát maintenance, lỗi provider chỉ tạo warning để các reconcile fallback vẫn phục vụ được.
 - **Idempotency order/tồn kho:** guard `$updated>0` của nguyên conditional `pending_payment -> paid` giữ nguyên và chỉ winner mới gọi `CommitInventory`; xử lý race Payment không thay thế guard này. Vì vậy callback/reconcile trùng hoặc đến trễ **không** trừ kho hai lần.
 - `OrderPaid` → `SendOrderPaidNotification` (mail xác nhận); `PaymentFailed` → `SendPaymentFailedNotification` (mail + link retry). 1 đơn **retry thanh toán nhiều lần** được.
 

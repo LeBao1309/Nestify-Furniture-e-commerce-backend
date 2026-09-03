@@ -132,6 +132,20 @@ class PaymentService
 
         $data = $gateway->extractTransactionData($request);
 
+        // PayOS validates a webhook URL by posting its documented, correctly signed
+        // probe transaction. It does not belong to a merchant order and must receive
+        // 2xx without creating payment data; otherwise PayOS refuses to register the
+        // webhook and real payments are left to reconciliation fallbacks.
+        if ($gatewaySlug === 'payos'
+            && $data['order_code'] === 123
+            && bccomp((string) $data['amount'], '3000', 2) === 0
+            && $data['transaction_reference'] === 'TF230204212323'
+            && $request->input('data.description') === 'VQRIO123') {
+            Log::info('[Payment] PayOS webhook registration probe acknowledged');
+
+            return;
+        }
+
         $eventOrder = $this->recordTransaction($gatewaySlug, $data, $request->all());
 
         Log::info('[Payment] handleCallback', [

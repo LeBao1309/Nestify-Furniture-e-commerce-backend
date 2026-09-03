@@ -268,6 +268,24 @@ class PayosWebhookTest extends TestCase
             ->assertOk();
     }
 
+    public function test_signed_payos_webhook_registration_probe_is_acknowledged_without_creating_payment_data(): void
+    {
+        $payload = $this->buildPayload([
+            'orderCode' => 123,
+            'amount' => 3000,
+            'description' => 'VQRIO123',
+            'reference' => 'TF230204212323',
+        ]);
+
+        $this->postJson('/api/webhooks/payment/payos', $payload)
+            ->assertOk()
+            ->assertJsonPath('data.received', true);
+
+        $this->assertDatabaseCount('payments', 0);
+        $this->assertDatabaseCount('payment_events', 0);
+        $this->assertSame(OrderStatus::PendingPayment, $this->order->fresh()->status);
+    }
+
     // ── Response shape ────────────────────────────────────────────────────────
 
     public function test_success_callback_returns_correct_response_structure(): void
