@@ -1,7 +1,7 @@
 .PHONY: help build up down restart logs shell db-shell redis-shell \
-        install migrate seed fresh queue schedule test lint lint-fix bootstrap
+        install migrate seed fresh queue schedule test lint lint-fix bootstrap backup restore
 
-COMPOSE := docker compose --env-file src/.env
+COMPOSE := docker compose --env-file src/.env -f docker-compose.yml -f docker-compose.dev.yml
 
 help:
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
@@ -59,3 +59,10 @@ lint: ## Laravel Pint check
 
 lint-fix: ## Laravel Pint fix
 	$(COMPOSE) exec app ./vendor/bin/pint
+
+backup: ## Export local PostgreSQL data to backups/
+	./scripts/backup-local.sh
+
+restore: ## Restore FILE=backups/<file>.dump into local PostgreSQL (destructive)
+	@test -n "$(FILE)" || (echo "Usage: make restore FILE=backups/<file>.dump" && exit 1)
+	./scripts/restore-local.sh "$(FILE)"
