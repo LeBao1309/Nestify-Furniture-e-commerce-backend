@@ -9,9 +9,9 @@ use App\Exceptions\GatewayUnavailableException;
 use App\Models\Order;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Carbon;
 
 class PayOsGateway implements PaymentGateway
 {
@@ -160,7 +160,9 @@ class PayOsGateway implements PaymentGateway
         // data.status ∈ {PENDING, PROCESSING, PAID, CANCELLED, EXPIRED}. Used to
         // reconcile an order whose webhook was delayed or never delivered.
         $data = $this->fetchPaymentRequest($order);
-        if ($data === null) return null;
+        if ($data === null) {
+            return null;
+        }
         $payosStatus = $data['status'] ?? null;
 
         $status = match ($payosStatus) {
@@ -170,13 +172,23 @@ class PayOsGateway implements PaymentGateway
         };
 
         $transactions = is_array($data['transactions'] ?? null) ? $data['transactions'] : [];
+        // The payment-link lookup is authoritative at the link level. Unlike webhook
+        // payloads, its transaction entries are not guaranteed to include `code`, and
+        // some successful responses omit the transaction list entirely. Prefer the
+        // bank reference when present; otherwise use the unique payment-link id as a
+        // deterministic idempotency reference instead of rejecting a verified PAID link.
         $paidTransaction = collect($transactions)->first(fn ($transaction) => is_array($transaction)
-            && in_array(strtoupper((string) ($transaction['code'] ?? $transaction['status'] ?? '')), ['00', 'PAID', 'SUCCESS'], true));
+            && (string) ($transaction['reference'] ?? '') !== '');
+        $paymentLinkId = (string) ($data['id'] ?? $data['paymentLinkId'] ?? '');
+        $transactionReference = (string) (($paidTransaction['reference'] ?? null) ?: ($data['reference'] ?? ''));
+        if ($status === 'success' && $transactionReference === '' && $paymentLinkId !== '') {
+            $transactionReference = "payos-link:{$paymentLinkId}";
+        }
 
         return [
-            'transaction_reference' => (string) (($paidTransaction['reference'] ?? null) ?: ($data['reference'] ?? '')),
+            'transaction_reference' => $transactionReference,
             'order_code' => (int) ($data['orderCode'] ?? $order->id),
-            'payment_link_id' => (string) ($data['id'] ?? $data['paymentLinkId'] ?? ''),
+            'payment_link_id' => $paymentLinkId,
             'order_id' => (int) ($data['orderCode'] ?? $order->id),
             'status' => $status,
             'amount' => (string) ($data['amountPaid'] ?? $data['amount'] ?? $order->total),
@@ -192,12 +204,15 @@ class PayOsGateway implements PaymentGateway
             ])->get("https://api-merchant.payos.vn/v2/payment-requests/{$order->id}");
         } catch (ConnectionException $e) {
             Log::warning('[Payment] PayOS lookup transport failure', ['order_id' => $order->id, 'exception' => $e->getMessage()]);
+
             return null;
         }
         if ($response->failed() || $response->json('code') !== '00') {
             Log::warning('[Payment] PayOS lookup failed', ['order_id' => $order->id, 'http_status' => $response->status(), 'code' => $response->json('code')]);
+
             return null;
         }
+
         return (array) $response->json('data');
     }
 
@@ -224,11 +239,14 @@ class PayOsGateway implements PaymentGateway
 
     private function parseTransactionTime(mixed $value): ?Carbon
     {
-        if (! is_string($value) || trim($value) === '') return null;
+        if (! is_string($value) || trim($value) === '') {
+            return null;
+        }
         try {
             return Carbon::createFromFormat('Y-m-d H:i:s', trim($value), 'Asia/Ho_Chi_Minh')->utc();
         } catch (\Throwable) {
             Log::warning('[Payment] Invalid PayOS transactionDateTime', ['value' => $value]);
+
             return null;
         }
     }
