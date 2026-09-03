@@ -143,6 +143,11 @@ fi
 
 $COMPOSE_CMD exec -T app php artisan up
 
+echo "→ [6/7] Confirming PayOS webhook registration..."
+if ! $COMPOSE_CMD exec -T app php artisan payments:configure-payos-webhook --no-interaction; then
+  echo "WARNING: PayOS webhook confirmation failed; return/admin/scheduler reconciliation remains available."
+fi
+
 echo "→ [6/7] Running HTTP smoke check..."
 # Production nginx redirects HTTP to HTTPS. This probes loopback only; `--insecure`
 # avoids the expected certificate-hostname mismatch for 127.0.0.1. Retry every

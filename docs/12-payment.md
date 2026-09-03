@@ -193,6 +193,8 @@ order stays cancelled and a `PAID_AFTER_CANCELLATION` exception is opened. An un
 
 ### PayOS — `POST /api/webhooks/payment/payos`
 
+PayOS xác nhận/đăng ký URL bằng một callback probe đã ký (`orderCode=123`, `amount=3000`, `description=VQRIO123`, `reference=TF230204212323`). Backend xác minh HMAC rồi trả `200` cho đúng probe này mà không tạo Order/Payment/Event; callback thật vẫn phải khớp order, amount và các invariant tiền. Lệnh `payments:configure-payos-webhook` gọi API `confirm-webhook`; pipeline deploy chạy lệnh sau khi HTTP được mở lại và chỉ cảnh báo nếu PayOS tạm thời không liên lạc được, vì return/admin/scheduler reconcile vẫn là safety net.
+
 - **Signature:** field `signature` trong body là HMAC-SHA256 của **object `data` bên trong**, sort key rồi nối `key=value&...`; không ký outer envelope.
 - Không dùng `x-payos-signature` và code hiện tại **không kiểm freshness/timestamp**. Replay được khống chế ở side effect bằng unique `gateway_transaction_id` + conditional order transition, nhưng request replay vẫn tới application.
 - Body example:
