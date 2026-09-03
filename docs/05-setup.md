@@ -33,10 +33,11 @@ Các hướng dẫn skeleton cũ sẽ ghi đè source hiện hữu nên đã đ�
 ### Bước 4 — Config environment
 
 ```bash
-cp .env.example .env
+cp src/.env.example src/.env
 ```
 
-Mở `.env`, điền các secret:
+Mở `src/.env`, điền các secret. `src/.env.example` là template duy nhất cho
+cả local và production; Laravel không tự đọc file `*.example`:
 
 - `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` — lấy từ Cloudinary dashboard.
 - Vertex dùng ADC (`GOOGLE_CLOUD_PROJECT`, `VERTEX_LOCATION`, model config); local cần
@@ -56,7 +57,7 @@ make up          # Start tất cả containers
 Kiểm tra container đã healthy:
 
 ```bash
-docker compose ps
+docker compose --env-file src/.env ps
 ```
 
 Expected output: `app`, `nginx`, `db`, `redis`, `mailpit` đều `running` hoặc `healthy`.
@@ -64,13 +65,13 @@ Expected output: `app`, `nginx`, `db`, `redis`, `mailpit` đều `running` hoặ
 ### Bước 6 — Install Composer dependencies
 
 ```bash
-docker compose exec app composer install
+docker compose --env-file src/.env exec app composer install
 ```
 
 ### Bước 7 — Generate app key
 
 ```bash
-docker compose exec app php artisan key:generate
+docker compose --env-file src/.env exec app php artisan key:generate
 ```
 
 ### Bước 8 — Enable pgvector extension
@@ -222,7 +223,6 @@ Docker Desktop on Windows yêu cầu WSL2 backend. Nếu thấy slow file I/O:
 - Clone repo **vào WSL2 filesystem** (`\\wsl$\Ubuntu\home\<user>\projects\...`), không phải `C:\` drive qua mount.
 - Config line endings: `git config --global core.autocrlf input` — tránh CRLF lẫn vào Bash script / `.env`.
 - PowerShell path casing: Docker Compose trên Windows case-insensitive; giữ lowercase paths nhất quán để khớp Linux container.
-- Nếu `scaffold.sh` không execute: `chmod +x scaffold.sh` bên trong container, hoặc chạy `bash scaffold.sh .` từ host.
 
 ---
 

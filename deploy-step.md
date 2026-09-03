@@ -144,8 +144,9 @@ chmod 600 /opt/nestify/.env
 ```
 
 Required groups are application, PostgreSQL, Redis, queue/session, mail,
-Cloudinary, PayOS, R2, GHCR and Vertex AI. The authoritative variable names are
-in `.env.production.example`; live values are never committed.
+Cloudinary, PayOS, R2, GHCR and Vertex AI. Copy the canonical template from
+`src/.env.example` to `/opt/nestify/.env`, then replace every placeholder with
+production values. Live values are never committed.
 
 Important production values:
 

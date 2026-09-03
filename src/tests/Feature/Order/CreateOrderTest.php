@@ -98,7 +98,7 @@ class CreateOrderTest extends TestCase
         $this->assertDatabaseMissing('cart_items', ['cart_id' => $cart->id]);
     }
 
-    public function test_fully_discounted_order_is_waived_and_waits_for_confirmation(): void
+    public function test_fully_discounted_payos_order_is_marked_paid_without_opening_gateway(): void
     {
         $user = User::factory()->verified()->create();
         $address = Address::factory()->create(['user_id' => $user->id]);
@@ -143,8 +143,60 @@ class CreateOrderTest extends TestCase
         ]);
         $this->assertDatabaseHas('payments', [
             'order_id' => $response->json('data.id'),
-            'gateway' => 'waived',
-            'status' => 'waived',
+            'gateway' => 'payos',
+            'status' => 'paid',
+            'amount' => '0.00',
+            'paid_amount' => '0.00',
+        ]);
+        $this->assertNotNull(Payment::query()->where('order_id', $response->json('data.id'))->value('paid_at'));
+
+        $this->actingAs($this->makeSuperAdmin())
+            ->patchJson("/api/admin/orders/{$response->json('data.id')}/status", ['status' => 'processing'])
+            ->assertOk();
+        $this->assertDatabaseHas('product_variants', [
+            'id' => $variant->id,
+            'stock_quantity' => 9,
+            'reserved_quantity' => 0,
+        ]);
+    }
+
+    public function test_fully_discounted_cod_order_stays_pending_for_zero_value_collection(): void
+    {
+        $user = User::factory()->verified()->create();
+        $address = Address::factory()->create(['user_id' => $user->id]);
+        $variant = ProductVariant::factory()->create([
+            'price' => 500000,
+            'stock_quantity' => 10,
+            'reserved_quantity' => 0,
+        ]);
+        $voucher = Voucher::factory()->create([
+            'code' => 'FREE-COD-ORDER',
+            'value' => 500000,
+        ]);
+
+        $cart = Cart::create(['user_id' => $user->id]);
+        CartItem::create([
+            'cart_id' => $cart->id,
+            'variant_id' => $variant->id,
+            'quantity' => 1,
+            'unit_price_snapshot' => $variant->price,
+        ]);
+
+        $response = $this->actingAs($user)
+            ->postJson('/api/orders', [
+                'address_id' => $address->id,
+                'source' => 'cart',
+                'payment_method' => 'cod',
+                'voucher_code' => $voucher->code,
+            ])
+            ->assertCreated()
+            ->assertJsonPath('data.status', 'pending_confirmation')
+            ->assertJsonPath('data.total', 0);
+
+        $this->assertDatabaseHas('payments', [
+            'order_id' => $response->json('data.id'),
+            'gateway' => 'cod',
+            'status' => 'pending',
             'amount' => '0.00',
             'paid_amount' => '0.00',
         ]);

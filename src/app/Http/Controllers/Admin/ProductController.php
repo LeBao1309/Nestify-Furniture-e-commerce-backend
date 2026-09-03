@@ -21,7 +21,16 @@ class ProductController extends Controller
      */
     public function index(Request $request): JsonResponse
     {
+        $validated = $request->validate([
+            'search' => ['nullable', 'string', 'max:100'],
+        ]);
+        $search = trim($validated['search'] ?? '');
+
         $products = Product::with(['category', 'variants'])
+            ->when($search !== '', fn ($query) => $query->where(function ($query) use ($search) {
+                $query->whereLike('name', "%{$search}%")
+                    ->orWhereLike('slug', "%{$search}%");
+            }))
             ->latest()
             ->paginate(20);
 

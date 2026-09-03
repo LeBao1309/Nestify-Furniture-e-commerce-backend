@@ -130,11 +130,14 @@ class OrderService
 
             $total = max(0, $subtotal - $discount);
 
-            // COD and fully discounted orders are confirmed at placement because neither
-            // requires an online payment. Sending a zero amount to PayOS is invalid and
-            // previously left a legitimate order stuck in pending_payment with a 503.
             $isCod = $dto->paymentMethod === 'cod';
-            $requiresOnlinePayment = ! $isCod && bccomp((string) $total, '0', 2) > 0;
+            $isZeroTotal = bccomp((string) $total, '0', 2) === 0;
+            // PayOS cannot open a zero-value session, so a fully discounted PayOS
+            // order is recorded as paid immediately. COD keeps its normal pending
+            // collection workflow, where staff can later confirm collecting 0 ₫.
+            $paymentStatus = $isZeroTotal && ! $isCod
+                ? PaymentStatus::Paid
+                : PaymentStatus::Pending;
 
             $order = $user->orders()->create([
                 'voucher_id' => $voucherId,
@@ -156,11 +159,12 @@ class OrderService
 
             Payment::create([
                 'order_id' => $order->id,
-                'gateway' => $total == 0 ? 'waived' : $dto->paymentMethod,
+                'gateway' => $dto->paymentMethod,
                 'gateway_transaction_id' => null,
-                'status' => $total == 0 ? PaymentStatus::Waived : PaymentStatus::Pending,
+                'status' => $paymentStatus,
                 'amount' => $total,
                 'paid_amount' => 0,
+                'paid_at' => $paymentStatus === PaymentStatus::Paid ? now() : null,
             ]);
 
             foreach ($cart->items as $item) {
@@ -373,7 +377,9 @@ class OrderService
                     throw new InvalidOrderTransitionException($currentStatus, $newStatus);
                 }
 
-                if ($currentStatus !== OrderStatus::Paid->value && in_array($payment?->gateway, ['cod', 'waived'], true)) {
+                $needsConfirmationCommit = $payment !== null
+                    && ($payment->gateway === 'cod' || bccomp((string) $payment->amount, '0', 2) === 0);
+                if ($currentStatus !== OrderStatus::Paid->value && $needsConfirmationCommit) {
                     $order->loadMissing('items');
                     foreach ($order->items as $item) {
                         if ($item->variant_id) {

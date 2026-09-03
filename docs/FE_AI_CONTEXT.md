@@ -245,7 +245,7 @@ Error responses use `{ "error": { "code", "message", "details"? } }`. See
 #### `POST /api/orders` — Create an order from the cart or a room scene
 - **Auth:** Sanctum + verified. Supports optional `Idempotency-Key` header (non-empty string, max 128). The key is scoped to the authenticated user and persisted atomically with the order. Same key + normalized payload returns the existing order with `201` without repeating inventory/voucher/cart effects; same key + different payload returns `409 DUPLICATE_IDEMPOTENCY_KEY` with `error.details.order_id`.
 - **Request:** `address_id: integer, required, exists:addresses,id` · `voucher_code: string, optional, max:50` · `source: string, required, in:cart,scene` · `scene_id: integer, required_if:source=scene, exists:room_scenes,id` · `notes: string, optional, max:500` · `payment_method: string, optional, in:payos,cod` (default `payos`)
-- **Response:** `201` `{ "data": OrderResource }` — for `payment_method=payos` with `total > 0`, the initial `status` is `pending_payment` and the FE then opens a PayOS session. COD orders and orders whose voucher reduces `total` to `0` are confirmed at placement: `status` is `processing`, inventory is committed immediately, and **no payment session is created**. The FE must use the returned status/total, not only the requested payment method, to decide whether to call the payment-session endpoint.
+- **Response:** `201` `{ "data": OrderResource }`. Mọi đơn mới bắt đầu ở `pending_confirmation`. Với `payment_method=payos` và `total > 0`, payment bắt đầu `pending` và FE mở phiên PayOS. Nếu voucher làm `total=0`, FE không mở cổng: PayOS được ghi `paid` ngay, còn COD vẫn `pending` để nhân viên xác nhận thu 0 ₫ theo luồng COD thường. Khi admin xác nhận đơn, tồn giữ chỗ được commit cho cả hai nhánh.
 - **Only customers may purchase.** Any staff account (a user with any role other than `customer` — `super_admin`, `admin`, `store_manager`, `order_staff`, `catalog_staff`, `moderator`, …) is rejected with `403 STAFF_CANNOT_PURCHASE`. The FE hides the buy/checkout UI for these users (`isStaff(user)` in `src/lib/roles.js`).
 - **Errors:** `403 STAFF_CANNOT_PURCHASE` · `409 INSUFFICIENT_STOCK` · `409 VOUCHER_EXHAUSTED` · `409 DUPLICATE_IDEMPOTENCY_KEY` · `400 VOUCHER_NOT_APPLICABLE` · `422 VALIDATION_FAILED`
 
@@ -507,6 +507,7 @@ Requires `auth:sanctum` + permission `manage_categories`.
 Requires `auth:sanctum` + permission `manage_products`.
 
 #### `GET /api/admin/products` — List products (offset pagination)
+- **Query:** `page?: integer` · `search?: string, max:100` (không phân biệt hoa/thường; khớp một phần `name` hoặc `slug`)
 - **Response:** `200` `{ "data": [ProductResource], "meta": { "pagination": { "total", "page", "last_page", "per_page" } } }` (includes `category` and `variants`)
 
 #### `POST /api/admin/products` — Create a product
@@ -915,7 +916,7 @@ Doc generated from commit `58b5418` on 2026-06-12.
 
 - Order status: `pending_confirmation|processing|shipped|delivered|delivery_failed|returned_to_store|cancelled` (legacy reader có thể còn gặp `pending_payment|paid` trong rollout).
 - Return/cancel effects: `delivery_failed -> returned_to_store` chỉ được xác nhận khi hàng đã về thực tế và sẽ restock đúng một lần. `returned_to_store -> cancelled` không restock lại, nhả voucher một lần; COD pending thành payment `failed/order_cancelled`, còn PayOS paid thành `refunded` và xuất hiện trong `manual_refunds` cho tới khi staff xác nhận đã chuyển tiền.
-- Payment status: `pending|paid|failed|refunded|partially_refunded|waived`. `OrderResource.payment` là nguồn thật của tiền; không suy payment từ order status.
+- Payment status: `pending|paid|failed|refunded|partially_refunded|waived`. `OrderResource.payment` là nguồn thật của tiền; không suy payment từ order status. `waived` chỉ còn để đọc dữ liệu lịch sử; đơn 0 ₫ mới dùng `pending` cho COD và `paid` cho PayOS.
 - `PATCH /api/admin/orders/{id}/status`: `{status, carrier_name?, tracking_number?, reason?}`; `carrier_name` bắt buộc khi shipped và `reason` bắt buộc khi `delivery_failed`.
 - `POST /api/admin/orders/{id}/collect-cod`: `{collected_amount}`; atomically delivered+paid khi shipped COD thu đúng đủ. Với dữ liệu legacy `delivered + COD pending`, endpoint chỉ ghi nhận payment paid, giữ nguyên fulfillment/delivered timestamp.
 - Inventory: `POST /api/admin/variants/{id}/stock-adjustments` nhận `{operation,quantity_delta,reference?,reason,idempotency_key}`. `operation` là `stock_in|stock_out|inventory_gain|inventory_loss`; hai nghiệp vụ tăng bắt buộc delta dương, hai nghiệp vụ giảm bắt buộc delta âm. `reference` là mã phiếu/chứng từ tùy chọn. Ledger `GET .../stock-movements` trả cả `reference` và số dư physical/reserved trước–sau; cảnh báo dùng `GET /api/admin/inventory/low-stock?threshold=5`.

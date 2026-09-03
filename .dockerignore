@@ -4,7 +4,7 @@ node_modules/
 .github/
 .env
 .env.*
-!.env.example
+!src/.env.example
 # CRITICAL: build context root is "." (repo root), but Dockerfile.prod does
 # `COPY src/ .`. Patterns with an inner "/" (e.g. "storage/logs/") are
 # anchored to the context root and do NOT match "src/storage/logs/". Use
@@ -25,7 +25,6 @@ docs/
 tests/
 .phpunit.result.cache
 .phpunit.cache
-scaffold.sh
 Makefile
 .idea
 .vscode

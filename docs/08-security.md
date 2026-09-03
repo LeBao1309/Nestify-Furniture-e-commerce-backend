@@ -132,8 +132,8 @@ If later a stateful web route added (e.g., admin panel via Blade): keep the `/sa
 
 ## Secrets management
 
-- `.env` **never committed**. `.env.example` template (no values) committed.
-- Production secrets in **Azure Key Vault**. Boot-time init script fetches into `.env` on VM.
+- `src/.env` **never committed**. `src/.env.example` là template duy nhất được commit và không chứa secret.
+- Production secrets nằm trong `/opt/nestify/.env` trên VM, quyền `600`, không được commit hoặc bake vào image.
 - Rotate on suspicion: Vertex service-account/ADC credential, PayOS key, Cloudinary secret, R2 key, DB password.
 
 ---
